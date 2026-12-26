@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import {
   buildCompletedOrderSyncPatch,
   buildCompletedPhanCong,
+  buildReopenedOrderPatch,
   isOrderStageCompleted,
   isOrderStageEligible,
   resolveEffectiveStageStatus,
   shouldShowLenhCatInTab,
   summarizeStageKpiCounts,
 } from "./lenh-cat-complete";
+import { sanSangChoCongDoan } from "./data/cong-doan-helper";
+import { reopenPhanCongLedgerForOrder, type PhanCongCongDoan } from "./data/cong-no";
+import { resolveConsistentLenhCatStatus } from "./lenh-cat-list-helpers";
+import { hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "./lenh-cat-stock-sync";
 import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 
 function makeStage(
@@ -423,4 +428,133 @@ test("7. buildCompletedOrderSyncPatch giữ nguyên key camelCase cũ và bảo 
   const qc = patch.phanCong.find((p) => p.id === "qc");
   assert.equal(qc?.soLuongHoanThanh, 80);
   assert.equal(qc?.soLuongLoi, 0);
+});
+
+test("8. buildReopenedOrderPatch mở lại lệnh HoanThanh về Đang làm: reset các khâu & SL về 0, ẩn khỏi Hoàn thành, không trừ/cộng tồn kho & chuyển công nợ sang Đang làm", async () => {
+  const completedOrder = makeOrder({
+    id: "LC-2026-0391",
+    trangThai: "HoanThanh",
+    tongSL: 750,
+    tongSLThucTe: 750,
+    dsMau: [
+      {
+        ten: "XÁM TRẮNG",
+        maVai: "VAI-02",
+        dinhMuc: 0.3,
+        slDuKien: 750,
+        slThucTe: 750,
+        kgThucTe: 225,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "L", sl: 375 }, { size: "XL", sl: 375 }],
+        tyLeSizeChiTiet: {
+          cat: [{ size: "L", sl: 375 }, { size: "XL", sl: 375 }],
+          may_ao: [{ size: "L", sl: 375 }, { size: "XL", sl: 375 }],
+        },
+        aoDuTheoSize: [{ size: "L", sl: 2 }],
+      } as unknown as MauVai,
+    ],
+    bangCOGS: {
+      tongTienVai: 10_000_000,
+      tongTienPhuLieu: 1_000_000,
+      giaCong1SP: 15_000,
+      tongChiPhiCoDinh: 2_000_000,
+      giaVonBinhQuan: 40_000,
+      khoDaTru: {}, // mô phỏng lệnh cũ chưa lưu dấu vết khoDaTru
+    },
+    phanCong: [
+      makeStage("cat", "Cắt", {
+        trangThaiCD: "hoan_thanh",
+        soLuongHoanThanh: 750,
+        ngayHoanThanh: "2026-12-20",
+        catChiTiet: { nhanLieu: "hoan_thanh", traiVai: "hoan_thanh", catHang: "hoan_thanh", epNhan: "khong_can", epKeo: "hoan_thanh" },
+      }),
+      makeStage("in", "In/Thêu", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-20" }),
+      makeStage("may_ao", "May áo", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-20" }),
+      makeStage("qc", "QC", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-20" }),
+      makeStage("ui", "Ủi", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-20" }),
+      makeStage("dong_goi", "Đóng gói", { trangThaiCD: "hoan_thanh", soLuongHoanThanh: 750, ngayHoanThanh: "2026-12-20" }),
+    ],
+  });
+
+  const patch = buildReopenedOrderPatch(completedOrder);
+  const reopened: LenhCat = { ...completedOrder, ...patch } as LenhCat;
+
+  // 1) Trạng thái chính & tiến độ không bao giờ tự nhảy ngược thành HoanThanh
+  assert.equal(reopened.trangThai, "DangCat");
+  assert.equal(resolveConsistentLenhCatStatus(reopened), "DangCat");
+  assert.equal(shouldShowLenhCatInTab(reopened, "HoanThanh"), false);
+  assert.equal(shouldShowLenhCatInTab(reopened, "DangCat"), true);
+
+  // 2) Toàn bộ khâu trở về dang_lam, SL = 0, hiển thị ở Đang làm và ẩn khỏi mục Hoàn thành
+  assert.equal(reopened.tongSLThucTe, 0);
+  assert.equal(reopened.dsMau[0]?.slThucTe, 0);
+  assert.deepEqual(reopened.dsMau[0]?.tyLeSizeChiTiet, {});
+  assert.equal(reopened.dsMau[0]?.aoDuTheoSize, undefined);
+
+  for (const pc of reopened.phanCong) {
+    assert.equal(pc.trangThaiCD, "dang_lam");
+    assert.equal(pc.soLuongHoanThanh, 0);
+    assert.equal(pc.soLuongLoi, 0);
+    assert.equal(pc.ngayHoanThanh, undefined);
+    assert.equal(sanSangChoCongDoan(reopened, pc), true);
+    assert.equal(isOrderStageEligible(reopened, [pc]), true);
+    assert.equal(isOrderStageCompleted(reopened, [pc]), false);
+    assert.equal(resolveEffectiveStageStatus(reopened, pc), "dang_lam");
+  }
+  const reopenedCat = reopened.phanCong.find((p) => p.id === "cat");
+  assert.deepEqual(reopenedCat?.catChiTiet, {
+    nhanLieu: "cho_lam",
+    traiVai: "cho_lam",
+    catHang: "cho_lam",
+    epNhan: "khong_can",
+    epKeo: "cho_lam",
+  });
+
+  // 3) Khóa tồn kho 100%: không cộng lại và không trừ thêm dù khoDaTru rỗng
+  assert.equal(reopened.bangCOGS?.vatTuDaChotTruocDo, true);
+  assert.equal(hasPendingFabricDeduction(reopened), false);
+  const stockCheck = await reconcileLenhCatStockOnTransition({
+    lc: reopened,
+    nguoiThucHien: "test@mimin.vn",
+  });
+  assert.equal(stockCheck.ok, true);
+  assert.equal(stockCheck.hasChanges, false);
+  assert.equal(stockCheck.daXuatVai.length, 0);
+  assert.equal(stockCheck.daHoanVai.length, 0);
+
+  // 4) Công nợ công đoạn: "Hoàn thành" -> "Đang làm" (SL = 0), giữ nguyên "Đã thanh toán"
+  const ledger: PhanCongCongDoan[] = [
+    {
+      id: "PC-2026-0391-01",
+      lenhCatId: "LC-2026-0391",
+      congDoan: "May áo",
+      nguoiPhuTrach: { loai: "Đối tác gia công", ma: "GC-001", ten: "Xưởng Long" },
+      donGiaGiao: 10000,
+      soLuongGiao: 750,
+      donVi: "SP",
+      ngayGiao: "2026-12-15",
+      ngayXongDuKien: "2026-12-20",
+      trangThai: "Hoàn thành",
+      daThanhToan: 0,
+    },
+    {
+      id: "PC-2026-0391-02",
+      lenhCatId: "LC-2026-0391",
+      congDoan: "In/Thêu",
+      nguoiPhuTrach: { loai: "Đối tác gia công", ma: "GC-002", ten: "Xưởng Vui" },
+      donGiaGiao: 5000,
+      soLuongGiao: 750,
+      donVi: "SP",
+      ngayGiao: "2026-12-15",
+      ngayXongDuKien: "2026-12-20",
+      trangThai: "Đã thanh toán",
+      daThanhToan: 3_750_000,
+    },
+  ];
+  const ledgerRes = reopenPhanCongLedgerForOrder(ledger, "LC-2026-0391");
+  assert.equal(ledgerRes.nextList[0]?.trangThai, "Đang làm");
+  assert.equal(ledgerRes.nextList[0]?.soLuongGiao, 0);
+  assert.equal(ledgerRes.nextList[1]?.trangThai, "Đã thanh toán");
+  assert.equal(ledgerRes.nextList[1]?.soLuongGiao, 750);
 });

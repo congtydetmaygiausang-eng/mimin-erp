@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   X, Plus, Trash2, AlertTriangle, Sparkles, Shirt, Package, Scissors,
   Calculator, TrendingUp, Save, Send, ChevronDown, ChevronUp, Info,
-  Wand2, CheckCircle2, UploadCloud, Download, Eye, Printer, Share2,
+  Wand2, CheckCircle2, UploadCloud, Download, Eye, Printer, Share2, ClipboardPaste, Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { KHO_VAT_TU, formatVND, formatVNDShort, type KhoVai } from "@/lib/data/real-data";
@@ -34,9 +34,21 @@ import {
   isMayAoStageEntry,
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
+  resolveFabricColorForSku,
   updateStageEntryInPhanCong,
   upsertOutsourceStageInPhanCong,
 } from "@/lib/lenh-cat-stage-sync";
+import {
+  detectGarmentKhoVaiColor,
+  type EdgeAnalysisPayload,
+} from "@/lib/garment-photo-analyzer";
+import {
+  applyDetectedFabricToMauSafe,
+  fileToDataUrl,
+  readImageFileFromClipboardData,
+  readImageFileFromNavigatorClipboard,
+  urlToReadableDataUrl,
+} from "@/lib/lenh-cat-color-assist";
 import {
   computeAllPartnerMonthlyStats,
   DEFAULT_SAN_LUONG_TOI_THIEU,
@@ -1718,6 +1730,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   };
 
   const handleChonVai = (idx: number, maVai: string, phan: "ao" | "quan") => {
+    const slotKey = `${idx}-${phan}`;
+    manualSelectedFabricRef.current[slotKey] = true;
+    setColorDetectSuggestionBySlot((prev) => {
+      if (!prev[slotKey]) return prev;
+      const next = { ...prev };
+      delete next[slotKey];
+      return next;
+    });
     if (!maVai) {
       setDsMau((prev) => prev.map((mau, mauIdx) => mauIdx === idx
         ? { ...mau, ...(phan === "quan" ? { maVaiQuan: "", donGiaVaiQuan: 0 } : { maVai: "", donGiaVai: 0 }) }
@@ -2590,6 +2610,201 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   }, [dsMau, dsPhuLieu, khoVaiReals, khoPhuLieuReals, isBo, editing]);
 
   const [uploadingColor, setUploadingColor] = useState<{ idx: number; phan: "ao" | "quan" } | null>(null);
+  const [analyzingColorSlot, setAnalyzingColorSlot] = useState<{ idx: number; phan: "ao" | "quan" } | null>(null);
+  const [activePasteSlot, setActivePasteSlot] = useState<{ idx: number; phan: "ao" | "quan" } | null>(null);
+  const activePasteSlotRef = useRef<{ idx: number; phan: "ao" | "quan" } | null>(null);
+  const manualSelectedFabricRef = useRef<Record<string, boolean>>({});
+  const colorAnalyzeSeqRef = useRef<Record<string, number>>({});
+  const dsMauRef = useRef(dsMau);
+  dsMauRef.current = dsMau;
+  const khoVaiRealsRef = useRef(khoVaiReals);
+  khoVaiRealsRef.current = khoVaiReals;
+  const [colorDetectSuggestionBySlot, setColorDetectSuggestionBySlot] = useState<
+    Record<
+      string,
+      {
+        vai: KhoVai;
+        trimColors: string[];
+        methodLabel: string;
+        applied: boolean;
+        labelVi?: string;
+      }
+    >
+  >({});
+
+  const updateActivePasteSlot = useCallback((slot: { idx: number; phan: "ao" | "quan" } | null) => {
+    activePasteSlotRef.current = slot;
+    setActivePasteSlot(slot);
+  }, []);
+
+  useEffect(() => {
+    manualSelectedFabricRef.current = {};
+    colorAnalyzeSeqRef.current = {};
+    setColorDetectSuggestionBySlot({});
+    updateActivePasteSlot(null);
+  }, [isOpen, editId, updateActivePasteSlot]);
+
+  const applyDetectedVaiToSlot = useCallback(
+    (
+      idx: number,
+      phan: "ao" | "quan",
+      vai: KhoVai,
+      trimColors: string[],
+      methodLabel: string,
+      opts?: { allowOverwriteExisting?: boolean; labelVi?: string }
+    ) => {
+      const slotKey = `${idx}-${phan}`;
+      const mauHienTai = dsMauRef.current[idx];
+      if (!mauHienTai) return;
+
+      const allowedColorNames = khoVaiColorOptions.map((c) => c.ten);
+      const outcome = applyDetectedFabricToMauSafe({
+        mauHienTai,
+        vai,
+        phan,
+        suggestedTrimColors: trimColors,
+        allowedColorNames,
+        allowOverwriteExisting: opts?.allowOverwriteExisting ?? true,
+      });
+
+      if (!outcome.applied) {
+        setColorDetectSuggestionBySlot((prev) => ({
+          ...prev,
+          [slotKey]: {
+            vai,
+            trimColors,
+            methodLabel,
+            applied: false,
+            labelVi: opts?.labelVi,
+          },
+        }));
+        return;
+      }
+
+      const dinhMuc = phan === "quan" ? mauHienTai.dinhMucQuan || 0 : mauHienTai.dinhMuc || 0;
+      if (mauHienTai.slDuKien > 0 && dinhMuc > 0) {
+        const canhBao = getCanhBaoTonKho(outcome.nextMau, vai.maVT);
+        if (canhBao) {
+          setColorDetectSuggestionBySlot((prev) => ({
+            ...prev,
+            [slotKey]: {
+              vai,
+              trimColors,
+              methodLabel,
+              applied: false,
+              labelVi: opts?.labelVi,
+            },
+          }));
+          toast.warning(canhBao);
+          return;
+        }
+      }
+
+      setDsMau((prev) => prev.map((m, i) => (i === idx ? outcome.nextMau : m)));
+      setColorDetectSuggestionBySlot((prev) => ({
+        ...prev,
+        [slotKey]: {
+          vai,
+          trimColors,
+          methodLabel,
+          applied: true,
+          labelVi: opts?.labelVi,
+        },
+      }));
+
+      const tenMauVai = resolveFabricColorForSku(vai);
+      const giaTxt = vai.donGia > 0 ? `${vai.donGia.toLocaleString("vi-VN")} đ/kg` : "chưa có đơn giá";
+      const phoiTxt =
+        outcome.addedTrimColors.length > 0
+          ? ` · Phối: ${outcome.addedTrimColors.join(", ")}`
+          : "";
+      toast.success(
+        `✨ ${methodLabel} nhận diện ${phan === "quan" ? "quần" : "áo"}: ${vai.maVT} (${tenMauVai} · ${giaTxt})${phoiTxt}`
+      );
+    },
+    [khoVaiColorOptions]
+  );
+
+  const runAutoColorDetectForSlot = useCallback(
+    async (
+      idx: number,
+      phan: "ao" | "quan",
+      imageSource: string,
+      opts?: { fileName?: string; forceOverwrite?: boolean }
+    ) => {
+      const currentKho = khoVaiRealsRef.current.length > 0 ? khoVaiRealsRef.current : getAllInventory();
+      if (currentKho.length === 0 || !imageSource) return;
+
+      const slotKey = `${idx}-${phan}`;
+      const seq = (colorAnalyzeSeqRef.current[slotKey] || 0) + 1;
+      colorAnalyzeSeqRef.current[slotKey] = seq;
+      setAnalyzingColorSlot({ idx, phan });
+
+      try {
+        const readableUrl = await urlToReadableDataUrl(imageSource);
+        if (colorAnalyzeSeqRef.current[slotKey] !== seq) return;
+
+        const isSet = Boolean(loaiSP?.toLowerCase().includes("bo"));
+        const sb = supabase;
+        const result = await detectGarmentKhoVaiColor(readableUrl, currentKho, {
+          part: phan,
+          isSetPhoto: isSet,
+          fileName: opts?.fileName,
+          invokeEdge: sb
+            ? async (body) => {
+                const { data, error } = await sb.functions.invoke<EdgeAnalysisPayload>(
+                  "analyze-garment-photo",
+                  { body }
+                );
+                if (error) return null;
+                return data ?? null;
+              }
+            : undefined,
+        });
+
+        if (colorAnalyzeSeqRef.current[slotKey] !== seq) return;
+
+        if (!result.matchedVai) {
+          if (opts?.forceOverwrite) {
+            toast.info("Chưa tìm thấy mã vải thật sự khớp trong Kho Vải. Anh chọn tay giúp em nhé.");
+          }
+          return;
+        }
+
+        const mauHienTai = dsMauRef.current[idx];
+        const existingMaVai = (phan === "quan" ? mauHienTai?.maVaiQuan : mauHienTai?.maVai) || "";
+        const isLockedManualEdit =
+          Boolean(manualSelectedFabricRef.current[slotKey]) ||
+          (Boolean(editId) && Boolean(existingMaVai));
+        const allowOverwrite = Boolean(opts?.forceOverwrite) || !isLockedManualEdit;
+        const methodLabel =
+          result.method === "openai-vision" || result.method === "gemini-vision"
+            ? "AI Kho Vải"
+            : "Nhận diện Kho Vải";
+
+        applyDetectedVaiToSlot(
+          idx,
+          phan,
+          result.matchedVai,
+          result.trimColorLabels,
+          methodLabel,
+          {
+            allowOverwriteExisting: allowOverwrite,
+            labelVi: result.primaryCluster?.labelVi,
+          }
+        );
+      } catch (err) {
+        if (opts?.forceOverwrite) {
+          toast.error(err instanceof Error ? err.message : "Không nhận diện được màu ảnh");
+        }
+      } finally {
+        setAnalyzingColorSlot((prev) =>
+          prev?.idx === idx && prev?.phan === phan ? null : prev
+        );
+      }
+    },
+    [applyDetectedVaiToSlot, editId, loaiSP]
+  );
 
   // Tải ảnh mẫu cho 1 màu. Hàng Bộ có 2 ảnh riêng: ÁO (img) và QUẦN (imgQuan).
   const uploadColorImageFile = async (idx: number, phan: "ao" | "quan", file: File) => {
@@ -2603,7 +2818,14 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       return next;
     });
 
-    // 2. Báo trạng thái upload
+    // 2. Chạy song song nhận diện màu từ ảnh gốc local (không phụ thuộc CORS storage)
+    void fileToDataUrl(file)
+      .then((dataUrl) => runAutoColorDetectForSlot(idx, phan, dataUrl, { fileName: file.name }))
+      .catch(() => {
+        /* ignore fallback */
+      });
+
+    // 3. Báo trạng thái upload
     setUploadingColor({ idx, phan });
     const toastId = toast.loading(`Đang tải ảnh ${phan === "quan" ? "quần" : "áo"} ${dsMau[idx]?.ten || ""}...`);
 
@@ -2623,6 +2845,43 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
       setUploadingColor(null);
     }
   };
+
+  const handlePasteColorFromClipboardButton = async (idx: number, phan: "ao" | "quan") => {
+    const { file, error } = await readImageFileFromNavigatorClipboard();
+    if (!file) {
+      toast.info(error || "Clipboard chưa có hình ảnh để dán.");
+      return;
+    }
+    await uploadColorImageFile(idx, phan, file);
+  };
+
+  const handleZoneClipboardPaste = (
+    idx: number,
+    phan: "ao" | "quan",
+    e: React.ClipboardEvent
+  ) => {
+    const imageFile = readImageFileFromClipboardData(e.clipboardData);
+    if (!imageFile) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void uploadColorImageFile(idx, phan, imageFile);
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onWindowPaste = (e: ClipboardEvent) => {
+      if (e.defaultPrevented) return;
+      const targetSlot = activePasteSlotRef.current;
+      if (!targetSlot) return;
+      const imageFile = readImageFileFromClipboardData(e.clipboardData);
+      if (!imageFile) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void uploadColorImageFile(targetSlot.idx, targetSlot.phan, imageFile);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  });
 
   const handleColorImageUpload = (idx: number, phan: "ao" | "quan" = "ao") => {
     const input = document.createElement("input");
@@ -4841,9 +5100,20 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
                   {/* Left: Image */}
                   <div className="w-full md:w-[280px] shrink-0 flex flex-col gap-3 rounded-lg border-2 border-blue-300 bg-white/95 p-2 shadow-sm">
-                    <div className="flex items-center gap-2 border-b border-blue-300 pb-1.5">
-                      <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${accent.badge} text-white text-xs font-black shrink-0`}>{idx + 1}</span>
-                      <span className="text-sm font-bold text-blue-800 uppercase tracking-wide">Ảnh màu áo</span>
+                    <div className="flex items-center justify-between gap-2 border-b border-blue-300 pb-1.5">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${accent.badge} text-white text-xs font-black shrink-0`}>{idx + 1}</span>
+                        <span className="text-sm font-bold text-blue-800 uppercase tracking-wide truncate">Ảnh màu áo</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handlePasteColorFromClipboardButton(idx, "ao")}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold shadow-xs transition-colors shrink-0"
+                        title="Dán nhanh ảnh vừa Copy từ Zalo (không cần lưu về máy)"
+                      >
+                        <ClipboardPaste className="w-3 h-3" />
+                        Dán ảnh Zalo
+                      </button>
                     </div>
                     <input
                       type="text"
@@ -4857,8 +5127,21 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     <div className="grid grid-cols-1 gap-2">
                       {/* Ảnh mẫu ÁO (hàng Bộ hiển thị cạnh ảnh QUẦN) */}
                       <div
-                        className="relative w-full aspect-[3/4] md:w-[240px] md:h-[320px] max-w-full mx-auto bg-white border-2 border-dashed border-blue-300 rounded-lg cursor-pointer group hover:border-blue-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
+                        tabIndex={0}
+                        className={`relative w-full aspect-[3/4] md:w-[240px] md:h-[320px] max-w-full mx-auto bg-white border-2 border-dashed rounded-lg cursor-pointer group hover:border-blue-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-400 ${
+                          activePasteSlot?.idx === idx && activePasteSlot?.phan === "ao"
+                            ? "border-blue-600 ring-2 ring-blue-300"
+                            : "border-blue-300"
+                        }`}
                         onClick={() => handleColorImageUpload(idx, "ao")}
+                        onMouseEnter={() => updateActivePasteSlot({ idx, phan: "ao" })}
+                        onMouseLeave={() => {
+                          if (activePasteSlotRef.current?.idx === idx && activePasteSlotRef.current?.phan === "ao") {
+                            updateActivePasteSlot(null);
+                          }
+                        }}
+                        onFocus={() => updateActivePasteSlot({ idx, phan: "ao" })}
+                        onPaste={(e) => handleZoneClipboardPaste(idx, "ao", e)}
                         onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
                         onDrop={(e) => {
                           e.preventDefault();
@@ -4866,7 +5149,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           const f = e.dataTransfer?.files?.[0];
                           if (f && f.type.startsWith("image/")) void uploadColorImageFile(idx, "ao", f);
                         }}
-                        title="Kéo thả hoặc bấm để tải ảnh màu áo"
+                        title="Rê chuột vào đây nhấn Ctrl+V (từ Zalo), kéo thả hoặc bấm để tải ảnh màu áo"
                       >
                         {uploadingColor?.idx === idx && uploadingColor?.phan === "ao" && (
                           <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-2xs flex flex-col items-center justify-center rounded-lg z-30 pointer-events-none">
@@ -4874,10 +5157,16 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                             <span className="text-xs font-bold text-white">Đang tải ảnh...</span>
                           </div>
                         )}
+                        {analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "ao" && uploadingColor?.idx !== idx && (
+                          <div className="absolute top-2 inset-x-2 bg-indigo-700/90 text-white text-[10px] font-bold px-2 py-1 rounded-md flex items-center justify-center gap-1.5 z-30 pointer-events-none shadow">
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Đang nhận diện màu Kho Vải...</span>
+                          </div>
+                        )}
                         {mau.img ? (
                           <>
-                            <img src={mau.img} className="w-full h-full object-cover object-top rounded-lg group-hover:scale-[1.75] transition-transform duration-300 group-hover:shadow-2xl origin-center" style={{ imageRendering: "-webkit-optimize-contrast" }} />
-                            <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-blue-600/90 text-white text-[10px] font-bold">ÁO</span>
+                            <img src={mau.img} alt={`Ảnh màu áo ${mau.ten || idx + 1}`} className="w-full h-full object-cover object-top rounded-lg group-hover:scale-[1.75] transition-transform duration-300 group-hover:shadow-2xl origin-center" style={{ imageRendering: "-webkit-optimize-contrast" }} />
+                            <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-blue-600/90 text-white text-[10px] font-bold">{isBo ? "ÁO" : "MẪU"}</span>
                             <button
                               type="button"
                               onClick={(e) => {
@@ -4885,6 +5174,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 setDsMau(prev => {
                                   const next = [...prev];
                                   next[idx] = { ...next[idx], img: "" };
+                                  return next;
+                                });
+                                setColorDetectSuggestionBySlot((prev) => {
+                                  const next = { ...prev };
+                                  delete next[`${idx}-ao`];
                                   return next;
                                 });
                                 toast.info("Đã gỡ ảnh màu áo");
@@ -4895,17 +5189,68 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               <X className="w-3.5 h-3.5" />
                             </button>
                             <span className="absolute bottom-0 inset-x-0 py-1 bg-black/60 text-white text-[10px] font-bold text-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              Bấm để thay ảnh {isBo ? "ÁO" : ""}
+                              Bấm chọn file hoặc Ctrl+V thay ảnh {isBo ? "ÁO" : ""}
                             </span>
                           </>
                         ) : (
-                          <div className="flex flex-col items-center opacity-50 group-hover:opacity-100 transition-opacity">
-                            <Plus className="w-8 h-8 text-[#2B4C3E]" />
-                            <span className="text-xs mt-2 text-slate-600 font-medium">Tải ảnh {isBo ? "ÁO" : ""}</span>
+                          <div className="flex flex-col items-center text-center px-3">
+                            <Plus className="w-8 h-8 text-[#2B4C3E] opacity-60 group-hover:opacity-100 transition-opacity" />
+                            <span className="text-xs mt-2 text-slate-700 font-bold">Tải ảnh {isBo ? "ÁO" : "màu áo"}</span>
+                            <span className="text-[10px] mt-0.5 text-slate-500">Rê chuột nhấn <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-[9px] font-bold">Ctrl+V</kbd> từ Zalo</span>
                           </div>
                         )}
                       </div>
 
+                      {/* Thanh thao tác nhanh & kết quả nhận diện màu Kho Vải */}
+                      <div className="flex flex-col gap-1.5 md:w-[240px] max-w-full mx-auto">
+                        {mau.img && (
+                          <button
+                            type="button"
+                            disabled={analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "ao"}
+                            onClick={() => void runAutoColorDetectForSlot(idx, "ao", mau.img, { forceOverwrite: true })}
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold transition-colors disabled:opacity-60"
+                            title="Phân tích lại ảnh và tự động chọn đúng màu trong Kho Vải Thành Phẩm"
+                          >
+                            {analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "ao" ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                            )}
+                            <span>Nhận diện màu Kho Vải</span>
+                          </button>
+                        )}
+                        {(() => {
+                          const suggestion = colorDetectSuggestionBySlot[`${idx}-ao`];
+                          if (!suggestion) return null;
+                          const vaiName = resolveFabricColorForSku(suggestion.vai);
+                          return suggestion.applied ? (
+                            <div className="text-[10px] leading-snug bg-emerald-50 border border-emerald-200 text-emerald-800 rounded px-2 py-1 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span className="truncate">
+                                {suggestion.methodLabel}: <b>{suggestion.vai.maVT}</b> · {vaiName}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-[10px] leading-snug bg-amber-50 border border-amber-300 text-amber-900 rounded px-2 py-1.5 flex items-center justify-between gap-1.5">
+                              <span className="truncate">
+                                AI gợi ý: <b>{suggestion.vai.maVT}</b> ({vaiName})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyDetectedVaiToSlot(idx, "ao", suggestion.vai, suggestion.trimColors, suggestion.methodLabel, {
+                                    allowOverwriteExisting: true,
+                                    labelVi: suggestion.labelVi,
+                                  })
+                                }
+                                className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0"
+                              >
+                                Áp dụng
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </div>
                     </div>
 
 
@@ -5311,15 +5656,39 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                           <div className="grid grid-cols-1 md:grid-cols-[190px_minmax(0,1fr)] lg:grid-cols-[210px_minmax(0,1fr)] gap-3 flex-1 items-start">
                             {/* Cột con 1: ẢNH MÀU QUẦN + VẬT TƯ QUẦN */}
                             <div className="flex flex-col gap-2 w-full">
-                              <div className="flex items-center justify-between px-1">
+                              <div className="flex items-center justify-between gap-1.5 px-1">
                                 <span className="text-[10px] font-bold text-teal-800 uppercase tracking-wide">ẢNH MÀU QUẦN</span>
-                                <span className="px-1.5 py-0.2 rounded bg-teal-700 text-white text-[9px] font-bold">QUẦN</span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handlePasteColorFromClipboardButton(idx, "quan")}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[9px] font-bold transition-colors"
+                                    title="Dán ảnh quần từ Zalo (Clipboard)"
+                                  >
+                                    <ClipboardPaste className="w-2.5 h-2.5" />
+                                    Dán Zalo
+                                  </button>
+                                  <span className="px-1.5 py-0.2 rounded bg-teal-700 text-white text-[9px] font-bold">QUẦN</span>
+                                </div>
                               </div>
 
                               {/* Khung ảnh Quần tỉ lệ 3:4 chuẩn lookbook */}
                               <div
-                                className="relative w-full aspect-[3/4] md:max-w-[210px] mx-auto bg-white border-2 border-dashed border-teal-300 rounded-lg cursor-pointer group hover:border-teal-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm"
+                                tabIndex={0}
+                                className={`relative w-full aspect-[3/4] md:max-w-[210px] mx-auto bg-white border-2 border-dashed rounded-lg cursor-pointer group hover:border-teal-500 transition-colors flex items-center justify-center z-10 hover:z-50 overflow-hidden shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-400 ${
+                                  activePasteSlot?.idx === idx && activePasteSlot?.phan === "quan"
+                                    ? "border-teal-600 ring-2 ring-teal-300"
+                                    : "border-teal-300"
+                                }`}
                                 onClick={() => handleColorImageUpload(idx, "quan")}
+                                onMouseEnter={() => updateActivePasteSlot({ idx, phan: "quan" })}
+                                onMouseLeave={() => {
+                                  if (activePasteSlotRef.current?.idx === idx && activePasteSlotRef.current?.phan === "quan") {
+                                    updateActivePasteSlot(null);
+                                  }
+                                }}
+                                onFocus={() => updateActivePasteSlot({ idx, phan: "quan" })}
+                                onPaste={(e) => handleZoneClipboardPaste(idx, "quan", e)}
                                 onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
                                 onDrop={(e) => {
                                   e.preventDefault();
@@ -5327,12 +5696,18 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   const f = e.dataTransfer?.files?.[0];
                                   if (f && f.type.startsWith("image/")) void uploadColorImageFile(idx, "quan", f);
                                 }}
-                                title="Kéo thả hoặc bấm để tải ảnh màu quần"
+                                title="Rê chuột vào đây nhấn Ctrl+V (từ Zalo), kéo thả hoặc bấm để tải ảnh màu quần"
                               >
                                 {uploadingColor?.idx === idx && uploadingColor?.phan === "quan" && (
                                   <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-2xs flex flex-col items-center justify-center rounded-lg z-30 pointer-events-none">
                                     <div className="w-8 h-8 border-3 border-white/30 border-t-white rounded-full animate-spin mb-1.5" />
                                     <span className="text-xs font-bold text-white">Đang tải ảnh...</span>
+                                  </div>
+                                )}
+                                {analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "quan" && uploadingColor?.idx !== idx && (
+                                  <div className="absolute top-2 inset-x-2 bg-teal-700/90 text-white text-[9px] font-bold px-2 py-1 rounded-md flex items-center justify-center gap-1 z-30 pointer-events-none shadow">
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    <span>Đang nhận diện màu...</span>
                                   </div>
                                 )}
                                 {mau.imgQuan ? (
@@ -5348,6 +5723,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                           next[idx] = { ...next[idx], imgQuan: "" };
                                           return next;
                                         });
+                                        setColorDetectSuggestionBySlot((prev) => {
+                                          const next = { ...prev };
+                                          delete next[`${idx}-quan`];
+                                          return next;
+                                        });
                                         toast.info("Đã gỡ ảnh màu quần");
                                       }}
                                       className="absolute top-1 right-1 p-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white shadow-md z-20 transition-all opacity-80 hover:opacity-100"
@@ -5355,14 +5735,64 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                     >
                                       <X className="w-3.5 h-3.5" />
                                     </button>
-                                    <span className="absolute bottom-0 inset-x-0 py-1.5 bg-black/60 text-white text-[10px] font-bold text-center opacity-0 group-hover:opacity-100 transition-opacity">Bấm để thay ảnh quần</span>
+                                    <span className="absolute bottom-0 inset-x-0 py-1.5 bg-black/60 text-white text-[10px] font-bold text-center opacity-0 group-hover:opacity-100 transition-opacity">Bấm chọn file hoặc Ctrl+V thay ảnh quần</span>
                                   </>
                                 ) : (
-                                  <div className="flex flex-col items-center opacity-60 group-hover:opacity-100 transition-opacity">
-                                    <Plus className="w-8 h-8 text-teal-600" />
-                                    <span className="text-xs mt-2 text-slate-600 font-bold">Tải ảnh màu quần</span>
+                                  <div className="flex flex-col items-center text-center px-2">
+                                    <Plus className="w-7 h-7 text-teal-600 opacity-65 group-hover:opacity-100 transition-opacity" />
+                                    <span className="text-xs mt-1.5 text-slate-700 font-bold">Tải ảnh màu quần</span>
+                                    <span className="text-[10px] mt-0.5 text-slate-500">Rê chuột nhấn Ctrl+V từ Zalo</span>
                                   </div>
                                 )}
+                              </div>
+
+                              <div className="flex flex-col gap-1 md:max-w-[210px] mx-auto w-full">
+                                {mau.imgQuan && (
+                                  <button
+                                    type="button"
+                                    disabled={analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "quan"}
+                                    onClick={() => void runAutoColorDetectForSlot(idx, "quan", mau.imgQuan || "", { forceOverwrite: true })}
+                                    className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded bg-teal-50 hover:bg-teal-100 border border-teal-300 text-teal-800 text-[10px] font-bold transition-colors disabled:opacity-60"
+                                  >
+                                    {analyzingColorSlot?.idx === idx && analyzingColorSlot?.phan === "quan" ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Sparkles className="w-3 h-3 text-teal-600" />
+                                    )}
+                                    <span>Nhận diện màu Quần</span>
+                                  </button>
+                                )}
+                                {(() => {
+                                  const suggestion = colorDetectSuggestionBySlot[`${idx}-quan`];
+                                  if (!suggestion) return null;
+                                  const vaiName = resolveFabricColorForSku(suggestion.vai);
+                                  return suggestion.applied ? (
+                                    <div className="text-[10px] leading-snug bg-teal-50 border border-teal-200 text-teal-800 rounded px-2 py-1 flex items-center gap-1">
+                                      <CheckCircle2 className="w-3 h-3 text-teal-600 shrink-0" />
+                                      <span className="truncate">
+                                        {suggestion.methodLabel}: <b>{suggestion.vai.maVT}</b> · {vaiName}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="text-[10px] leading-snug bg-amber-50 border border-amber-300 text-amber-900 rounded px-2 py-1 flex items-center justify-between gap-1">
+                                      <span className="truncate">
+                                        AI gợi ý: <b>{suggestion.vai.maVT}</b> ({vaiName})
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          applyDetectedVaiToSlot(idx, "quan", suggestion.vai, suggestion.trimColors, suggestion.methodLabel, {
+                                            allowOverwriteExisting: true,
+                                            labelVi: suggestion.labelVi,
+                                          })
+                                        }
+                                        className="px-1.5 py-0.5 rounded bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0"
+                                      >
+                                        Áp dụng
+                                      </button>
+                                    </div>
+                                  );
+                                })()}
                               </div>
 
                               {/* Nút + Vật tư quần */}

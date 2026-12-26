@@ -90,7 +90,16 @@ export default function UiQCPage() {
     if (lc.trangThai === "HoanThanh") return mayPCs.length > 0 || Boolean(qcPC);
     if (mayPCs.length === 0) return false;
 
-    const hasToQC = mayPCs.some((pc: any) => pc.trangThaiCD === "cho_qc" || pc.trangThaiCD === "co_loi" || pc.trangThaiCD === "hoan_thanh");
+    const hasToQC =
+      mayPCs.some(
+        (pc: any) =>
+          pc.trangThaiCD === "cho_qc" ||
+          pc.trangThaiCD === "co_loi" ||
+          pc.trangThaiCD === "hoan_thanh"
+      ) ||
+      qcPC?.trangThaiCD === "dang_lam" ||
+      qcPC?.trangThaiCD === "cho_qc" ||
+      qcPC?.trangThaiCD === "co_loi";
     return hasToQC;
   });
 

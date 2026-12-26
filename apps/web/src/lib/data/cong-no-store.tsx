@@ -1,8 +1,7 @@
 "use client";
 
 import { createContext, useContext, useCallback, ReactNode } from "react";
-import { type PhanCongCongDoan, type CongDoanKey, type NguoiPhuTrach } from "./cong-no";
-import { layDanhSachNguoiPT } from "./cong-no";
+import { type PhanCongCongDoan, type CongDoanKey, type NguoiPhuTrach, layDanhSachNguoiPT, reopenPhanCongLedgerForOrder } from "./cong-no";
 import { shouldSyncPhanCongToLedger } from "./phan-cong-filter";
 import { useSupabaseSync, camelToSnake } from "@/lib/supabase/client";
 
@@ -50,6 +49,7 @@ type StoreContext = {
     },
     options?: { soLuongChot?: number; ngayGiao?: string }
   ) => number;
+  reopenCongNoTuLenhCat: (lenhCatId: string) => number;
   reset: () => void;
   layTheoLenh: (lenhCatId: string) => PhanCongCongDoan[];
   isLate: (pc: PhanCongCongDoan) => boolean;
@@ -58,6 +58,8 @@ type StoreContext = {
 const Ctx = createContext<StoreContext | null>(null);
 
 const STORAGE_KEY = "mimin_phan_cong_v2";
+
+export { reopenPhanCongLedgerForOrder };
 
 export function PhanCongProvider({ children }: { children: ReactNode }) {
   const { data: phanCong, setData: setPhanCong } = useSupabaseSync<PhanCongCongDoan>(
@@ -273,6 +275,20 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
     [setPhanCong]
   );
 
+  const reopenCongNoTuLenhCat = useCallback(
+    (lenhCatId: string) => {
+      if (!lenhCatId) return 0;
+      let count = 0;
+      setPhanCong((prev) => {
+        const res = reopenPhanCongLedgerForOrder(prev, lenhCatId);
+        count = res.updatedCount;
+        return res.nextList;
+      });
+      return count;
+    },
+    [setPhanCong]
+  );
+
   const reset = useCallback(() => {
     setPhanCong([]);
   }, [setPhanCong]);
@@ -290,7 +306,7 @@ export function PhanCongProvider({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider
-      value={{ phanCong, themThanhToan, themPhanCong, capNhatPhanCong, xoaPhanCong, upsertTuLenhCat, dongBoToanBoCongNoTuLenhCat, reset, layTheoLenh, isLate }}
+      value={{ phanCong, themThanhToan, themPhanCong, capNhatPhanCong, xoaPhanCong, upsertTuLenhCat, dongBoToanBoCongNoTuLenhCat, reopenCongNoTuLenhCat, reset, layTheoLenh, isLate }}
     >
       {children}
     </Ctx.Provider>
