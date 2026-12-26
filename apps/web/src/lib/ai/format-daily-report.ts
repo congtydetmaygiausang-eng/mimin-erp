@@ -48,6 +48,38 @@ export async function fetchFormattedDailyReport(): Promise<{
       lines.push(
         `• Dòng tiền Thu - Chi thực tế: ${canDoiTc >= 0 ? "+" : ""}${canDoiTc.toLocaleString("vi-VN")}đ`
       );
+      lines.push("");
+    }
+
+    const exec = json.mavisExecutiveSummary;
+    if (exec) {
+      if (Array.isArray(exec.topCustomerDebts) && exec.topCustomerDebts.length > 0) {
+        lines.push("CHI TIẾT CÔNG NỢ KHÁCH HÀNG CẦN THU");
+        for (const c of exec.topCustomerDebts) {
+          lines.push(`• ${c.name}: ${Number(c.amount || 0).toLocaleString("vi-VN")}đ`);
+        }
+        lines.push("");
+      }
+      if (Array.isArray(exec.topWorkshopDebts) && exec.topWorkshopDebts.length > 0) {
+        lines.push("CHI TIẾT CÔNG NỢ GIA CÔNG CẦN ĐỐI SOÁT");
+        for (const w of exec.topWorkshopDebts) {
+          lines.push(`• ${w.name}: ${Number(w.amount || 0).toLocaleString("vi-VN")}đ`);
+        }
+        lines.push("");
+      }
+      if (Array.isArray(exec.urgentOrders) && exec.urgentOrders.length > 0) {
+        lines.push("LỆNH CẮT / SẢN XUẤT CẦN ƯU TIÊN XỬ LÝ");
+        for (const o of exec.urgentOrders) {
+          lines.push(`• ${o.maLenh} (${o.tenSP}) · Hạn: ${o.hanGiao || "Chưa chốt"} · ${o.trangThai}`);
+        }
+        lines.push("");
+      }
+      if (Array.isArray(exec.lowStockFabrics) && exec.lowStockFabrics.length > 0) {
+        lines.push("MÃ MÀU VẢI TỒN THẤP (<100KG)");
+        lines.push(
+          `• ${exec.lowStockFabrics.map((v: any) => `${v.sku} (${v.tonKho}kg)`).join(", ")}`
+        );
+      }
     }
 
     return { ok: true, text: lines.join("\n").trim() };
