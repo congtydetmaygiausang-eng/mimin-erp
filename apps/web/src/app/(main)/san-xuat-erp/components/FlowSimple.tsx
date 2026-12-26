@@ -9555,7 +9555,7 @@ function DetMocDaDet({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -10478,7 +10478,7 @@ function DetMocHoanThanhTab({ user }: { user?: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -10537,7 +10537,7 @@ function NhuomPanel({
       {sub === "xuatgiao" && <NhuomXuatKhoGiaoHangTab user={user} />}
       {sub === "hoanthanh" && <LenhHoanThanh user={user} />}
       {sub === "loinhuom" && <KhoVaiLoi loai="VaiLoiNhuom" title="Danh sách lỗi nhuộm" color="orange" />}
-      {sub === "congnonhuom" && <CongNoKhauTab khau="nhuom" />}
+      {sub === "congnonhuom" && <CongNoKhauTab khau="nhuom" user={user} />}
     </div>
   );
 }
@@ -12955,7 +12955,13 @@ function NhuomKeHoach({ user }: { user: any }) {
       .in("trang_thai", ["Da_det", "Dang_nhuom", "Hoan_thanh"])
       .order("ngay_tao", { ascending: false }).limit(100);
     const ls = lData || [];
-    setLenhs(isHaiDuongUser(user) ? ls.filter(matchesHaiDuongLenh) : ls);
+    setLenhs(
+      isHaiDuongUser(user)
+        ? ls.filter(matchesHaiDuongLenh)
+        : isThaiThanhUser(user)
+          ? ls.filter(matchesThaiThanhLenh)
+          : ls
+    );
     if (ls.length > 0) {
       const ids = ls.map((l) => l.id);
       const [mRes, cnRes] = await Promise.all([
@@ -12972,7 +12978,7 @@ function NhuomKeHoach({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -13743,7 +13749,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   const [confirmedNhuomMap, setConfirmedNhuomMap] = useState<Record<string, boolean>>(() => {
     if (typeof window === "undefined") return {};
@@ -15137,7 +15143,7 @@ function LenhHoanThanh({ user }: { user: any }) {
       }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -17176,7 +17182,12 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
         .order("ngay_tao", { ascending: false })
         .limit(200);
       const rawList = data || [];
-      const list = isDet && isHaiDuongUser(user) ? rawList.filter(matchesHaiDuongLenh) : rawList;
+      const list =
+        isDet && isHaiDuongUser(user)
+          ? rawList.filter(matchesHaiDuongLenh)
+          : !isDet && isThaiThanhUser(user)
+            ? rawList.filter(matchesThaiThanhLenh)
+            : rawList;
       setRows(list);
       if (list.length > 0 && !isDet) {
         const ids = list.map((l) => l.id);
