@@ -23,6 +23,7 @@ import type { Agent3DNode } from "./Agent3DStage";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { USERS } from "@/lib/users";
 import { useSession } from "@/components/session-provider";
+import { VrKhauUiGiaoHang } from "./VrKhauUiGiaoHang";
 
 interface VrZoneSpec {
   id: string;
@@ -387,6 +388,7 @@ export function VirtualOffice1000m2({
   }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
+  const [vrSceneTab, setVrSceneTab] = useState<"ui-gia-cong" | "tong-the-1000m2">("ui-gia-cong");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -606,7 +608,40 @@ export function VirtualOffice1000m2({
         </div>
       </div>
 
-      {/* MAIN GRID: 3D BLUEPRINT + INSPECTOR */}
+      {/* CHUYỂN NHANH: KHÂU ỦI & GIAO HÀNG GIA CÔNG (XÂY TRƯỚC) ↔ TỔNG THỂ 1.000M² */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setVrSceneTab("ui-gia-cong")}
+          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+            vrSceneTab === "ui-gia-cong"
+              ? "bg-amber-400 text-slate-950 border-amber-300 shadow-lg"
+              : "bg-white/10 hover:bg-white/20 text-white border-white/15"
+          }`}
+        >
+          ♨️ VR Khâu Ủi &amp; Giao Hàng Gia Công (5 Trạm · Thực tế)
+        </button>
+        <button
+          type="button"
+          onClick={() => setVrSceneTab("tong-the-1000m2")}
+          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+            vrSceneTab === "tong-the-1000m2"
+              ? "bg-emerald-500 text-slate-950 border-emerald-400 shadow-lg"
+              : "bg-white/10 hover:bg-white/20 text-white border-white/15"
+          }`}
+        >
+          🗺️ Tổng thể Nhà Xưởng 1.000 m² (9 Khu)
+        </button>
+      </div>
+
+      {vrSceneTab === "ui-gia-cong" ? (
+        <VrKhauUiGiaoHang
+          nodes={nodes}
+          onOpenChat={onOpenChat}
+          onOpenConfig={onOpenConfig}
+        />
+      ) : (
+      /* MAIN GRID: 3D BLUEPRINT + INSPECTOR */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* 3D PERSPECTIVE VIEWPORT */}
         <div className="xl:col-span-9 flex flex-col gap-3">
@@ -1010,6 +1045,7 @@ export function VirtualOffice1000m2({
           )}
         </div>
       </div>
+      )}
 
       {/* LIGHTBOX PHÓNG TO */}
       {previewPhoto && (
