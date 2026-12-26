@@ -18,134 +18,198 @@ import {
 import type { Agent3DNode } from "./Agent3DStage";
 
 interface VrZoneSpec {
+  id: string;
   agentId: string;
   zoneCode: string;
   title: string;
+  shortLabel: string;
   areaM2: number;
-  dimensions: string;
-  // Grid placement inside 40m x 25m (1000 m2) floorplan (percentages)
+  // Exact blueprint coordinates (%)
   xPct: number;
   yPct: number;
   wPct: number;
   hPct: number;
   elevationPx: number;
-  accent: string;
-  glow: string;
   props3D: string[];
   capacity: string;
   realPhoto: string;
   photoPos: string;
+  kind:
+    | "cutting"
+    | "fabric"
+    | "prep"
+    | "design"
+    | "packing"
+    | "ironing"
+    | "erp"
+    | "showroom"
+    | "outsourcing";
 }
 
-// Tổng diện tích chính xác: 120 + 340 + 260 + 90 + 110 + 80 = 1.000 m² (40m x 25m)
+// 9 khu vực khớp 100% sơ đồ mặt bằng thực tế công ty — Tổng diện tích: 1.000 m²
+// 240 + 130 + 110 + 80 + 120 + 100 + 60 + 60 + 100 = 1.000 m²
 const VR_ZONES_1000M2: VrZoneSpec[] = [
   {
-    agentId: "mavis",
-    zoneCode: "KHU A",
-    title: "Phòng Điều Phối Trung Tâm",
-    areaM2: 120,
-    dimensions: "12m × 10m",
-    xPct: 2,
-    yPct: 4,
-    wPct: 28,
-    hPct: 42,
-    elevationPx: 26,
-    accent: "from-emerald-500/35 to-teal-900/80 border-emerald-300/80",
-    glow: "shadow-[0_0_32px_rgba(16,185,129,0.55)]",
-    props3D: ["🖥️ Bàn chỉ huy 3 màn hình", "📡 Hub Live Sync", "📋 Bảng 10 bước"],
-    capacity: "1 Giám đốc · 1 Điều phối AI",
-    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
-    photoPos: "center center",
-  },
-  {
+    id: "khau-cat",
     agentId: "minh",
-    zoneCode: "KHU B",
-    title: "Xưởng Cắt · May · QC · Ủi",
-    areaM2: 340,
-    dimensions: "20m × 17m",
-    xPct: 32,
-    yPct: 4,
-    wPct: 42,
-    hPct: 58,
-    elevationPx: 20,
-    accent: "from-cyan-500/30 to-slate-900/80 border-amber-300/80",
-    glow: "shadow-[0_0_32px_rgba(250,204,21,0.45)]",
-    props3D: ["✂️ Bàn cắt 12m", "🧵 4 Chuyền may", "🔍 Bàn QC & Ủi hơi"],
-    capacity: "28 Thợ may · 4 Tổ trưởng",
+    zoneCode: "KHU 01",
+    title: "Khu vực Khâu Cắt (POLOMIMIN & MAN PJ)",
+    shortLabel: "Khu vực khâu cắt",
+    areaM2: 240,
+    xPct: 1,
+    yPct: 1.5,
+    wPct: 44,
+    hPct: 52.5,
+    elevationPx: 18,
+    props3D: ["✂️ Bàn cắt POLOMIMIN", "✂️ Bàn cắt MAN PJ", "📏 Máy trải vải & Cắt đầu bàn"],
+    capacity: "2 bàn cắt công nghiệp khổ lớn · Vạch vàng an toàn",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "left center",
+    kind: "cutting",
   },
   {
+    id: "kho-vai",
     agentId: "lan",
-    zoneCode: "KHU C",
-    title: "Kho Vải · Phụ Liệu · Thành Phẩm",
-    areaM2: 260,
-    dimensions: "16m × 16.25m",
-    xPct: 76,
-    yPct: 4,
-    wPct: 22,
-    hPct: 58,
-    elevationPx: 28,
-    accent: "from-teal-500/30 to-emerald-950/85 border-teal-300/80",
-    glow: "shadow-[0_0_32px_rgba(20,184,166,0.5)]",
-    props3D: ["🧶 6 Kệ vải cuộn", "📦 Khu đóng gói Ri", "🏷️ Trạm xuất hàng"],
-    capacity: "Sức chứa 18.000 SP & 450 cây vải",
+    zoneCode: "KHU 02",
+    title: "Khu vực Kho Vải (3 Dãy Kệ)",
+    shortLabel: "Khu vực kho vải",
+    areaM2: 130,
+    xPct: 45.5,
+    yPct: 1.5,
+    wPct: 24,
+    hPct: 34.5,
+    elevationPx: 24,
+    props3D: ["🧶 3 Dãy kệ vải cuộn PTN", "📦 Phân khu vải mộc & thành phẩm", "🏷️ Tem lô nhuộm"],
+    capacity: "3 dãy kệ 24 tầng lưu trữ cây vải chuẩn màu",
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "right center",
+    kind: "fabric",
   },
   {
-    agentId: "ha",
-    zoneCode: "KHU D",
-    title: "Phòng Tài Chính & Kế Toán",
-    areaM2: 90,
-    dimensions: "9m × 10m",
-    xPct: 2,
-    yPct: 50,
-    wPct: 28,
-    hPct: 46,
-    elevationPx: 22,
-    accent: "from-amber-500/25 to-emerald-950/85 border-amber-400/75",
-    glow: "shadow-[0_0_28px_rgba(251,191,36,0.4)]",
-    props3D: ["💰 Quầy công nợ", "🧾 Máy in VAT", "🧮 Sổ lương khoán"],
-    capacity: "2 Kế toán · Kiểm soát thu/chi",
+    id: "soan-npl",
+    agentId: "lan",
+    zoneCode: "KHU 03",
+    title: "Khu vực Soạn Nguyên Phụ Liệu",
+    shortLabel: "Khu soạn nguyên phụ liệu",
+    areaM2: 110,
+    xPct: 45.5,
+    yPct: 36.5,
+    wPct: 53.5,
+    hPct: 17.5,
+    elevationPx: 16,
+    props3D: ["🧵 Kệ chỉ, bo cổ, nút, nhãn mác", "📋 Ô soạn NPL theo Lệnh cắt", "🚚 Lối cấp hàng ra chuyền"],
+    capacity: "Cấp phát NPL đồng bộ theo từng Lệnh cắt",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "center center",
+    kind: "prep",
+  },
+  {
+    id: "thiet-ke-so-do",
+    agentId: "mimin_help",
+    zoneCode: "KHU 04",
+    title: "Phòng Thiết Kế Đi Sơ Đồ",
+    shortLabel: "Phòng thiết kế đi sơ đồ",
+    areaM2: 80,
+    xPct: 1,
+    yPct: 55,
+    wPct: 17,
+    hPct: 43.5,
+    elevationPx: 26,
+    props3D: ["🖨️ Máy in sơ đồ rập", "💻 6 Trạm thiết kế & giác sơ đồ", "📐 Bàn kiểm định mức vải"],
+    capacity: "Thiết kế mẫu, nhảy size S–XXL & tối ưu định mức",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "center center",
+    kind: "design",
+  },
+  {
+    id: "dong-goi-tp",
+    agentId: "lan",
+    zoneCode: "KHU 05",
+    title: "Khu vực Gấp Xếp Đóng Gói Thành Phẩm",
+    shortLabel: "Gấp xếp đóng gói thành phẩm",
+    areaM2: 120,
+    xPct: 18.5,
+    yPct: 55,
+    wPct: 36.5,
+    hPct: 24.5,
+    elevationPx: 18,
+    props3D: ["📦 Bàn gấp xếp & đóng túi zip", "🏷️ Bắn thẻ treo POLOMIMIN/MAN PJ", "📊 Nhập kho theo Ri"],
+    capacity: "Đóng gói chuẩn Ri (1 ri = 8 cái) & nhập kho thành phẩm",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "left center",
+    kind: "packing",
   },
   {
-    agentId: "vy",
-    zoneCode: "KHU E",
-    title: "Showroom POLOMIMIN & MAN PJ",
-    areaM2: 110,
-    dimensions: "11m × 10m",
-    xPct: 32,
-    yPct: 66,
-    wPct: 36,
-    hPct: 30,
-    elevationPx: 24,
-    accent: "from-emerald-400/30 to-teal-950/85 border-emerald-300/80",
-    glow: "shadow-[0_0_28px_rgba(52,211,153,0.45)]",
-    props3D: ["👕 Giá treo mẫu sỉ", "🤝 Bàn tiếp đại lý", "📸 Studio chụp mẫu"],
-    capacity: "Showroom trưng bày & Chốt đơn sỉ",
+    id: "khu-ui",
+    agentId: "minh",
+    zoneCode: "KHU 06",
+    title: "Khu vực Ủi Hoàn Thiện (4 Bàn Ủi)",
+    shortLabel: "Khu vực 4 bàn ủi",
+    areaM2: 100,
+    xPct: 55.5,
+    yPct: 55,
+    wPct: 43.5,
+    hPct: 20,
+    elevationPx: 20,
+    props3D: ["♨️ 4 Bàn ủi hơi công nghiệp", "🔍 Kiểm lỗi bề mặt trước đóng gói", "🌬️ Hệ thống hút ẩm"],
+    capacity: "4 bàn ủi liên hoàn · Kiểm soát hao hụt sau may",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "center center",
+    kind: "ironing",
   },
   {
-    agentId: "mimin_help",
-    zoneCode: "KHU F",
-    title: "Phòng Dữ Liệu & Định Mức BI",
-    areaM2: 80,
-    dimensions: "8m × 10m",
-    xPct: 70,
-    yPct: 66,
-    wPct: 28,
-    hPct: 30,
-    elevationPx: 24,
-    accent: "from-indigo-500/30 to-slate-900/85 border-indigo-400/75",
-    glow: "shadow-[0_0_28px_rgba(129,140,248,0.45)]",
-    props3D: ["📊 Server BI", "📐 Bàn định mức vải", "⚡ Màn hình cảnh báo"],
-    capacity: "Phân tích hao hụt & Tối ưu chi phí",
+    id: "he-thong-ung-dung",
+    agentId: "mavis",
+    zoneCode: "KHU 07",
+    title: "Phòng Hệ Thống Ứng Dụng (MIMIN ERP)",
+    shortLabel: "Phòng hệ thống ứng dụng",
+    areaM2: 60,
+    xPct: 18.5,
+    yPct: 80.5,
+    wPct: 21,
+    hPct: 18,
+    elevationPx: 28,
+    props3D: ["🧭 Trung tâm điều phối Mavis", "📡 Live Supabase ERP Hub", "📊 Màn hình giám sát 10 bước"],
+    capacity: "Điều hành hệ thống ERP, 6 AI Agent & số liệu realtime",
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "right center",
+    kind: "erp",
+  },
+  {
+    id: "ban-hang-trung-bay",
+    agentId: "vy",
+    zoneCode: "KHU 08",
+    title: "Phòng Bán Hàng & Trưng Bày Mẫu",
+    shortLabel: "Phòng bán hàng & trưng bày",
+    areaM2: 60,
+    xPct: 40,
+    yPct: 80.5,
+    wPct: 19.5,
+    hPct: 18,
+    elevationPx: 26,
+    props3D: ["👕 Kệ trưng bày POLOMIMIN & MAN PJ", "🤝 Bàn tiếp khách sỉ & OEM", "💬 Tư vấn viên Vy AI"],
+    capacity: "Showroom tiếp đối tác sỉ, kiểm chất vải & lên đơn theo Ri",
+    realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
+    photoPos: "center center",
+    kind: "showroom",
+  },
+  {
+    id: "giao-hang-gia-cong",
+    agentId: "ha",
+    zoneCode: "KHU 09",
+    title: "Khu vực Giao Hàng Gia Công & Xuất Kho",
+    shortLabel: "Khu giao hàng gia công",
+    areaM2: 100,
+    xPct: 60,
+    yPct: 77,
+    wPct: 39,
+    hPct: 21.5,
+    elevationPx: 20,
+    props3D: ["🚚 Cổng giao nhận xưởng gia công", "🧾 Đối soát phiếu xuất & công nợ", "💰 Kế toán Hà duyệt chi"],
+    capacity: "Giao nhận bán thành phẩm gia công & xuất đơn hàng sỉ",
+    realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
+    photoPos: "right center",
+    kind: "outsourcing",
   },
 ];
 
@@ -162,40 +226,43 @@ export function VirtualOffice1000m2({
   onOpenChat: (id: string) => void;
   onOpenConfig: (id: string) => void;
 }) {
-  const [tiltX, setTiltX] = useState(52);
-  const [rotateZ, setRotateZ] = useState(-24);
+  const [tiltX, setTiltX] = useState(46);
+  const [rotateZ, setRotateZ] = useState(-16);
   const [zoom, setZoom] = useState(1);
   const [autoTour, setAutoTour] = useState(false);
+  const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
 
-  const activeAgentId = selectedId || "mavis";
   const activeZone =
-    VR_ZONES_1000M2.find((z) => z.agentId === activeAgentId) || VR_ZONES_1000M2[0];
+    VR_ZONES_1000M2.find((z) => z.id === activeZoneId) || VR_ZONES_1000M2[0];
   const activeNode =
-    nodes.find((n) => n.persona.agent_id === activeAgentId) || nodes[0];
+    nodes.find((n) => n.persona.agent_id === activeZone.agentId) ||
+    nodes.find((n) => n.persona.agent_id === (selectedId || "mavis")) ||
+    nodes[0];
 
   useEffect(() => {
     if (!autoTour) return;
     const timer = setInterval(() => {
-      const idx = VR_ZONES_1000M2.findIndex((z) => z.agentId === activeAgentId);
+      const idx = VR_ZONES_1000M2.findIndex((z) => z.id === activeZoneId);
       const next = VR_ZONES_1000M2[(idx + 1) % VR_ZONES_1000M2.length];
+      setActiveZoneId(next.id);
       onSelectAgent(next.agentId);
-    }, 3200);
+    }, 3000);
     return () => clearInterval(timer);
-  }, [autoTour, activeAgentId, onSelectAgent]);
+  }, [autoTour, activeZoneId, onSelectAgent]);
 
   const setPreset = (preset: "vr3d" | "top2d" | "isometric") => {
     if (preset === "vr3d") {
-      setTiltX(52);
-      setRotateZ(-24);
+      setTiltX(46);
+      setRotateZ(-16);
       setZoom(1);
     } else if (preset === "top2d") {
       setTiltX(0);
       setRotateZ(0);
       setZoom(1);
     } else {
-      setTiltX(42);
-      setRotateZ(22);
+      setTiltX(38);
+      setRotateZ(18);
       setZoom(1);
     }
   };
@@ -205,17 +272,17 @@ export function VirtualOffice1000m2({
       {/* HUD HEADER */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-emerald-500/20 pb-3">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-200">
               <Compass className="w-3.5 h-3.5" />
-              MÔ HÌNH THỰC TẾ ẢO VR · 1.000 M² (40m × 25m)
+              MÔ HÌNH THỰC TẾ ẢO XƯỞNG &amp; VĂN PHÒNG 1.000 M²
             </span>
-            <span className="rounded-full bg-cyan-500/20 border border-cyan-400/40 px-2.5 py-0.5 text-[10px] font-bold text-cyan-200">
-              6 Khu Chức Năng · Live ERP
+            <span className="rounded-full bg-amber-400/20 border border-amber-300/50 px-2.5 py-0.5 text-[10px] font-bold text-amber-200">
+              9 Phân Khu Theo Đúng Sơ Đồ Công Ty · 6 AI Agent Live
             </span>
           </div>
-          <p className="text-xs text-emerald-100/70 mt-1">
-            Xoay góc nhìn 3D, phóng to/thu nhỏ hoặc bấm vào từng khu vực để vào phòng làm việc của Agent.
+          <p className="text-xs text-emerald-100/75 mt-1">
+            Mô phỏng chuẩn mặt bằng thực tế: 2 bàn cắt POLOMIMIN &amp; MAN PJ, 3 dãy kho vải, khu soạn NPL, 4 bàn ủi, đóng gói, phòng sơ đồ, ERP, trưng bày &amp; giao nhận gia công.
           </p>
         </div>
 
@@ -231,19 +298,19 @@ export function VirtualOffice1000m2({
           </button>
           <button
             type="button"
-            onClick={() => setPreset("isometric")}
-            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
-          >
-            <Layers className="w-3.5 h-3.5 text-cyan-300" />
-            Góc chéo
-          </button>
-          <button
-            type="button"
             onClick={() => setPreset("top2d")}
             className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
           >
             <Maximize2 className="w-3.5 h-3.5 text-amber-300" />
             Mặt bằng 2D
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreset("isometric")}
+            className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5 text-cyan-300" />
+            Góc chéo
           </button>
           <button
             type="button"
@@ -284,7 +351,7 @@ export function VirtualOffice1000m2({
         </div>
       </div>
 
-      {/* SLIDERS + VR STAGE + INSPECTOR */}
+      {/* MAIN GRID: 3D BLUEPRINT + INSPECTOR */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* 3D PERSPECTIVE VIEWPORT */}
         <div className="xl:col-span-8 flex flex-col gap-3">
@@ -294,7 +361,7 @@ export function VirtualOffice1000m2({
               <input
                 type="range"
                 min={0}
-                max={65}
+                max={62}
                 value={tiltX}
                 onChange={(e) => setTiltX(Number(e.target.value))}
                 className="w-24 accent-emerald-400 cursor-pointer"
@@ -304,59 +371,55 @@ export function VirtualOffice1000m2({
               <span>Xoay trục: {rotateZ}°</span>
               <input
                 type="range"
-                min={-45}
-                max={45}
+                min={-40}
+                max={40}
                 value={rotateZ}
                 onChange={(e) => setRotateZ(Number(e.target.value))}
                 className="w-24 accent-cyan-400 cursor-pointer"
               />
             </label>
-            <span className="ml-auto font-mono text-[10px] text-emerald-300">
-              Tỷ lệ 1:100 · Tổng 1.000 m²
+            <span className="ml-auto font-mono text-[10px] text-amber-300">
+              Sàn Epoxy Xanh · Tổng 1.000 m²
             </span>
           </div>
 
           <div
-            className="relative h-[420px] sm:h-[480px] rounded-2xl border border-emerald-500/25 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.14),rgba(2,18,14,0.96))] overflow-hidden flex items-center justify-center"
-            style={{ perspective: "1200px" }}
+            className="relative h-[460px] sm:h-[540px] rounded-2xl border border-emerald-500/25 bg-[radial-gradient(circle_at_center,rgba(16,185,129,0.16),rgba(2,18,14,0.96))] overflow-hidden flex items-center justify-center p-2"
+            style={{ perspective: "1350px" }}
           >
-            {/* 40m x 25m 3D Floorplate — Sàn Epoxy xanh lá & vạch vàng an toàn chuẩn xưởng POLOMIMIN */}
+            {/* L-shaped / Stepped 1000m2 Floorplate matching company CAD */}
             <div
-              className="relative w-[92%] max-w-[740px] aspect-[40/25] rounded-xl border-2 border-amber-400/80 bg-[#0d6e41] shadow-[0_30px_80px_rgba(0,0,0,0.75)] transition-transform duration-500 ease-out"
+              className="relative w-[94%] max-w-[760px] aspect-[100/86] transition-transform duration-500 ease-out"
               style={{
                 transformStyle: "preserve-3d",
                 transform: `scale(${zoom}) rotateX(${tiltX}deg) rotateZ(${rotateZ}deg)`,
-                backgroundImage:
-                  "linear-gradient(to right, rgba(250,204,21,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(250,204,21,0.18) 1px, transparent 1px)",
-                backgroundSize: "5% 8%",
               }}
             >
-              {/* Lối đi vạch vàng an toàn giữa xưởng */}
+              {/* Base Epoxy Green Floor (L-shape cut out at top-right like CAD) */}
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-x-[3%] top-[63%] h-[2px] bg-amber-300/80 shadow-[0_0_8px_rgba(250,204,21,0.7)]"
+                className="absolute inset-0 rounded-xl shadow-[0_32px_90px_rgba(0,0,0,0.8)]"
+                style={{
+                  clipPath: "polygon(0 0, 70% 0, 70% 36%, 100% 36%, 100% 100%, 0 100%)",
+                  backgroundColor: "#148f44",
+                  backgroundImage:
+                    "linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)",
+                  backgroundSize: "4% 5%",
+                }}
               />
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-y-[4%] left-[30.5%] w-[2px] bg-amber-300/80 shadow-[0_0_8px_rgba(250,204,21,0.7)]"
-              />
-              {/* Dimension labels */}
-              <div className="absolute -top-6 left-1/2 -translate-x-1/2 text-[10px] font-mono font-bold text-emerald-300 bg-black/50 px-2 py-0.5 rounded">
-                ← 40m Chiều ngang →
-              </div>
-              <div className="absolute top-1/2 -left-10 -translate-y-1/2 -rotate-90 text-[10px] font-mono font-bold text-emerald-300 bg-black/50 px-2 py-0.5 rounded whitespace-nowrap">
-                ← 25m Chiều sâu →
-              </div>
 
-              {/* 6 Interactive 3D Zones */}
+              {/* 9 EXACT BLUEPRINT ZONES */}
               {VR_ZONES_1000M2.map((zone) => {
                 const node = nodes.find((n) => n.persona.agent_id === zone.agentId);
-                const isActive = activeAgentId === zone.agentId;
+                const isActive = activeZoneId === zone.id;
                 return (
                   <button
-                    key={zone.zoneCode}
+                    key={zone.id}
                     type="button"
-                    onClick={() => onSelectAgent(zone.agentId)}
+                    onClick={() => {
+                      setActiveZoneId(zone.id);
+                      onSelectAgent(zone.agentId);
+                    }}
                     style={{
                       left: `${zone.xPct}%`,
                       top: `${zone.yPct}%`,
@@ -367,49 +430,151 @@ export function VirtualOffice1000m2({
                         : `translateZ(${zone.elevationPx}px)`,
                       transformStyle: "preserve-3d",
                     }}
-                    className={`absolute rounded-xl border bg-gradient-to-br p-2 text-left transition-all duration-300 cursor-pointer flex flex-col justify-between overflow-hidden ${
-                      zone.accent
-                    } ${isActive ? `${zone.glow} ring-2 ring-white` : "opacity-92 hover:opacity-100"}`}
+                    className={`absolute rounded-lg border-2 bg-[#169648]/95 p-1.5 text-left transition-all duration-300 cursor-pointer overflow-hidden flex flex-col justify-between ${
+                      isActive
+                        ? "border-white shadow-[0_0_28px_rgba(250,204,21,0.75)] ring-2 ring-amber-300 z-20"
+                        : "border-slate-900/75 hover:border-amber-300 z-10"
+                    }`}
                   >
-                    <img
-                      src={zone.realPhoto}
-                      alt={zone.title}
-                      style={{ objectPosition: zone.photoPos }}
-                      className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity"
-                    />
-                    <div className="relative z-10 flex items-start justify-between gap-1">
-                      <span className="rounded bg-black/45 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wide text-emerald-200">
-                        {zone.zoneCode} · {zone.areaM2}m²
+                    {/* Zone Top Tag */}
+                    <div className="relative z-10 flex items-center justify-between gap-1">
+                      <span className="rounded bg-slate-950/75 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black text-amber-300 truncate">
+                        {zone.shortLabel}
                       </span>
-                      {node && node.pendingTasks > 0 && (
-                        <span className="rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[9px] font-black">
-                          {node.pendingTasks}
-                        </span>
-                      )}
+                      <span className="rounded bg-black/50 px-1 py-0.5 text-[8px] font-mono font-bold text-white shrink-0">
+                        {zone.areaM2}m²
+                      </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 my-auto">
-                      {node?.persona.avatar && (
-                        <img
-                          src={node.persona.avatar}
-                          alt={node.persona.name}
-                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-cover border border-white/40 shrink-0"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-[10px] sm:text-xs font-black text-white truncate">
-                          {node?.persona.name || zone.agentId}
+                    {/* INTERIOR ARCHITECTURAL FIXTURES (EXACT FROM BLUEPRINT) */}
+                    {zone.kind === "cutting" && (
+                      <div className="relative z-10 flex-1 grid grid-cols-2 gap-2 px-2 py-1.5 items-stretch">
+                        <div className="rounded border-2 border-amber-300 p-1 flex items-center justify-center">
+                          <div className="w-full h-full rounded-sm bg-white text-slate-900 flex flex-col items-center justify-center text-center shadow-md px-1">
+                            <span className="text-[8px] font-bold uppercase text-slate-500">Bàn cắt</span>
+                            <span className="text-[9px] sm:text-[10px] font-black text-[#0A4F3C]">POLOMIMIN</span>
+                          </div>
                         </div>
-                        <div className="text-[9px] text-emerald-100/80 truncate">
-                          {zone.title}
+                        <div className="rounded border-2 border-amber-300 p-1 flex items-center justify-center">
+                          <div className="w-full h-full rounded-sm bg-white text-slate-900 flex flex-col items-center justify-center text-center shadow-md px-1">
+                            <span className="text-[8px] font-bold uppercase text-slate-500">Bàn cắt</span>
+                            <span className="text-[9px] sm:text-[10px] font-black text-slate-800">MAN PJ</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    )}
 
-                    <div className="flex items-center justify-between text-[9px] text-emerald-200/90 border-t border-white/15 pt-1">
-                      <span className="truncate font-bold">{node?.kpiValue || "LIVE"}</span>
-                      <span className="font-mono opacity-75">{zone.dimensions}</span>
-                    </div>
+                    {zone.kind === "fabric" && (
+                      <div className="relative z-10 flex-1 grid grid-cols-3 gap-1.5 px-1 py-1">
+                        {[0, 1, 2].map((col) => (
+                          <div
+                            key={col}
+                            className="rounded border-2 border-amber-300 p-0.5 flex flex-col justify-between bg-emerald-900/40"
+                          >
+                            {[0, 1, 2, 3, 4, 5].map((slot) => (
+                              <div
+                                key={slot}
+                                className="h-1.5 rounded-[1px] bg-emerald-950/75 border border-emerald-300/40"
+                              />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {zone.kind === "prep" && (
+                      <div className="relative z-10 flex-1 grid grid-cols-12 gap-2 items-center px-1.5 py-0.5">
+                        <div className="col-span-4 h-full rounded border-2 border-amber-300 bg-emerald-800/40 flex items-center justify-center text-[8px] font-bold text-amber-100">
+                          Ô soạn NPL
+                        </div>
+                        <div className="col-span-8 flex flex-col justify-around h-full py-1">
+                          <div className="h-[2px] bg-amber-300 rounded" />
+                          <div className="h-[2px] bg-amber-300 rounded" />
+                        </div>
+                      </div>
+                    )}
+
+                    {zone.kind === "design" && (
+                      <div className="relative z-10 flex-1 flex flex-col justify-between py-1 px-0.5 gap-1">
+                        <div className="h-2 rounded bg-slate-950 border border-slate-600" title="Máy in sơ đồ" />
+                        <div className="grid grid-cols-3 gap-1 my-auto">
+                          {[0, 1, 2, 3, 4, 5].map((seat) => (
+                            <div
+                              key={seat}
+                              className="h-2.5 rounded-sm bg-slate-950 border border-white/60"
+                            />
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1">
+                          <div className="h-4 rounded-sm bg-white/95" />
+                          <div className="h-4 rounded-sm bg-white/95" />
+                        </div>
+                      </div>
+                    )}
+
+                    {zone.kind === "packing" && (
+                      <div className="relative z-10 flex-1 mx-2 my-1 rounded-b border-x-2 border-b-2 border-amber-300 p-1.5 flex items-center justify-center">
+                        <div className="w-full h-full rounded border border-slate-900/70 bg-emerald-700/50 flex items-center justify-center text-[9px] font-extrabold text-white text-center">
+                          Bàn gấp xếp &amp; đóng gói Ri
+                        </div>
+                      </div>
+                    )}
+
+                    {zone.kind === "ironing" && (
+                      <div className="relative z-10 flex-1 rounded border-2 border-amber-300 p-1 grid grid-cols-4 gap-1 items-start bg-emerald-800/35">
+                        {[1, 2, 3, 4].map((idx) => (
+                          <div
+                            key={idx}
+                            className="h-5 sm:h-6 rounded-sm bg-white text-slate-900 text-[8px] font-black flex items-center justify-center shadow"
+                          >
+                            Bàn ủi {idx}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {zone.kind === "erp" && (
+                      <div className="relative z-10 flex-1 flex items-end justify-between gap-1 px-1 py-0.5">
+                        <div className="w-3 h-full rounded-sm bg-white/95" />
+                        <div className="flex-1 flex flex-col gap-1 items-end">
+                          <div className="flex gap-1 w-full">
+                            <div className="h-3 flex-1 rounded-sm bg-white/95" />
+                            <div className="h-3 flex-1 rounded-sm bg-white/95" />
+                          </div>
+                          <span className="text-[8px] font-bold text-emerald-100">MIMIN ERP</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {zone.kind === "showroom" && (
+                      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-1">
+                        <div className="w-2/3 h-4 rounded-sm bg-white/95 shadow text-[7px] font-black text-[#0A4F3C] flex items-center justify-center">
+                          Bàn trưng bày
+                        </div>
+                      </div>
+                    )}
+
+                    {zone.kind === "outsourcing" && (
+                      <div className="relative z-10 flex-1 rounded border-2 border-amber-300 bg-emerald-800/30 flex items-center justify-center text-[9px] font-black text-amber-100">
+                        Khu giao nhận hàng gia công
+                      </div>
+                    )}
+
+                    {/* Agent avatar pill at bottom */}
+                    {node && (
+                      <div className="relative z-10 flex items-center gap-1 pt-0.5">
+                        {node.persona.avatar && (
+                          <img
+                            src={node.persona.avatar}
+                            alt={node.persona.name}
+                            className="w-4 h-4 rounded-full object-cover border border-white shrink-0"
+                          />
+                        )}
+                        <span className="text-[8px] font-extrabold text-white truncate">
+                          {node.persona.name} · {node.kpiValue}
+                        </span>
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -417,17 +582,17 @@ export function VirtualOffice1000m2({
           </div>
         </div>
 
-        {/* RIGHT INSPECTOR FOR SELECTED VR ZONE */}
+        {/* RIGHT INSPECTOR */}
         <div className="xl:col-span-4 rounded-2xl border border-emerald-400/25 bg-black/30 p-4 flex flex-col justify-between gap-3">
           {activeNode && (
             <>
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-200">
-                    {activeZone.zoneCode} · {activeZone.areaM2} m² ({activeZone.dimensions})
+                  <span className="rounded-full bg-amber-400/20 border border-amber-300/50 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-200">
+                    {activeZone.zoneCode} · {activeZone.areaM2} m² / 1.000 m²
                   </span>
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                    <Sparkles className="w-3.5 h-3.5" /> Trực tuyến
+                    <Sparkles className="w-3.5 h-3.5" /> Live ERP
                   </span>
                 </div>
 
@@ -436,12 +601,14 @@ export function VirtualOffice1000m2({
                     <img
                       src={activeNode.persona.avatar}
                       alt={activeNode.persona.name}
-                      className="w-14 h-14 rounded-2xl object-cover border-2 border-emerald-400/60 shadow-lg"
+                      className="w-13 h-13 rounded-2xl object-cover border-2 border-emerald-400/60 shadow-lg"
                     />
                   ) : null}
-                  <div>
-                    <h4 className="text-base font-black text-white">{activeNode.persona.name}</h4>
-                    <p className="text-xs text-emerald-200/80">{activeZone.title}</p>
+                  <div className="min-w-0">
+                    <h4 className="text-sm font-black text-white leading-tight">{activeZone.title}</h4>
+                    <p className="text-xs text-emerald-300 font-bold mt-0.5">
+                      Phụ trách AI: {activeNode.persona.name}
+                    </p>
                     <p className="text-[11px] text-slate-300 mt-0.5">{activeZone.capacity}</p>
                   </div>
                 </div>
@@ -453,7 +620,7 @@ export function VirtualOffice1000m2({
                     <div className="text-[10px] text-slate-400">{activeNode.kpiLabel}</div>
                   </div>
                   <div className="rounded-xl bg-white/5 border border-white/10 p-2.5">
-                    <div className="text-[10px] text-slate-400">Tác vụ hôm nay</div>
+                    <div className="text-[10px] text-slate-400">Tác vụ bộ phận</div>
                     <div className="font-black text-amber-300 mt-0.5">
                       {activeNode.pendingTasks} việc chờ
                     </div>
@@ -463,45 +630,59 @@ export function VirtualOffice1000m2({
                   </div>
                 </div>
 
-                {/* ẢNH THỰC TẾ XƯỞNG 1.000M² */}
+                {/* ẢNH THỰC TẾ & SƠ ĐỒ GỐC */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200/90">
-                    <span>Ảnh thực tế xưởng POLOMIMIN · MAN PJ (1.000m²):</span>
+                    <span>Ảnh thực tế &amp; Bản vẽ 1.000m²:</span>
                     <button
                       type="button"
-                      onClick={() => setPreviewPhoto(activeZone.realPhoto)}
+                      onClick={() => setPreviewPhoto("/company/vr-factory/so-do-mat-bang-1000m2.png")}
                       className="text-[10px] text-amber-300 hover:underline cursor-pointer"
                     >
-                      Phóng to ↗
+                      Xem sơ đồ gốc ↗
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewPhoto("/company/vr-factory/so-do-mat-bang-1000m2.png")}
+                      className="group relative h-16 rounded-lg overflow-hidden border border-amber-300/50 hover:border-white transition cursor-pointer bg-white"
+                    >
+                      <img
+                        src="/company/vr-factory/so-do-mat-bang-1000m2.png"
+                        alt="Sơ đồ mặt bằng công ty 1.000m²"
+                        className="w-full h-full object-cover group-hover:scale-105 transition"
+                      />
+                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[8px] font-bold text-amber-200 truncate">
+                        Sơ đồ gốc
+                      </span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setPreviewPhoto("/company/vr-factory/xuong-cat-kho-1000m2.jpg")}
-                      className="group relative h-20 rounded-xl overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
+                      className="group relative h-16 rounded-lg overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
                     >
                       <img
                         src="/company/vr-factory/xuong-cat-kho-1000m2.jpg"
-                        alt="Khu vực cắt vải & Kho thành phẩm POLOMIMIN"
+                        alt="Khu vực cắt vải & Kho thành phẩm"
                         className="w-full h-full object-cover group-hover:scale-105 transition"
                       />
-                      <span className="absolute inset-x-0 bottom-0 bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-white truncate">
-                        Khu Cắt &amp; Kho 1.000m²
+                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[8px] font-bold text-white truncate">
+                        Khu Cắt &amp; Kho
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => setPreviewPhoto("/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg")}
-                      className="group relative h-20 rounded-xl overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
+                      className="group relative h-16 rounded-lg overflow-hidden border border-white/20 hover:border-amber-300 transition cursor-pointer"
                     >
                       <img
                         src="/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg"
-                        alt="Khu vực Ủi & Hoàn thiện POLOMIMIN"
+                        alt="Khu vực Ủi & Hoàn thiện"
                         className="w-full h-full object-cover group-hover:scale-105 transition"
                       />
-                      <span className="absolute inset-x-0 bottom-0 bg-black/65 px-1.5 py-0.5 text-[9px] font-bold text-white truncate">
-                        Khu Ủi &amp; Hoàn thiện
+                      <span className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-[8px] font-bold text-white truncate">
+                        Khu 4 Bàn Ủi
                       </span>
                     </button>
                   </div>
@@ -509,13 +690,13 @@ export function VirtualOffice1000m2({
 
                 <div className="space-y-1.5">
                   <div className="text-[11px] font-bold text-emerald-200/90">
-                    Trang thiết bị trong khu {activeZone.areaM2}m²:
+                    Hạng mục trong {activeZone.shortLabel}:
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {activeZone.props3D.map((prop) => (
                       <span
                         key={prop}
-                        className="rounded-lg bg-white/10 border border-white/10 px-2.5 py-1 text-[11px] text-slate-100"
+                        className="rounded-lg bg-white/10 border border-white/10 px-2 py-1 text-[10px] text-slate-100"
                       >
                         {prop}
                       </span>
@@ -546,7 +727,8 @@ export function VirtualOffice1000m2({
           )}
         </div>
       </div>
-      {/* LIGHTBOX PHÓNG TO ẢNH XƯỞNG 1.000M² */}
+
+      {/* LIGHTBOX PHÓNG TO */}
       {previewPhoto && (
         <div
           onClick={() => setPreviewPhoto(null)}
@@ -554,8 +736,8 @@ export function VirtualOffice1000m2({
         >
           <img
             src={previewPhoto}
-            alt="Ảnh thực tế nhà xưởng 1.000m² POLOMIMIN & MAN PJ"
-            className="max-w-full max-h-[90vh] rounded-2xl border-2 border-emerald-400/60 shadow-2xl object-contain"
+            alt="Mô hình & ảnh thực tế nhà xưởng 1.000m² POLOMIMIN & MAN PJ"
+            className="max-w-full max-h-[90vh] rounded-2xl border-2 border-emerald-400/60 shadow-2xl object-contain bg-white"
           />
         </div>
       )}
