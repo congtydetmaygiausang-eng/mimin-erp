@@ -92,6 +92,7 @@ function SanXuatERPContent() {
       String(user.email || "").toLowerCase().includes("thaithanh") ||
       String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-004" ||
       String(user.name || "").toLowerCase().includes("thái thành") ||
+      String(user.name || "").toLowerCase().includes("thai thành") ||
       String(user.name || "").toLowerCase().includes("thai thanh")
     )
   );

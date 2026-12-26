@@ -1986,28 +1986,36 @@ function LenhRow({ lenh, maus, onView, onPrint, printLabel, children }: { lenh: 
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
+function normViText(v: unknown): string {
+  return String(v || "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 function isThaiThanhUser(user: any): boolean {
   if (!user) return false;
-  const email = String(user.email || "").toLowerCase();
+  const email = normViText(user.email);
   const maNV = String(user.maNV || user.ma_nv || "").toUpperCase();
-  const name = String(user.name || "").toLowerCase();
+  const name = normViText(user.name);
   return (
     email.includes("thaithanh") ||
     maNV === "NCC-004" ||
-    name.includes("thái thành") ||
     name.includes("thai thanh")
   );
 }
 
 function isHaiDuongUser(user: any): boolean {
   if (!user) return false;
-  const email = String(user.email || "").toLowerCase();
+  const email = normViText(user.email);
   const maNV = String(user.maNV || user.ma_nv || "").toUpperCase();
-  const name = String(user.name || "").toLowerCase();
+  const name = normViText(user.name);
   return (
     email.includes("haiduong") ||
     maNV === "NCC-003" ||
-    name.includes("hải dương") ||
     name.includes("hai duong")
   );
 }
@@ -2015,13 +2023,11 @@ function isHaiDuongUser(user: any): boolean {
 function matchesHaiDuongLenh(l: any): boolean {
   if (!l) return false;
   const nccId = String(l.ncc_det_id || "").toUpperCase();
-  const ten = String(l.ten_ncc_det || l.xuong_det || "").toLowerCase();
-  const note = String(l.ghi_chu || "").toLowerCase();
+  const ten = normViText(l.ten_ncc_det || l.xuong_det || "");
+  const note = normViText(l.ghi_chu || "");
   return (
     nccId === "NCC-003" ||
-    ten.includes("hải dương") ||
     ten.includes("hai duong") ||
-    note.includes("hải dương") ||
     note.includes("hai duong")
   );
 }
@@ -2029,14 +2035,11 @@ function matchesHaiDuongLenh(l: any): boolean {
 function matchesThaiThanhLenh(l: any): boolean {
   if (!l) return false;
   const nccId = String(l.ncc_nhuom_id || "").toUpperCase();
-  const ten = String(l.ten_ncc_nhuom || l.xuong_nhuom || "").toLowerCase();
-  const note = String(l.ghi_chu || "").toLowerCase();
+  const ten = normViText(l.ten_ncc_nhuom || l.xuong_nhuom || "");
+  const note = normViText(l.ghi_chu || "");
   return (
     nccId === "NCC-004" ||
-    ten.includes("thái thành") ||
     ten.includes("thai thanh") ||
-    ten.includes("tân thái thành") ||
-    note.includes("thái thành") ||
     note.includes("thai thanh")
   );
 }
