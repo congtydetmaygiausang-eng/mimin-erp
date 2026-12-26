@@ -194,7 +194,7 @@ export function VrKhauUiGiaoHang({
   // Live ERP telemetry cho riêng Khâu Ủi & Giao Hàng Gia Công
   const liveStats = useMemo(() => {
     const activeLenh = (dsLenhCat || []).filter(
-      (lc) => lc.trangThai !== "Hoan_thanh"
+      (lc) => !/hoan/i.test(String(lc.trangThai || ""))
     );
     const lenhKhuyNut = activeLenh.filter((lc) =>
       /khuy|nut|nút/i.test(String(lc.trangThai || ""))
