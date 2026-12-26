@@ -607,9 +607,9 @@ export function FactoryWalkthrough3DGame({
     scene.add(bUi);
     beacons.push(bUi);
 
-    // 9. PHÒNG HỆ THỐNG ỨNG DỤNG — BÀN BAN GIÁM ĐỐC GỖ NÂU + 2 BÀN ERP
+    // 9. PHÒNG HỆ THỐNG ỨNG DỤNG — BÀN BAN GIÁM ĐỐC GỖ NÂU (NGỒI LƯNG SÁT TƯỜNG NHÌN RA NGOÀI) + 2 BÀN ERP
     addSvgBox(
-      242,
+      268,
       726,
       38,
       68,
@@ -618,11 +618,22 @@ export function FactoryWalkthrough3DGame({
       new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.4 }),
       "he-thong-ung-dung"
     );
-    addSvgBox(322, 726, 64, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
-    addSvgBox(394, 726, 64, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
+    // Ghế Giám đốc đặt sát tường trái nhìn ra bàn & phòng ERP
+    addSvgBox(
+      240,
+      750,
+      16,
+      20,
+      1.1,
+      0.55,
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 }),
+      "he-thong-ung-dung"
+    );
+    addSvgBox(328, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
+    addSvgBox(398, 726, 62, 28, 0.82, 0.41, tableMat, "he-thong-ung-dung");
     const wGiamDoc = createWorkerMesh(0xfacc15, 0x0f172a, "👑 Ban Giám Đốc · @sang");
-    wGiamDoc.position.set(toX(292), 0, toZ(760));
-    wGiamDoc.rotation.y = -Math.PI / 2;
+    wGiamDoc.position.set(toX(252), 0, toZ(760));
+    wGiamDoc.rotation.y = Math.PI / 2; // Quay mặt nhìn ra ngoài (+X) về phía phòng ERP
     scene.add(wGiamDoc);
     animatedWorkers.push(wGiamDoc);
     const bMavis = makeBadgeSprite("🤖 QL: Mavis · Ban Giám Đốc & ERP", "#1e1b4b", "#38bdf8");

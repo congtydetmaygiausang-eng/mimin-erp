@@ -668,14 +668,15 @@ export function Factory2DBlueprintMap({
               {/* 7. PHÒNG HỆ THỐNG ỨNG DỤNG (MIMIN ERP) & BÀN BAN GIÁM ĐỐC */}
               {z.id === "he-thong-ung-dung" && (
                 <g>
-                  {/* Bàn Ban Giám Đốc bên trái (gỗ nâu viền vàng + ghế Giám đốc + nhãn) */}
+                  {/* Giám đốc ngồi lưng sát tường trái nhìn ra ngoài (về phía phòng ERP) */}
+                  <TopDownWorker x={252} y={760} shirt="#facc15" rotate={90} />
+                  {/* Bàn Ban Giám Đốc gỗ nâu viền vàng đặt phía trước mặt Giám đốc */}
                   <g filter="url(#tableShadow)">
-                    <rect x="242" y="726" width="38" height="68" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="2" />
-                    <rect x="248" y="744" width="12" height="32" rx="2" fill="#0f172a" stroke="#facc15" strokeWidth="1" />
+                    <rect x="266" y="726" width="38" height="68" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="2" />
+                    <rect x="284" y="744" width="12" height="32" rx="2" fill="#0f172a" stroke="#facc15" strokeWidth="1" />
                   </g>
-                  <TopDownWorker x={290} y={760} shirt="#facc15" rotate={-90} />
-                  <rect x="238" y="717" width="76" height="14" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="1" />
-                  <text x="276" y="727" textAnchor="middle" fill="#fef08a" fontSize="7.5" fontWeight="900">
+                  <rect x="240" y="715" width="76" height="14" rx="4" fill="#78350f" stroke="#facc15" strokeWidth="1" />
+                  <text x="278" y="725" textAnchor="middle" fill="#fef08a" fontSize="7.5" fontWeight="900">
                     👑 BAN GIÁM ĐỐC
                   </text>
 
