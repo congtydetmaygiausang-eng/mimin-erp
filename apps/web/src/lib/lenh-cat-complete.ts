@@ -30,6 +30,95 @@ function completeCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
   };
 }
 
+function reopenCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
+  if (!catChiTiet) return undefined;
+  return {
+    nhanLieu: catChiTiet.nhanLieu === "khong_can" ? "khong_can" : "cho_lam",
+    traiVai: catChiTiet.traiVai === "khong_can" ? "khong_can" : "cho_lam",
+    catHang: catChiTiet.catHang === "khong_can" ? "khong_can" : "cho_lam",
+    epNhan: catChiTiet.epNhan === "khong_can" ? "khong_can" : "cho_lam",
+    epKeo: catChiTiet.epKeo === "khong_can" ? "khong_can" : "cho_lam",
+  };
+}
+
+/**
+ * Reset toàn bộ công đoạn và dữ liệu cắt/thực tế theo màu về trạng thái chưa làm (`cho_giao`),
+ * dùng chung cho cả mở lại lệnh `HoanThanh -> Đang làm` lẫn đưa lệnh ở Tổ Cắt về `Chưa nhận việc`.
+ */
+export function buildResetStagesAndColorsFields(lc: LenhCat): {
+  phanCong: CongDoanItem[];
+  dsMau: MauVai[];
+  tongSLThucTe: number;
+  tongSLThucTeAo: number;
+  tongSLThucTeQuan: number;
+} {
+  const phanCong = (Array.isArray(lc.phanCong) ? lc.phanCong : []).map((pc) => {
+    const nextCatChiTiet = reopenCatChiTiet(pc.catChiTiet);
+    return {
+      ...pc,
+      trangThaiCD: "cho_giao" as const,
+      ngayNhanViec: undefined,
+      ngayHoanThanh: undefined,
+      soLuongHoanThanh: 0,
+      soLuongDatCuoi: undefined,
+      soLuongLoi: 0,
+      soLuongSuaXong: undefined,
+      soLuongPhePham: undefined,
+      lyDoLoi: undefined,
+      chiTietMau: [],
+      lichSuQC: [],
+      lichSuNhapSL: [],
+      ...(nextCatChiTiet ? { catChiTiet: nextCatChiTiet } : {}),
+    } as CongDoanItem;
+  });
+
+  const dsMau = (Array.isArray(lc.dsMau) ? lc.dsMau : []).map((mau) => {
+    const { aoDuTheoSize: _aoDu, quanDuTheoSize: _quanDu, kgThucTe: _kg, ...restMau } = mau;
+    return {
+      ...restMau,
+      slThucTe: 0,
+      tyLeSizeChiTiet: {},
+    };
+  });
+
+  return {
+    phanCong,
+    dsMau,
+    tongSLThucTe: 0,
+    tongSLThucTeAo: 0,
+    tongSLThucTeQuan: 0,
+  };
+}
+
+/**
+ * Mở lại một lệnh cắt đang `HoanThanh` quay về trạng thái `DangCat` ("Đang làm"):
+ * - Đưa toàn bộ các khâu trong `phanCong` về `cho_giao` và reset sản lượng/lỗi/chi tiết về `0`
+ *   để cập nhật lại từng mã từ bước Chờ nhận việc ở Tổ Cắt và ẩn lệnh khỏi mục Hoàn thành ở mọi khâu.
+ * - Reset `slThucTe`, `tyLeSizeChiTiet`, `tongSLThucTe` về `0` nhưng giữ nguyên định mức/kế hoạch `dsMau`.
+ * - Đánh dấu `bangCOGS.vatTuDaChotTruocDo = true` (giữ nguyên `khoDaTru` & `phuLieuDaTru`) để
+ *   TUYỆT ĐỐI không cộng trả tồn kho và không trừ thêm tồn kho gây lệch vật tư.
+ */
+export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
+  const resetFields = buildResetStagesAndColorsFields(lc);
+
+  const nextBangCOGS = {
+    ...(lc.bangCOGS || {
+      tongTienVai: 0,
+      tongTienPhuLieu: 0,
+      giaCong1SP: 0,
+      tongChiPhiCoDinh: 0,
+      giaVonBinhQuan: 0,
+    }),
+    vatTuDaChotTruocDo: true,
+  } as LenhCat["bangCOGS"];
+
+  return {
+    trangThai: "DangCat",
+    ...resetFields,
+    bangCOGS: nextBangCOGS,
+  };
+}
+
 /**
  * Đánh dấu toàn bộ công đoạn hiện có của lệnh cắt sang `hoan_thanh` khi chốt Hoàn thành
  * từ tab Lệnh cắt (đồng bộ đến tận khâu Hoàn Thiện Tổng Hợp), đồng thời giữ nguyên

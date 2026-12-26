@@ -8,6 +8,10 @@
 
 import type { KhoVai } from "@/lib/data/real-data";
 import {
+  readCustomFabricHexOverrides,
+  resolveKnownKhoVaiColorHex,
+} from "./fabric-color-palette";
+import {
   DEFAULT_SPLICE_SEAM_CM,
   mapGarmentCutToPatternRule,
   type FabricColorGroup,
@@ -151,23 +155,59 @@ const FABRIC_COLOR_HINTS: { keywords: string[]; rgb: RgbColor }[] = [
   { keywords: ["xanh nhot", "co vit"], rgb: { r: 28, g: 92, b: 108 } },
 ];
 
+function parseHexToRgb(hex?: string | null): RgbColor | null {
+  if (!hex || !/^#?[0-9a-fA-F]{6}$/.test(hex)) return null;
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex;
+  return {
+    r: parseInt(clean.slice(0, 2), 16),
+    g: parseInt(clean.slice(2, 4), 16),
+    b: parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+function resolveCandidateKhoVaiRgb(
+  item: KhoVai,
+  customHexOverrides?: Record<string, string>
+): RgbColor | null {
+  const calibratedHex = resolveKnownKhoVaiColorHex(item, customHexOverrides);
+  const calibratedRgb = parseHexToRgb(calibratedHex);
+  if (calibratedRgb) return calibratedRgb;
+
+  const label = `${item.mauChuan || ""} ${item.mauSac || ""} ${item.tenChuan || ""} ${item.tenVT || ""}`
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/gi, "d")
+    .toLowerCase();
+  const hint = FABRIC_COLOR_HINTS.find((h) => h.keywords.some((kw) => label.includes(kw)));
+  return hint ? hint.rgb : null;
+}
+
 export function matchClusterToKhoVai(
   rgb: RgbColor,
-  khoVai: KhoVai[]
+  khoVai: KhoVai[],
+  customHexOverrides?: Record<string, string>
 ): DetectedColorCluster["matchedKhoVai"] | undefined {
   if (!khoVai || khoVai.length === 0) return undefined;
-  let best: { item: KhoVai; dist: number } | null = null;
+  const overrides = customHexOverrides ?? readCustomFabricHexOverrides();
+  let best: { item: KhoVai; dist: number; inStock: boolean } | null = null;
   for (const v of khoVai) {
-    const label = `${v.mauSac || ""} ${v.tenVT || ""}`
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/đ/gi, "d")
-      .toLowerCase();
-    const hint = FABRIC_COLOR_HINTS.find((h) => h.keywords.some((kw) => label.includes(kw)));
-    if (!hint) continue;
-    const d = colorDist(rgb, hint.rgb);
-    if (!best || d < best.dist) {
-      best = { item: v, dist: d };
+    const targetRgb = resolveCandidateKhoVaiRgb(v, overrides);
+    if (!targetRgb) continue;
+    const d = colorDist(rgb, targetRgb);
+    const inStock = (Number(v.tonKho) || 0) > 0;
+    // Khi 2 mã vải gần như đồng màu (chênh <= 5), ưu tiên mã đang còn tồn kho
+    const betterOnStockTie =
+      best !== null &&
+      Math.abs(d - best.dist) <= 5 &&
+      inStock &&
+      !best.inStock;
+    const worseOnStockTie =
+      best !== null &&
+      Math.abs(d - best.dist) <= 5 &&
+      !inStock &&
+      best.inStock;
+    if (!best || betterOnStockTie || (!worseOnStockTie && d < best.dist)) {
+      best = { item: v, dist: d, inStock };
     }
   }
   if (!best) return undefined;
@@ -182,7 +222,8 @@ export function matchClusterToKhoVai(
 export function matchLabelToKhoVai(
   colorLabel: string,
   hex: string | undefined,
-  khoVai: KhoVai[]
+  khoVai: KhoVai[],
+  customHexOverrides?: Record<string, string>
 ): DetectedColorCluster["matchedKhoVai"] | undefined {
   if (!khoVai || khoVai.length === 0) return undefined;
   const norm = (s: string) =>
@@ -193,12 +234,19 @@ export function matchLabelToKhoVai(
       .toLowerCase()
       .trim();
   const target = norm(colorLabel);
+  const rgbFromHex = parseHexToRgb(hex);
+
   if (target) {
-    const exact = khoVai.find((v) => {
-      const n = norm(`${v.mauSac || ""} ${v.tenVT || ""}`);
-      return n.includes(target) || target.split(/[\s/]+/).every((tok) => tok.length >= 2 && n.includes(tok));
+    const tokens = target.split(/[\s/]+/).filter((tok) => tok.length >= 2);
+    const phraseMatches = khoVai.filter((v) => {
+      const n = norm(`${v.mauChuan || ""} ${v.mauSac || ""} ${v.tenChuan || ""} ${v.tenVT || ""}`);
+      return (
+        n.includes(target) ||
+        (tokens.length > 0 && tokens.every((tok) => n.includes(tok)))
+      );
     });
-    if (exact) {
+    if (phraseMatches.length === 1) {
+      const exact = phraseMatches[0];
       return {
         maVT: exact.maVT,
         tenVT: exact.tenVT,
@@ -206,15 +254,22 @@ export function matchLabelToKhoVai(
         tonKho: Number(exact.tonKho) || 0,
       };
     }
+    if (phraseMatches.length > 1) {
+      if (rgbFromHex) {
+        const refined = matchClusterToKhoVai(rgbFromHex, phraseMatches, customHexOverrides);
+        if (refined) return refined;
+      }
+      const inStock = phraseMatches.find((v) => (Number(v.tonKho) || 0) > 0) || phraseMatches[0];
+      return {
+        maVT: inStock.maVT,
+        tenVT: inStock.tenVT,
+        mauSac: inStock.mauSac || inStock.tenVT,
+        tonKho: Number(inStock.tonKho) || 0,
+      };
+    }
   }
-  if (hex && /^#?[0-9a-fA-F]{6}$/.test(hex)) {
-    const clean = hex.startsWith("#") ? hex.slice(1) : hex;
-    const rgb: RgbColor = {
-      r: parseInt(clean.slice(0, 2), 16),
-      g: parseInt(clean.slice(2, 4), 16),
-      b: parseInt(clean.slice(4, 6), 16),
-    };
-    return matchClusterToKhoVai(rgb, khoVai);
+  if (rgbFromHex) {
+    return matchClusterToKhoVai(rgbFromHex, khoVai, customHexOverrides);
   }
   return undefined;
 }
@@ -646,6 +701,52 @@ export function analyzeGarmentPixelGrid(
         group: "phoi1",
         included: keep,
         reason: keep ? "Mảnh phối màu khớp cấu trúc ảnh mẫu" : "Ảnh mẫu 1 màu trơn → Không cần mảng phối rời",
+      };
+    }
+
+    if (tpl.category === "quan_than") {
+      let pantsGroup: FabricColorGroup = "chinh";
+      if (lowerBody && colors.length >= 2) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        colors.slice(0, 3).forEach((c, ci) => {
+          const d = colorDist(lowerBody, c.rgb);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = ci;
+          }
+        });
+        pantsGroup = bestIdx === 1 ? "phoi1" : bestIdx === 2 ? "phoi2" : "chinh";
+      }
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: pantsGroup,
+        included: true,
+        reason:
+          pantsGroup === "chinh"
+            ? "Quần đồng màu vải chủ đạo"
+            : "Quần phối màu riêng biệt với thân áo",
+      };
+    }
+
+    if ((tpl.category === "than_truoc" || tpl.category === "than_sau") && templates.some((x) => x.category === "quan_than") && upperChest && lowerBody && colorDist(upperChest, lowerBody) > 42 && colors.length >= 2) {
+      let shirtIdx = 0;
+      let bestDist = Infinity;
+      colors.slice(0, 3).forEach((c, ci) => {
+        const d = colorDist(upperChest, c.rgb);
+        if (d < bestDist) {
+          bestDist = d;
+          shirtIdx = ci;
+        }
+      });
+      const shirtGroup: FabricColorGroup = shirtIdx === 1 ? "phoi1" : shirtIdx === 2 ? "phoi2" : "chinh";
+      return {
+        pieceName: tpl.pieceName,
+        category: tpl.category,
+        group: shirtGroup,
+        included: true,
+        reason: shirtGroup === "chinh" ? "Thân áo theo màu chủ đạo" : "Màu thân áo nhận diện vùng thân trên",
       };
     }
 
@@ -1194,4 +1295,195 @@ export async function analyzeGarmentPhotoFile(
   } catch {
     return localResult;
   }
+}
+
+export interface PartKhoVaiMatchResult {
+  part: "ao" | "quan";
+  matchedVai: KhoVai | null;
+  primaryCluster: DetectedColorCluster | null;
+  trimColorLabels: string[];
+  method: GarmentPhotoAnalysisResult["method"];
+  summary: string;
+}
+
+function makeProbePiece(
+  pieceName: string,
+  category: PatternPieceCategory,
+  defaultGroup: FabricColorGroup
+): PltPatternTemplate {
+  const samplePiece = {
+    id: `PROBE-${pieceName}`,
+    pieceName,
+    size: "L",
+    bundleCode: "PROBE",
+    category,
+    defaultGroup,
+    polygon: [
+      { x: 0, y: 0 },
+      { x: 20000, y: 0 },
+      { x: 20000, y: 28000 },
+      { x: 0, y: 28000 },
+    ],
+    internals: [],
+    widthUnits: 20000,
+    heightUnits: 28000,
+    widthCm: 50,
+    heightCm: 70,
+    areaCm2: 3500,
+    perimeterCm: 240,
+    notchCount: 0,
+    markerX: 0,
+    markerY: 0,
+  };
+  return {
+    pieceName,
+    category,
+    defaultGroup,
+    defaultMultiplier: 1,
+    sizes: ["L"],
+    piecesBySize: { L: samplePiece },
+    samplePiece,
+  };
+}
+
+/**
+ * Tạo danh sách mảnh đại diện gọn nhẹ để tái sử dụng nguyên bộ máy nhận diện màu
+ * (Gemini/OpenAI Vision + Canvas Local Vision) bên ngoài tab .PLT.
+ */
+export function createColorProbeTemplates(
+  part: "ao" | "quan",
+  isSetPhoto = false
+): PltPatternTemplate[] {
+  const base: PltPatternTemplate[] = [
+    makeProbePiece("THAN TRUOC", "than_truoc", "chinh"),
+    makeProbePiece("THAN SAU", "than_sau", "chinh"),
+    makeProbePiece("TAY", "tay", "chinh"),
+    makeProbePiece("BO CO", "co_tru", "phoi1"),
+  ];
+  if (part === "quan" || isSetPhoto) {
+    base.push(makeProbePiece("QUAN", "quan_than", "chinh"));
+  }
+  return base;
+}
+
+/**
+ * Đối chiếu kết quả phân tích ảnh mẫu về đúng mã vải trong Kho Vải Thành Phẩm cho phần Áo hoặc Quần.
+ */
+export function resolvePartColorMatchFromAnalysis(
+  analysis: GarmentPhotoAnalysisResult,
+  part: "ao" | "quan",
+  khoVai: KhoVai[],
+  customHexOverrides?: Record<string, string>
+): PartKhoVaiMatchResult {
+  const colors = analysis.colors || [];
+  if (colors.length === 0 || khoVai.length === 0) {
+    return {
+      part,
+      matchedVai: null,
+      primaryCluster: colors[0] || null,
+      trimColorLabels: [],
+      method: analysis.method,
+      summary: analysis.summary,
+    };
+  }
+
+  const targetAssignment =
+    part === "quan"
+      ? analysis.assignments?.find((a) => a.category === "quan_than" && a.included !== false)
+      : analysis.assignments?.find(
+          (a) =>
+            (a.category === "than_truoc" || a.category === "than_sau") &&
+            a.included !== false
+        );
+
+  const groupIndex =
+    targetAssignment?.group === "phoi1"
+      ? 1
+      : targetAssignment?.group === "phoi2"
+        ? 2
+        : 0;
+  const primaryCluster = colors[groupIndex] || colors[0];
+
+  const matchedSummary =
+    primaryCluster.matchedKhoVai ||
+    matchLabelToKhoVai(primaryCluster.labelVi, primaryCluster.hex, khoVai, customHexOverrides) ||
+    matchClusterToKhoVai(primaryCluster.rgb, khoVai, customHexOverrides);
+
+  const matchedVai = matchedSummary
+    ? khoVai.find((v) => v.maVT === matchedSummary.maVT) || null
+    : null;
+
+  const primaryColorNameNorm = (matchedVai?.mauChuan || matchedVai?.mauSac || "")
+    .trim()
+    .toLowerCase();
+
+  const trimColorLabels: string[] = [];
+  const hasRealTrimFeature = Boolean(
+    analysis.garmentFeatures?.hasCollarTrim ||
+      analysis.garmentFeatures?.hasCuffTrim ||
+      analysis.garmentFeatures?.hasContrastSleeve ||
+      analysis.garmentFeatures?.hasSidePanelSplice ||
+      analysis.garmentFeatures?.hasColorBlockTorso ||
+      analysis.garmentFeatures?.hasPlacketContrast
+  );
+
+  if (hasRealTrimFeature) {
+    for (const cluster of colors) {
+      if (cluster === primaryCluster) continue;
+      if ((Number(cluster.ratioPct) || 0) < 5) continue;
+      const trimSummary =
+        cluster.matchedKhoVai ||
+        matchLabelToKhoVai(cluster.labelVi, cluster.hex, khoVai, customHexOverrides) ||
+        matchClusterToKhoVai(cluster.rgb, khoVai, customHexOverrides);
+      const trimItem = trimSummary
+        ? khoVai.find((v) => v.maVT === trimSummary.maVT)
+        : undefined;
+      const trimName = (trimItem?.mauChuan || trimItem?.mauSac || "").trim();
+      if (
+        trimName &&
+        trimName.toLowerCase() !== primaryColorNameNorm &&
+        !trimColorLabels.some((x) => x.toLowerCase() === trimName.toLowerCase())
+      ) {
+        trimColorLabels.push(trimName);
+      }
+    }
+  }
+
+  return {
+    part,
+    matchedVai,
+    primaryCluster,
+    trimColorLabels: trimColorLabels.slice(0, 2),
+    method: analysis.method,
+    summary: analysis.summary,
+  };
+}
+
+/**
+ * Nhận diện màu sản phẩm từ ảnh (tái sử dụng pipeline AI Vision + Canvas của tab Rập .PLT)
+ * và trả về mã vải khớp nhất trong Kho Vải Thành Phẩm.
+ */
+export async function detectGarmentKhoVaiColor(
+  imageDataUrl: string,
+  khoVai: KhoVai[],
+  options?: {
+    part?: "ao" | "quan";
+    isSetPhoto?: boolean;
+    fileName?: string;
+    invokeEdge?: (payload: Record<string, unknown>) => Promise<EdgeAnalysisPayload | null>;
+    customHexOverrides?: Record<string, string>;
+  }
+): Promise<PartKhoVaiMatchResult> {
+  const part = options?.part ?? "ao";
+  const templates = createColorProbeTemplates(part, options?.isSetPhoto);
+  const analysis = await analyzeGarmentPhotoFile(imageDataUrl, templates, khoVai, {
+    fileName: options?.fileName,
+    invokeEdge: options?.invokeEdge,
+  });
+  return resolvePartColorMatchFromAnalysis(
+    analysis,
+    part,
+    khoVai,
+    options?.customHexOverrides
+  );
 }

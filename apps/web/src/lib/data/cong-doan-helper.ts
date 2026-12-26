@@ -451,6 +451,13 @@ export function scaleChiTietMauByTarget(
 export function sanSangChoCongDoan(lc: LenhCat, pc: any): boolean {
   const rank = productionStageRank(pc);
   if (rank <= 0) return true;
+  if (
+    pc?.trangThaiCD === "dang_lam" ||
+    pc?.trangThaiCD === "cho_qc" ||
+    pc?.trangThaiCD === "co_loi"
+  ) {
+    return true;
+  }
   const prereqs = congDoanTienQuyet(lc, pc);
   if (prereqs.length === 0) return true;
   return prereqs.every((p: any) => p?.trangThaiCD === "hoan_thanh");

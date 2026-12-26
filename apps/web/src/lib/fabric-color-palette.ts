@@ -127,10 +127,10 @@ function matchHexByColorKeyword(text: string): string | null {
   return null;
 }
 
-export function resolveKhoVaiColorHex(
+export function resolveKnownKhoVaiColorHex(
   item: Pick<KhoVai, "maVT" | "maMoi" | "tenVT" | "tenChuan" | "mauSac" | "mauChuan">,
   customOverrides?: Record<string, string>
-): string {
+): string | null {
   const code = normalizeFabricCode(item.maMoi || item.maVT);
   const rawMaVT = (item.maVT || "").trim().toUpperCase();
 
@@ -158,7 +158,14 @@ export function resolveKhoVaiColorHex(
   }
 
   if (byKeyword) return byKeyword;
-  return "#9CA3AF";
+  return null;
+}
+
+export function resolveKhoVaiColorHex(
+  item: Pick<KhoVai, "maVT" | "maMoi" | "tenVT" | "tenChuan" | "mauSac" | "mauChuan">,
+  customOverrides?: Record<string, string>
+): string {
+  return resolveKnownKhoVaiColorHex(item, customOverrides) ?? "#9CA3AF";
 }
 
 export function buildStudioFabricCatalog(

@@ -1,11 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildResetToCatUnreceivedPatch,
+  canResetToCatToUnreceived,
   computeToCatMetrics,
   matchesToCatQuickFilter,
   resolveToCatStageStatus,
   syncCuttingStageFromSizes,
 } from "./to-cat-logic";
+import {
+  describeResetToCatUnreceivedBatch,
+  executeResetToCatUnreceived,
+} from "./lenh-cat-stock-sync";
 import {
   isLenhCatVisibleInToCat,
   shouldConfirmForwardToToCat,
@@ -216,4 +222,87 @@ test("7. sequential applyStageColorEntries preserves all colors including duplic
   const metrics = computeToCatMetrics(step3, catPc);
   assert.equal(metrics.hasCatEntered, true);
   assert.equal(metrics.slCatThucTe, 447);
+});
+
+test("8. canResetToCatToUnreceived, buildResetToCatUnreceivedPatch & executeResetToCatUnreceived return To Cat orders cleanly to Chờ nhận việc without touching pre-closed inventory", async () => {
+  const alreadyWaiting = makeOrder({
+    trangThai: "ChuyenTiep",
+    tongSLThucTe: 0,
+    phanCong: [
+      { id: "cat", tenCongDoan: "Cắt", trangThaiCD: "cho_giao", soLuong: 320, soLuongHoanThanh: 0 } as unknown as CongDoanItem,
+    ],
+  });
+  assert.equal(canResetToCatToUnreceived(alreadyWaiting), false);
+
+  const cuttingOrder = makeOrder({
+    id: "LC-REOPEN-CAT-1",
+    trangThai: "DangCat",
+    tongSLThucTe: 200,
+    dsMau: [
+      {
+        ten: "XÁM CHÌ 035",
+        maVai: "VAI-10",
+        dinhMuc: 0.3,
+        slDuKien: 320,
+        slThucTe: 200,
+        ghiChu: "",
+        img: "",
+        phanBoSize: [{ size: "L", sl: 160 }, { size: "XL", sl: 160 }],
+        tyLeSizeChiTiet: { cat: [{ size: "L", sl: 100 }, { size: "XL", sl: 100 }] },
+      },
+    ],
+    bangCOGS: {
+      tongTienVai: 0,
+      tongTienPhuLieu: 0,
+      giaCong1SP: 0,
+      tongChiPhiCoDinh: 0,
+      giaVonBinhQuan: 0,
+      vatTuDaChotTruocDo: true,
+    },
+    phanCong: [
+      {
+        id: "cat",
+        tenCongDoan: "Cắt",
+        trangThaiCD: "dang_lam",
+        soLuongHoanThanh: 200,
+        ngayNhanViec: "2026-12-25",
+        catChiTiet: { nhanLieu: "hoan_thanh", traiVai: "hoan_thanh", catHang: "cho_lam", epNhan: "khong_can", epKeo: "cho_lam" },
+      } as unknown as CongDoanItem,
+      { id: "in", tenCongDoan: "In/Thêu", trangThaiCD: "dang_lam", soLuongHoanThanh: 0 } as unknown as CongDoanItem,
+    ],
+  });
+  assert.equal(canResetToCatToUnreceived(cuttingOrder), true);
+
+  const summary = describeResetToCatUnreceivedBatch([cuttingOrder]);
+  assert.equal(summary.total, 1);
+  assert.equal(summary.stockPreservedCount, 1);
+  assert.equal(summary.stockRefundCount, 0);
+
+  let savedPatch: Partial<LenhCat> | null = null;
+  const execRes = await executeResetToCatUnreceived({
+    lc: cuttingOrder,
+    nguoiThucHien: "anh Cường",
+    user: { id: "u1", name: "Hồ Minh Sang" },
+    suaLenhCat: async (_id, patch) => {
+      savedPatch = patch;
+    },
+  });
+
+  assert.equal(execRes.ok, true);
+  assert.equal(execRes.preservedStock, true);
+  assert.equal(execRes.daHoanVai.length, 0);
+  assert.ok(savedPatch);
+  const directPatch = buildResetToCatUnreceivedPatch(cuttingOrder);
+  assert.equal(directPatch.trangThai, "ChuyenTiep");
+  assert.equal(directPatch.tongSLThucTe, 0);
+  assert.equal(directPatch.dsMau?.[0]?.slThucTe, 0);
+  assert.equal(directPatch.dsMau?.[0]?.slDuKien, 320);
+  assert.deepEqual(directPatch.dsMau?.[0]?.tyLeSizeChiTiet, {});
+  assert.equal(directPatch.bangCOGS?.vatTuDaChotTruocDo, true);
+  assert.equal(directPatch.phanCong?.[0]?.trangThaiCD, "cho_giao");
+  assert.equal(directPatch.phanCong?.[0]?.ngayNhanViec, undefined);
+  assert.equal(directPatch.phanCong?.[1]?.trangThaiCD, "cho_giao");
+
+  const finishedOrder = makeOrder({ trangThai: "HoanThanh" });
+  assert.equal(canResetToCatToUnreceived(finishedOrder), false);
 });
