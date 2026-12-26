@@ -62,7 +62,7 @@ const BLUEPRINT_ZONES: BlueprintZone[] = [
     areaM2: 120,
     x: 232,
     y: 454,
-    w: 410,
+    w: 382,
     h: 162,
   },
   {
@@ -70,9 +70,9 @@ const BLUEPRINT_ZONES: BlueprintZone[] = [
     agentId: "minh",
     title: "KHU VỰC 4 BÀN ỦI & KHUY NÚT",
     areaM2: 100,
-    x: 654,
+    x: 678,
     y: 454,
-    w: 490,
+    w: 466,
     h: 162,
   },
   {
@@ -255,12 +255,21 @@ export function Factory2DBlueprintMap({
           ◀── LỐI ĐI CHÍNH TỪ CỔNG VÀO XƯỞNG (SÀN EPOXY · VẠCH VÀNG) ──◀
         </text>
 
-        {/* CÁC BỨC TƯỜNG NGĂN PHÒNG & VÁCH KÍNH CHUẨN VIDEO */}
+        {/* CÁC BỨC TƯỜNG NGĂN PHÒNG & CỔNG THÔNG CHUẨN VIDEO */}
+        {/* Tường ngang giữa Khu Cắt/NPL và Khu dưới: mở 2 cổng (Cổng Khu Cắt x=238..364 & Cổng Thông NPL x=618..676) */}
         <line x1="18" y1="447" x2="238" y2="447" stroke="#f8fafc" strokeWidth="9" />
-        <line x1="364" y1="447" x2="1152" y2="447" stroke="#f8fafc" strokeWidth="9" />
+        <line x1="364" y1="447" x2="618" y2="447" stroke="#f8fafc" strokeWidth="9" />
+        <line x1="676" y1="447" x2="1152" y2="447" stroke="#f8fafc" strokeWidth="9" />
         <rect x="236" y="435" width="130" height="24" rx="5" fill="#0f2d52" stroke="#facc15" strokeWidth="2" />
         <text x="301" y="451" textAnchor="middle" fill="#ffffff" fontSize="9.5" fontWeight="900">
           CỔNG KHU CẮT VẢI
+        </text>
+        {/* Lối thông mở (không tường) giữa Đóng gói & 4 Bàn ủi đi thẳng lên Khu Soạn NPL */}
+        <rect x="620" y="440" width="54" height="184" fill="rgba(22, 163, 74, 0.35)" />
+        <line x1="647" y1="444" x2="647" y2="622" stroke="#facc15" strokeWidth="2.5" strokeDasharray="6 5" />
+        <rect x="615" y="435" width="64" height="22" rx="5" fill="#065f46" stroke="#facc15" strokeWidth="1.8" />
+        <text x="647" y="450" textAnchor="middle" fill="#fef08a" fontSize="8.5" fontWeight="900">
+          ▲ CỔNG NPL
         </text>
 
         {/* Tường ngăn Khâu Cắt & Kho Vải (cửa mở thông y=170..240) */}
@@ -581,7 +590,7 @@ export function Factory2DBlueprintMap({
               {z.id === "dong-goi-tp" && (
                 <g>
                   <path
-                    d="M 264 494 L 264 584 L 614 584 L 614 494"
+                    d="M 254 494 L 254 584 L 598 584 L 598 494"
                     fill="none"
                     stroke="#facc15"
                     strokeWidth="3.5"
@@ -589,13 +598,13 @@ export function Factory2DBlueprintMap({
                   {/* Kệ chất hàng thành phẩm sau đóng gói dọc tường trên Khu Đóng Gói */}
                   <g filter="url(#tableShadow)">
                     <title>Kệ chất hàng thành phẩm sau đóng gói (Khu Đóng Gói)</title>
-                    <rect x="268" y="484" width="234" height="20" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
+                    <rect x="260" y="484" width="224" height="20" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.5" />
                     {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                       <rect
                         key={i}
-                        x={274 + i * 25}
+                        x={265 + i * 24}
                         y="488"
-                        width="19"
+                        width="18"
                         height="12"
                         rx="2"
                         fill={["#1e3a8a", "#f8fafc", "#111827", "#3f6212", "#d6d3d1", "#cbd5e1"][i % 6]}
@@ -605,49 +614,49 @@ export function Factory2DBlueprintMap({
                   {/* Thùng carton đóng hàng bên phải */}
                   {[0, 1, 2].map((c) => (
                     <g key={c} filter="url(#tableShadow)">
-                      <rect x={510 + c * 32} y={484} width="26" height="22" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
-                      <line x1={510 + c * 32} y1={495} x2={536 + c * 32} y2={495} stroke="#fef08a" strokeWidth="1.2" />
+                      <rect x={496 + c * 32} y={484} width="26" height="22" rx="3" fill="#b45309" stroke="#fde68a" strokeWidth="1" />
+                      <line x1={496 + c * 32} y1={495} x2={522 + c * 32} y2={495} stroke="#fef08a" strokeWidth="1.2" />
                     </g>
                   ))}
                   {/* Bàn gấp xếp & đóng túi Ri */}
                   <g filter="url(#tableShadow)">
-                    <rect x="284" y="528" width="310" height="48" rx="5" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
-                    <FoldedPoloIcon x={298} y={539} color="#1e3a8a" />
-                    <FoldedPoloIcon x={332} y={539} color="#e2e8f0" />
-                    <FoldedPoloIcon x={366} y={539} color="#111827" />
-                    <FoldedPoloIcon x={400} y={539} color="#d6d3d1" />
-                    <FoldedPoloIcon x={434} y={539} color="#3f6212" />
-                    <FoldedPoloIcon x={468} y={539} color="#1e3a8a" />
-                    <FoldedPoloIcon x={502} y={539} color="#ffffff" />
-                    <rect x="542" y="534" width="38" height="34" rx="3" fill="#d97706" stroke="#fef08a" strokeWidth="1.2" />
+                    <rect x="266" y="528" width="320" height="48" rx="5" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
+                    <FoldedPoloIcon x={278} y={539} color="#1e3a8a" />
+                    <FoldedPoloIcon x={312} y={539} color="#e2e8f0" />
+                    <FoldedPoloIcon x={346} y={539} color="#111827" />
+                    <FoldedPoloIcon x={380} y={539} color="#d6d3d1" />
+                    <FoldedPoloIcon x={414} y={539} color="#3f6212" />
+                    <FoldedPoloIcon x={448} y={539} color="#1e3a8a" />
+                    <FoldedPoloIcon x={482} y={539} color="#ffffff" />
+                    <rect x="526" y="534" width="44" height="34" rx="3" fill="#d97706" stroke="#fef08a" strokeWidth="1.2" />
                   </g>
                   {/* 3 Nhân sự đứng gấp xếp */}
-                  <TopDownWorker x={330} y={518} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={440} y={518} shirt="#ffffff" rotate={180} />
-                  <TopDownWorker x={550} y={518} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={318} y={518} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={426} y={518} shirt="#ffffff" rotate={180} />
+                  <TopDownWorker x={534} y={518} shirt="#ffffff" rotate={180} />
                 </g>
               )}
 
               {/* 6. KHU VỰC 4 BÀN ỦI & 3 MÁY KHUY NÚT: 4 BÀN ỦI + BÌNH HƠI + ÁO + 4 THỢ ỦI */}
               {z.id === "khu-ui" && (
                 <g>
-                  <rect x="668" y="486" width="464" height="114" rx="4" fill="none" stroke="#facc15" strokeWidth="3.5" />
+                  <rect x="688" y="486" width="444" height="114" rx="4" fill="none" stroke="#facc15" strokeWidth="3.5" />
                   {[1, 2, 3, 4].map((idx) => {
-                    const bx = 680 + (idx - 1) * 112;
+                    const bx = 698 + (idx - 1) * 108;
                     return (
                       <g key={idx}>
                         <g filter="url(#tableShadow)">
                           {/* Bàn ủi trắng */}
-                          <rect x={bx} y={496} width="78" height="44" rx="4" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
+                          <rect x={bx} y={496} width="76" height="44" rx="4" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
                           {/* Áo đang trải trên bàn ủi */}
-                          <FoldedPoloIcon x={bx + 26} y={505} color={idx % 2 === 0 ? "#1e3a8a" : "#334155"} />
+                          <FoldedPoloIcon x={bx + 25} y={505} color={idx % 2 === 0 ? "#1e3a8a" : "#334155"} />
                           {/* Bình hơi ủi inox bên cạnh */}
-                          <rect x={bx + 82} y={504} width="18" height="28" rx="4" fill="#cbd5e1" stroke="#475569" strokeWidth="1.2" />
-                          <circle cx={bx + 91} cy={514} r="4" fill="#38bdf8" />
+                          <rect x={bx + 80} y={504} width="17" height="28" rx="4" fill="#cbd5e1" stroke="#475569" strokeWidth="1.2" />
+                          <circle cx={bx + 88.5} cy={514} r="4" fill="#38bdf8" />
                         </g>
                         {/* Thợ ủi đứng trước bàn */}
-                        <TopDownWorker x={bx + 39} y={554} shirt="#ffffff" rotate={0} />
-                        <text x={bx + 39} y={578} textAnchor="middle" fill="#fef08a" fontSize="9.5" fontWeight="900">
+                        <TopDownWorker x={bx + 38} y={554} shirt="#ffffff" rotate={0} />
+                        <text x={bx + 38} y={578} textAnchor="middle" fill="#fef08a" fontSize="9.5" fontWeight="900">
                           ♨️ Bàn ủi {idx}
                         </text>
                       </g>

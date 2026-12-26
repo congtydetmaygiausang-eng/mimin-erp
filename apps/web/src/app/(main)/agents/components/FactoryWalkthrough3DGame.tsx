@@ -418,9 +418,10 @@ export function FactoryWalkthrough3DGame({
     addWall(18, 836, 1152, 836);
     addWall(18, 18, 18, 836);
 
-    // Tường ngăn ngang Khu Cắt/NPL với khu dưới (có CỔNG VÒM KHU CẮT mở tại x=238..364)
+    // Tường ngăn ngang Khu Cắt/NPL với khu dưới: mở 2 cổng thông (Cổng Khu Cắt x=238..364 & Cổng Thông NPL x=618..678)
     addWall(18, 447, 238, 447);
-    addWall(364, 447, 1152, 447);
+    addWall(364, 447, 618, 447);
+    addWall(678, 447, 1152, 447);
     // Biển cổng vòm KHU VỰC CẮT VẢI
     const archSign = new THREE.Mesh(
       new THREE.PlaneGeometry(5.2, 1.15),
@@ -1020,9 +1021,10 @@ export function FactoryWalkthrough3DGame({
             stroke="#e2e8f0"
             strokeWidth="12"
           />
-          {/* Tường ngăn chính */}
+          {/* Tường ngăn chính (mở 2 cổng: Khu Cắt x=238..364 & Cổng Thông NPL x=618..678) */}
           <line x1="18" y1="447" x2="238" y2="447" stroke="#ffffff" strokeWidth="10" />
-          <line x1="364" y1="447" x2="1152" y2="447" stroke="#ffffff" strokeWidth="10" />
+          <line x1="364" y1="447" x2="618" y2="447" stroke="#ffffff" strokeWidth="10" />
+          <line x1="678" y1="447" x2="1152" y2="447" stroke="#ffffff" strokeWidth="10" />
           <line x1="530" y1="18" x2="530" y2="168" stroke="#ffffff" strokeWidth="10" />
           <line x1="530" y1="242" x2="530" y2="447" stroke="#ffffff" strokeWidth="10" />
           <line x1="226" y1="447" x2="226" y2="836" stroke="#ffffff" strokeWidth="8" />
