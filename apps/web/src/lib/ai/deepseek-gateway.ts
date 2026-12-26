@@ -31,6 +31,42 @@ function getDeepSeekEnv(): { apiKey: string; baseUrl: string } {
   return { apiKey, baseUrl };
 }
 
+const CLEAN_FORMAT_RULE =
+  "QUY TẮC HIỂN THỊ BẮT BUỘC: Trả lời bằng tiếng Việt ngắn gọn, rõ ràng, dễ đọc cho người quản lý xưởng. TUYỆT ĐỐI KHÔNG dùng ký tự markdown như **, *, ##, ###, hoặc kẻ bảng |---|. Nêu rõ mã lệnh (ví dụ LC-2026-0342), số lượng, hạn giao, người phụ trách và hướng xử lý theo từng dòng ngắn.";
+
+function sanitizeCleanReply(raw: string): string {
+  const lines = raw
+    .replace(/\*\*/g, "")
+    .replace(/__/g, "")
+    .replace(/`+/g, "")
+    .split(/\r?\n/);
+
+  const cleaned: string[] = [];
+  for (let line of lines) {
+    const trimmed = line.trim();
+    // Bỏ dòng kẻ bảng markdown |---|---|
+    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
+    // Bỏ dấu # tiêu đề markdown
+    line = line.replace(/^\s{0,3}#{1,6}\s*/, "");
+    // Chuyển dòng bảng | a | b | c | thành dạng gạch nối dễ đọc
+    if (trimmed.startsWith("|") && trimmed.endsWith("|")) {
+      const cells = trimmed
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim())
+        .filter(Boolean);
+      if (cells.length > 0) {
+        line = `• ${cells.join(" · ")}`;
+      }
+    } else {
+      // Đổi dấu * đầu dòng thành •, bỏ * đơn lẻ còn sót
+      line = line.replace(/^\s*\*\s+/, "• ").replace(/\*/g, "");
+    }
+    cleaned.push(line);
+  }
+  return cleaned.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function mergeConfig(
   agentId: string,
   dbRow?: Partial<AgentConfigRecord> | null,
@@ -259,11 +295,11 @@ class DeepSeekGatewayService {
       };
     }
 
-    // 2. Ghép system_prompt + LIVE_SYNC_DATA + lịch sử chat
+    // 2. Ghép system_prompt + rule định dạng sạch + LIVE_SYNC_DATA + lịch sử chat
     const payloadMessages = [
       {
         role: "system" as const,
-        content: `${config.system_prompt}\n\n${sync.systemMessageJson}`,
+        content: `${config.system_prompt}\n\n${CLEAN_FORMAT_RULE}\n\n${sync.systemMessageJson}`,
       },
       ...userMessages.map((m) => ({
         role: m.role,
@@ -272,10 +308,12 @@ class DeepSeekGatewayService {
     ];
 
     const isReasoner = config.model.includes("reasoner");
+    const effectiveMaxTokens =
+      config.agent_id === "vy" ? config.max_tokens : Math.max(config.max_tokens, 700);
     const requestBody: Record<string, unknown> = {
       model: config.model,
       messages: payloadMessages,
-      max_tokens: config.max_tokens,
+      max_tokens: effectiveMaxTokens,
     };
     if (!isReasoner) {
       requestBody.temperature = config.temperature;
@@ -330,7 +368,8 @@ class DeepSeekGatewayService {
       };
     };
 
-    const reply = (data.choices?.[0]?.message?.content || "").trim();
+    const rawReply = (data.choices?.[0]?.message?.content || "").trim();
+    const reply = sanitizeCleanReply(rawReply);
     const reasoning = data.choices?.[0]?.message?.reasoning_content?.trim();
     const promptTokens = Number(data.usage?.prompt_tokens || 0);
     const completionTokens = Number(data.usage?.completion_tokens || 0);

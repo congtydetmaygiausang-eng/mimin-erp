@@ -1,3 +1,35 @@
+export interface SupplyChainPartner {
+  name: string;
+  englishName: string;
+  role: string;
+  brands: string;
+  mst: string;
+  established: string;
+  representative: string;
+  address: string;
+  scope: string;
+  website: string;
+  masothueUrl: string;
+}
+
+export const SUPPLY_CHAIN_PARTNERS: SupplyChainPartner[] = [
+  {
+    name: "CÔNG TY TNHH DỆT NHUỘM TÂN ĐỨC KHÁNH",
+    englishName: "TAN DUC KHANH TEXTILE DYEING COMPANY LIMITED (TĐKTEX)",
+    role: "Đối tác Dệt nhuộm & Hoàn thiện vải cao cấp",
+    brands: "POLOMIMIN® · MAN PJ®",
+    mst: "1101744462",
+    established: "16/04/2014",
+    representative: "LƯU MẠNH HÙNG",
+    address:
+      "Lô I22-23-24A, Đường số 5, KCN Hải Sơn (GĐ 3+4), Ấp Bình Tiền 2, Xã Đức Hòa Hạ, Huyện Đức Hòa, Tỉnh Long An, Việt Nam",
+    scope:
+      "Hoàn thiện sản phẩm dệt (sợi, dệt, nhuộm, định hình vải cá sấu Poly, Cotton, TC, borip đạt chuẩn màu PTN & kiểm định chất lượng)",
+    website: "https://detnhuomtanduckhanh.com",
+    masothueUrl: "https://masothue.com/1101744462-cong-ty-tnhh-det-nhuom-tan-duc-khanh",
+  },
+];
+
 export interface CompanyTrademark {
   brand: string;
   certificateNo: string;

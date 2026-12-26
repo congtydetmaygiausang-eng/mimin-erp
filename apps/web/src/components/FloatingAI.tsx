@@ -4,17 +4,44 @@ import { useState, useRef, useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import {
   MessageSquare, X, Send, Sparkles, Loader2,
-  Minimize2, Maximize2, Warehouse, ArrowUpRight, Trash2
+  Minimize2, Maximize2, Warehouse, ArrowUpRight, Trash2,
+  ImagePlus, CheckCircle2, ExternalLink
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { AGENT_PERSONAS } from "@/lib/agent-personas";
 import { AgentCuttingOrderButtons } from "@/components/AgentCuttingOrderButtons";
+import { CameraCaptureButton } from "@/components/CameraCaptureButton";
+
+interface VisionParsedAction {
+  action_type:
+    | "nhap_kho_vai"
+    | "xuat_kho_vai"
+    | "ghi_thu_chi"
+    | "tao_lenh_can_tien"
+    | "doc_thong_tin";
+  title: string;
+  summary: string;
+  fields: Record<string, string | number>;
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh"));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  imageUrl?: string;
+  visionAction?: VisionParsedAction;
+  visionExecuted?: boolean;
+  visionResultLink?: string;
   agent?: { id: string; name: string; provider: string; model: string };
   routing?: { taskTypes: string[]; isMultiAgent: boolean; totalAgents: number };
   timestamp: number;
@@ -217,6 +244,9 @@ export function FloatingAI() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [executingMsgId, setExecutingMsgId] = useState<string | null>(null);
 
   // Early return moved to the bottom to prevent React Error #300 (rendered fewer hooks)
   useEffect(() => {
@@ -246,19 +276,128 @@ export function FloatingAI() {
     }
   }, [open]);
 
-  const sendMessage = async (text: string) => {
-    if (!text.trim() || isLoading) return;
+  const handleImageFile = async (file?: File | null) => {
+    if (!file || !file.type.startsWith("image/")) return;
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setAttachedImage(dataUrl);
+    } catch {
+      toast.error("Không đọc được file ảnh");
+    }
+  };
 
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith("image/"));
+    if (imgItem) {
+      e.preventDefault();
+      await handleImageFile(imgItem.getAsFile());
+    }
+  };
+
+  const handleExecuteVisionAction = async (msgId: string, action: VisionParsedAction) => {
+    setExecutingMsgId(msgId);
+    try {
+      const res = await fetch("/api/agents/vision-import/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: theme.agentId || "mavis",
+          instruction: action.title,
+          confirmExecute: true,
+          parsedAction: action,
+        }),
+      });
+      const json = await res.json();
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                visionExecuted: Boolean(json.ok),
+                visionResultLink: json.link,
+                content: json.ok
+                  ? `${m.content}\n\n✅ ${json.message}`
+                  : `${m.content}\n\n⚠️ ${json.message || json.error || "Chưa nhập liệu được"}`,
+              }
+            : m
+        )
+      );
+      if (json.ok) {
+        toast.success("Đã nhập liệu vào ERP thành công!");
+      } else {
+        toast.error(json.message || json.error || "Chưa nhập liệu được");
+      }
+    } catch {
+      toast.error("Lỗi kết nối khi nhập liệu");
+    } finally {
+      setExecutingMsgId(null);
+    }
+  };
+
+  const sendMessage = async (text: string, imageToSend?: string | null) => {
+    if ((!text.trim() && !imageToSend) || isLoading) return;
+
+    const finalPrompt = text.trim() || "Đọc ảnh này và đề xuất nhập liệu giúp anh";
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
       role: "user",
-      content: text,
+      content: finalPrompt,
+      ...(imageToSend ? { imageUrl: imageToSend } : {}),
       timestamp: Date.now(),
     };
     setMessages((prev) => [...prev, userMsg]);
     setIsLoading(true);
 
     try {
+      if (imageToSend) {
+        const res = await fetch("/api/agents/vision-import/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agentId: theme.agentId || "mavis",
+            instruction: finalPrompt,
+            imageDataUrl: imageToSend,
+          }),
+        });
+        const json = await res.json();
+        if (json.ok && json.parsedAction) {
+          const act = json.parsedAction as VisionParsedAction;
+          const fieldLines = Object.entries(act.fields || {})
+            .filter(([, v]) => v !== "" && v !== null && v !== undefined)
+            .map(([k, v]) => `• ${k}: ${v}`)
+            .join("\n");
+          const replyText = `${act.title}\n${act.summary}${fieldLines ? `\n\nDữ liệu trích xuất:\n${fieldLines}` : ""}`;
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `ai-vision-${Date.now()}`,
+              role: "assistant",
+              content: replyText,
+              visionAction: act.action_type !== "doc_thong_tin" ? act : undefined,
+              agent: {
+                id: theme.agentId || "mavis",
+                name: theme.botName,
+                provider: "vision",
+                model: "vision-import",
+              },
+              timestamp: Date.now(),
+            },
+          ]);
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `ai-vision-err-${Date.now()}`,
+              role: "assistant",
+              content: `Chưa đọc được ảnh (${json.error || "lỗi kết nối"}). Anh thử gửi ảnh rõ hơn giúp em nhé!`,
+              timestamp: Date.now(),
+            },
+          ]);
+        }
+        return;
+      }
+
       const res = await fetch("/api/v1/orchestrator/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -356,8 +495,12 @@ export function FloatingAI() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    sendMessage(input);
+    const img = attachedImage;
+    const text = input;
+    if (!text.trim() && !img) return;
     setInput("");
+    setAttachedImage(null);
+    void sendMessage(text, img);
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -459,7 +602,9 @@ export function FloatingAI() {
           {/* Backdrop on mobile expanded */}
           {expanded && <div className="absolute inset-0 bg-black/30 backdrop-blur-sm sm:rounded-3xl" onClick={() => setExpanded(false)} />}
 
-          <div className={`relative flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden transition-all duration-300 ${
+          <div
+            onPaste={handlePaste}
+            className={`relative flex flex-col bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden transition-all duration-300 ${
             expanded ? "w-full h-full sm:rounded-3xl" : "w-full h-full rounded-2xl"
           }`}>
             {/* Header */}
@@ -565,9 +710,45 @@ export function FloatingAI() {
                         : "bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-bl-md border border-slate-100 dark:border-slate-700/50"
                     }`}>
                       {agentBadge}
+                      {msg.imageUrl && (
+                        <img
+                          src={msg.imageUrl}
+                          alt="Ảnh gửi Agent"
+                          className="mb-2 max-h-44 rounded-xl border border-white/20 object-contain bg-black/10"
+                        />
+                      )}
                       <div className="whitespace-pre-wrap">{textContent.split("**").map((part: string, i: number) =>
                         i % 2 === 1 ? <strong key={i}>{part}</strong> : <span key={i}>{part}</span>
                       )}</div>
+                      {msg.role === "assistant" && msg.visionAction && !msg.visionExecuted && (
+                        <div className="mt-2">
+                          <button
+                            type="button"
+                            disabled={executingMsgId === msg.id}
+                            onClick={() => void handleExecuteVisionAction(msg.id, msg.visionAction!)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60"
+                          >
+                            {executingMsgId === msg.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>Xác nhận nhập liệu vào ERP</span>
+                          </button>
+                        </div>
+                      )}
+                      {msg.role === "assistant" && msg.visionResultLink && (
+                        <div className="mt-1.5">
+                          <button
+                            type="button"
+                            onClick={() => router.push(msg.visionResultLink!)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                          >
+                            <span>Mở trang kiểm tra dữ liệu</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
                       {msg.role === "assistant" && <AgentCuttingOrderButtons text={textContent} compact />}
                     </div>
                   </div>
@@ -588,22 +769,68 @@ export function FloatingAI() {
 
             {/* Input */}
             <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+              {attachedImage && (
+                <div className="mb-2.5 flex items-center gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-emerald-400/60 p-2">
+                  <div className="relative shrink-0">
+                    <img
+                      src={attachedImage}
+                      alt="Ảnh chuẩn bị gửi"
+                      className="h-12 w-12 rounded-lg object-cover border border-emerald-400"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAttachedImage(null)}
+                      className="absolute -top-1.5 -right-1.5 rounded-full bg-rose-600 text-white p-0.5 shadow cursor-pointer"
+                      title="Xóa ảnh"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-tight">
+                    <div className="font-bold text-slate-800 dark:text-white">Đã đính kèm ảnh</div>
+                    <div>Gõ câu lệnh (vd: Nhập kho vải theo phiếu này) rồi bấm Gửi</div>
+                  </div>
+                </div>
+              )}
               <form
                 onSubmit={handleSubmit}
                 className="flex items-center gap-2"
               >
                 <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleImageFile(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={isLoading}
+                  title="Up ảnh hoặc dán Ctrl+V để Agent nhìn vào & nhập liệu"
+                  className="w-11 h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-emerald-50 hover:border-emerald-400 flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-40"
+                >
+                  <ImagePlus className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                </button>
+                <CameraCaptureButton
+                  disabled={isLoading}
+                  onCapture={(dataUrl) => setAttachedImage(dataUrl)}
+                />
+                <input
                   ref={inputRef}
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder={`Hỏi ${theme.botName} bất cứ gì...`}
-                  className={`flex-1 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 outline-none transition-shadow ${theme.ringClass}`}
+                  placeholder={`Hỏi ${theme.botName} hoặc dán ảnh Ctrl+V...`}
+                  className={`flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:ring-2 outline-none transition-shadow ${theme.ringClass}`}
                   disabled={isLoading}
                 />
                 <button
                   type="submit"
-                  disabled={!input.trim() || isLoading}
+                  disabled={(!input.trim() && !attachedImage) || isLoading}
                   className={`w-11 h-11 rounded-xl text-white flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-lg hover:scale-105 active:scale-95 ${theme.sendBtnClass}`}
                 >
                   <Send className="w-4 h-4" />

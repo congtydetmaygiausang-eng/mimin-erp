@@ -37,6 +37,8 @@ export interface MoneyRequestRecord {
 
 function norm(v: string): string {
   return v
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
