@@ -263,11 +263,23 @@ export async function runSmartDataSync(params: {
   };
 
   const queryNorm = normalizeText(params.query);
+  const summaryCounts: Record<string, number> = {};
 
   await Promise.all(
     sources.map(async (src) => {
       try {
         const { rows, usedFallback } = await queryTableWithFallback(src);
+        if (src === "live_production_orders") {
+          const lenhCatRows = rows.filter(
+            (r) => String(r._nguon_bang || "lenh_cat") === "lenh_cat" || Boolean(r.ma_lenh)
+          );
+          const notDone = lenhCatRows.filter(
+            (r) => String(r.trang_thai || "") !== "Hoan_thanh"
+          ).length;
+          summaryCounts.lenh_cat_tong_lay_mau = lenhCatRows.length;
+          summaryCounts.lenh_cat_chua_hoan_thanh = notDone;
+          summaryCounts.lenh_cat_hoan_thanh = lenhCatRows.length - notDone;
+        }
         const top10 = dedupeAndTop10(rows, keyFieldMap[src], queryNorm);
         dataBySource[src] = top10;
         totalRecords += top10.length;
@@ -340,6 +352,7 @@ export async function runSmartDataSync(params: {
     synced_at: new Date().toISOString(),
     intent_sources: sources,
     total_records: totalRecords,
+    ...(Object.keys(summaryCounts).length > 0 ? { summary_counts: summaryCounts } : {}),
     warnings: allWarnings,
     data: dataBySource,
   };

@@ -114,46 +114,28 @@ function markAgentMet(agentId: string) {
 // riêng để không lặp lại đoạn parse SSE của nhánh Gemini (mỗi dòng "data: "
 // là 1 sự kiện nhỏ, không phải 1 khối JSON chat-completion duy nhất).
 async function callOrchestrator(userId: string, content: string, agentId: string): Promise<string> {
-  const res = await fetch("/api/v1/orchestrator/query", {
+  const isMavis = agentId === "mavis";
+  const endpoint = isMavis ? "/api/orchestrator/route/" : "/api/gateway/chat/";
+  const body = isMavis
+    ? { query: content, userId, sessionId: `agents-chat-${agentId}` }
+    : {
+        agentId,
+        userId,
+        sessionId: `agents-chat-${agentId}`,
+        messages: [{ role: "user", content }],
+      };
+
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      user_id: userId,
-      messages: [{ role: "user", content }],
-      agent_id: agentId,
-    }),
+    body: JSON.stringify(body),
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error || `HTTP ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${res.status}`);
   }
-
-  const contentType = res.headers.get("content-type") || "";
-  if (contentType.includes("text/plain") || contentType.includes("event-stream")) {
-    const raw = await res.text();
-    const lines = raw.split("\n").filter((l) => l.startsWith("data: "));
-    let streamedText = "";
-    for (const line of lines) {
-      const payload = line.slice(6).trim();
-      if (!payload || payload === "[DONE]") continue;
-      let evt: any;
-      try {
-        evt = JSON.parse(payload);
-      } catch {
-        continue;
-      }
-      if (evt.type === "text-delta" && typeof evt.delta === "string") {
-        streamedText += evt.delta;
-      } else if (evt.type === "error") {
-        throw new Error(evt.errorText || "Lỗi khi Gemini trả lời");
-      }
-    }
-    return streamedText || "Không có phản hồi";
-  }
-
-  const data = await res.json();
-  return data.response || data.error || "Không có phản hồi";
+  return String(data.reply || "Không có phản hồi");
 }
 
 // Lời chào "biết tình hình thật" (tier 3) - agent tự tra dữ liệu qua tool

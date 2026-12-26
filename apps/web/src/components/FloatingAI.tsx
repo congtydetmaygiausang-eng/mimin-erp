@@ -398,85 +398,55 @@ export function FloatingAI() {
         return;
       }
 
-      const res = await fetch("/api/v1/orchestrator/query", {
+      const targetId = theme.agentId || "mavis";
+      const isMavis = targetId === "mavis";
+      const endpoint = isMavis ? "/api/orchestrator/route/" : "/api/gateway/chat/";
+      const payload = isMavis
+        ? { query: finalPrompt, userId: user?.email || "guest", sessionId: `floating-${targetId}` }
+        : {
+            agentId: targetId,
+            userId: user?.email || "guest",
+            sessionId: `floating-${targetId}`,
+            messages: [{ role: "user", content: finalPrompt }],
+          };
+
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          // Trước đây hardcode "sang@mimin.vn" cho MỌI người dùng - bất kỳ ai
-          // đăng nhập chat cũng bị AI chào nhầm là "sếp Sang". Gửi đúng email
-          // người đang đăng nhập thật để API chào đúng tên (route.ts tra tên
-          // thật từ users.ts theo email này).
-          user_id: user?.email || "guest",
-          messages: [{ role: "user", content: text }],
-          // API đọc field "agent_id". Kho -> "lan", khu MIMIN Group/Trang chủ
-          // sản xuất -> "vy", các khu còn lại để trống cho bộ định tuyến tự
-          // chọn theo domain/từ khoá (Mavis/Minh/Hà/MIMIN Help).
-          agent_id: theme.agentId,
-        }),
+        body: JSON.stringify(payload),
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: "Unknown error" }));
-        throw new Error(err.error || `HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `HTTP ${res.status}`);
       }
 
-      // Detect response format: streaming (Gemini) hoặc JSON (DeepSeek/Minimax)
-      const contentType = res.headers.get("content-type") || "";
+      const routedList: string[] = Array.isArray(data.classification?.target_agents)
+        ? data.classification.target_agents
+        : [targetId];
+      const primaryId = routedList[0] || targetId;
+      const primaryMeta = data.metadata || data.responses?.[0]?.metadata;
 
-      if (contentType.includes("text/plain") || contentType.includes("event-stream")) {
-        // Gemini streaming dùng AI SDK v5 toUIMessageStreamResponse() - mỗi dòng
-        // "data: " là 1 SỰ KIỆN NHỎ ({"type":"text-delta","delta":"..."} ...),
-        // KHÔNG phải 1 khối JSON chat-completion duy nhất. Code cũ gộp hết rồi
-        // JSON.parse() cả khối -> luôn lỗi (nhiều JSON object dính liền nhau) ->
-        // rơi vào catch, hiển thị thẳng JSON thô lên khung chat thay vì câu trả
-        // lời thật. Phải parse TỪNG dòng, chỉ cộng dồn phần "delta".
-        const text = await res.text();
-        const lines = text.split("\n").filter((l) => l.startsWith("data: "));
-        let streamedText = "";
-        let streamError = "";
-        for (const line of lines) {
-          const payload = line.slice(6).trim();
-          if (!payload || payload === "[DONE]") continue;
-          let evt: any;
-          try {
-            evt = JSON.parse(payload);
-          } catch {
-            continue;
-          }
-          if (evt.type === "text-delta" && typeof evt.delta === "string") {
-            streamedText += evt.delta;
-          } else if (evt.type === "error") {
-            streamError = evt.errorText || "Lỗi khi Gemini trả lời";
-          }
-        }
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `ai-${Date.now()}`,
-            role: "assistant",
-            content: streamError ? `❌ Lỗi: ${streamError}` : (streamedText || "Không có phản hồi"),
-            // "ha" là agent duy nhất dùng Gemini ở bộ 6 agent V6 hiện tại
-            // (agent-tai-chinh cũ đã gộp vào ha) - trước đây hardcode nhãn cũ
-            // nên badge luôn hiện sai tên dù thực tế Hà đã trả lời.
-            agent: { id: "ha", name: "Hà", provider: "gemini", model: "gemini-3.1-pro-preview" },
-            timestamp: Date.now(),
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ai-${Date.now()}`,
+          role: "assistant",
+          content: String(data.reply || "Không có phản hồi"),
+          agent: {
+            id: primaryId,
+            name: primaryMeta?.ten_agent || theme.botName,
+            provider: "deepseek",
+            model: primaryMeta?.model || "deepseek-chat",
           },
-        ]);
-      } else {
-        // DeepSeek/Minimax JSON
-        const data = await res.json();
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `ai-${Date.now()}`,
-            role: "assistant",
-            content: data.response || data.error || "Không có phản hồi",
-            agent: data.agent,
-            routing: data.routing,
-            timestamp: Date.now(),
+          routing: {
+            taskTypes: routedList,
+            isMultiAgent: routedList.length > 1,
+            totalAgents: routedList.length,
           },
-        ]);
-      }
+          timestamp: Date.now(),
+        },
+      ]);
     } catch (err: any) {
       toast.error("AI bị lỗi: " + err.message);
       setMessages((prev) => [
