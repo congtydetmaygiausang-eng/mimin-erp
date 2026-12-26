@@ -20,6 +20,11 @@ import {
   enrichSanPhamListWithBangGia,
   resolveUnitPriceByOrderChannel,
 } from "@/lib/data/bang-gia-store";
+import {
+  layTonKhoTheoSanPham,
+  layTonKhoTheoSanPhamSync,
+  type TonKhoTheoSanPham,
+} from "@/lib/data/ton-kho-theo-mau";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { SearchableCustomerSelect } from "@/components/ui/SearchableCustomerSelect";
@@ -2031,6 +2036,64 @@ function CatalogPicker({
   orderType?: Order["loaiDonHang"];
 }) {
   const [expandedSP, setExpandedSP] = useState<string | null>(null);
+  const [tonKho, setTonKho] = useState<TonKhoTheoSanPham>(() =>
+    typeof window !== "undefined" ? layTonKhoTheoSanPhamSync() : {}
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    layTonKhoTheoSanPham()
+      .then((stock) => {
+        if (mounted && stock) setTonKho(stock);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const getProductStock = useCallback(
+    (sp: SanPham) => {
+      const tonMap =
+        tonKho[sp.id] ||
+        (sp.maSP ? tonKho[sp.maSP] : undefined) ||
+        (sp.id ? tonKho[sp.id.toUpperCase()] : undefined) ||
+        (sp.maSP ? tonKho[sp.maSP.toUpperCase()] : undefined);
+
+      let tongTon = 0;
+      for (const mau of sp.dsMau || []) {
+        const mauNorm = (mau.ten || "").trim().toLowerCase();
+        let tonMau = tonMap?.[mau.ten];
+        if (!tonMau && tonMap) {
+          const entry = Object.entries(tonMap).find(
+            ([k]) => k.trim().toLowerCase() === mauNorm
+          );
+          if (entry) tonMau = entry[1];
+        }
+        let slMau = (Array.isArray(tonMau) ? tonMau : []).reduce(
+          (s, x) => s + (x.sl || 0),
+          0
+        );
+        if (
+          slMau === 0 &&
+          mau.soLuongKho !== undefined &&
+          Number(mau.soLuongKho) > 0
+        ) {
+          slMau = Number(mau.soLuongKho);
+        }
+        tongTon += slMau;
+      }
+
+      if (tongTon === 0 && tonMap) {
+        tongTon = Object.values(tonMap)
+          .flat()
+          .reduce((s, x) => s + (x?.sl || 0), 0);
+      }
+
+      return tongTon;
+    },
+    [tonKho]
+  );
 
   const filtered = dsSanPham.filter((sp) => {
     const matchesSearch = sp.id.toLowerCase().includes(search.toLowerCase()) || sp.tenSP.toLowerCase().includes(search.toLowerCase());
@@ -2064,6 +2127,7 @@ function CatalogPicker({
             {filtered.map((sp) => {
               const isExpanded = expandedSP === sp.id;
               const tongSL = orderItems.filter(it => it.spId === sp.id).reduce((s, it) => s + it.soLuong, 0);
+              const tongTon = getProductStock(sp);
 
               return (
                 <div key={sp.id} className={`flex flex-col border rounded-xl overflow-hidden bg-white dark:bg-slate-800 transition-all ${isExpanded ? 'border-cyan-500 shadow-lg ring-1 ring-cyan-500' : 'border-slate-200 dark:border-slate-700 hover:border-cyan-300'}`}>
@@ -2081,8 +2145,19 @@ function CatalogPicker({
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-bold text-slate-800 dark:text-slate-100 truncate">{sp.tenSP}</div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">{sp.id}</div>
-                      <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-1">
-                        {formatVND(resolveUnitPriceByOrderChannel(sp, orderType))}
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                          {formatVND(resolveUnitPriceByOrderChannel(sp, orderType))}
+                        </span>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                            tongTon > 0
+                              ? "bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 border-teal-200 dark:border-teal-800"
+                              : "bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-800"
+                          }`}
+                        >
+                          {tongTon > 0 ? `Tồn kho: ${tongTon.toLocaleString("vi-VN")} SP` : "Hết hàng (0 SP)"}
+                        </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
