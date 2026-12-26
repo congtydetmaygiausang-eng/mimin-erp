@@ -213,8 +213,10 @@ export function FactoryWalkthrough3DGame({
     pitch: -0.05,
     targetYaw: 0,
     targetPitch: -0.05,
+    walkPhase: 0,
   });
   const [nearestLabel, setNearestLabel] = useState<string>("Cổng chính · Lối vào xưởng 1.000m²");
+  const [pointerLocked, setPointerLocked] = useState(false);
 
   const teleportTo = (wp: FactoryWaypoint) => {
     const dx = wp.lookX - wp.x;
@@ -659,6 +661,14 @@ export function FactoryWalkthrough3DGame({
       lastY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
+      const cs = camStateRef.current;
+      // Chế độ khoá chuột nhìn 360° như người thật (không cần giữ nút chuột)
+      if (document.pointerLockElement === renderer.domElement) {
+        targetPosRef.current = null;
+        cs.targetYaw -= e.movementX * 0.0028;
+        cs.targetPitch = Math.max(-0.65, Math.min(0.55, cs.targetPitch - e.movementY * 0.0024));
+        return;
+      }
       if (!dragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
@@ -666,7 +676,6 @@ export function FactoryWalkthrough3DGame({
       lastX = e.clientX;
       lastY = e.clientY;
       targetPosRef.current = null;
-      const cs = camStateRef.current;
       if (dragButton === 2 || e.shiftKey) {
         const rightX = Math.cos(cs.yaw);
         const rightZ = -Math.sin(cs.yaw);
@@ -678,6 +687,9 @@ export function FactoryWalkthrough3DGame({
         cs.targetYaw -= dx * 0.0045;
         cs.targetPitch = Math.max(-0.6, Math.min(0.5, cs.targetPitch - dy * 0.0035));
       }
+    };
+    const onPointerLockChange = () => {
+      setPointerLocked(document.pointerLockElement === renderer.domElement);
     };
     const onPointerUp = (e: PointerEvent) => {
       if (!moved && dragButton === 0) {
@@ -714,6 +726,7 @@ export function FactoryWalkthrough3DGame({
     dom.addEventListener("pointerdown", onPointerDown);
     dom.addEventListener("wheel", onWheel, { passive: false });
     dom.addEventListener("contextmenu", onContextMenu);
+    document.addEventListener("pointerlockchange", onPointerLockChange);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("keydown", onKeyDown);
@@ -786,7 +799,13 @@ export function FactoryWalkthrough3DGame({
       cs.x = Math.max(-8.2, Math.min(12.2, cs.x));
       cs.z = Math.max(-21.2, Math.min(19.5, cs.z));
 
-      camera.position.set(cs.x, 1.65, cs.z);
+      // Nhịp bước chân người thật (head-bob nhẹ khi đang di chuyển)
+      if (manual || targetPosRef.current) {
+        cs.walkPhase += dt * 9.5;
+      }
+      const headBob = manual || targetPosRef.current ? Math.sin(cs.walkPhase) * 0.045 : 0;
+
+      camera.position.set(cs.x, 1.65 + headBob, cs.z);
       camera.rotation.order = "YXZ";
       camera.rotation.y = cs.yaw;
       camera.rotation.x = cs.pitch;
@@ -812,6 +831,7 @@ export function FactoryWalkthrough3DGame({
       dom.removeEventListener("pointerdown", onPointerDown);
       dom.removeEventListener("wheel", onWheel);
       dom.removeEventListener("contextmenu", onContextMenu);
+      document.removeEventListener("pointerlockchange", onPointerLockChange);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("keydown", onKeyDown);
@@ -825,29 +845,69 @@ export function FactoryWalkthrough3DGame({
     keysRef.current[code] = pressed;
   };
 
+  const turnHead = (deltaRad: number) => {
+    targetPosRef.current = null;
+    camStateRef.current.targetYaw += deltaRad;
+  };
+
+  const toggleFirstPersonMouse = () => {
+    const canvas = mountRef.current?.querySelector("canvas");
+    if (!canvas) return;
+    if (document.pointerLockElement === canvas) {
+      document.exitPointerLock();
+    } else {
+      canvas.requestPointerLock?.();
+    }
+  };
+
   return (
-    <div className="relative w-full h-[580px] lg:h-[720px] rounded-2xl overflow-hidden border border-emerald-400/40 bg-slate-950 select-none">
+    <div className="relative w-full h-[calc(100vh-190px)] min-h-[620px] rounded-2xl overflow-hidden border border-emerald-400/40 bg-slate-950 select-none">
       {/* 3D WEBGL FULL FACTORY CANVAS */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
       {/* TOP-LEFT HUD */}
       <div className="absolute top-3 left-3 flex flex-col gap-1.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {onBackToMap && (
             <button
               type="button"
               onClick={onBackToMap}
               className="px-2.5 py-1 rounded-full bg-white text-slate-950 hover:bg-amber-300 text-[11px] font-black shadow-lg transition cursor-pointer"
             >
-              ← Bản đồ 1.000m²
+              ← Bản đồ 2D 1.000m²
             </button>
           )}
+          <button
+            type="button"
+            onClick={toggleFirstPersonMouse}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-black shadow-lg border transition cursor-pointer ${
+              pointerLocked
+                ? "bg-rose-500 text-white border-rose-300"
+                : "bg-emerald-500 text-slate-950 border-emerald-300 hover:bg-emerald-400"
+            }`}
+          >
+            {pointerLocked ? "ESC thoát nhìn tự do" : "👁️ Nhìn 360° như người thật"}
+          </button>
+          <button
+            type="button"
+            onClick={() => turnHead(0.55)}
+            className="px-2 py-1 rounded-full bg-slate-950/85 hover:bg-emerald-600 text-white border border-white/20 text-[10px] font-bold cursor-pointer"
+          >
+            ↺ Nhìn trái
+          </button>
+          <button
+            type="button"
+            onClick={() => turnHead(-0.55)}
+            className="px-2 py-1 rounded-full bg-slate-950/85 hover:bg-emerald-600 text-white border border-white/20 text-[10px] font-bold cursor-pointer"
+          >
+            ↻ Nhìn phải
+          </button>
           <div className="pointer-events-none inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-3 py-1 text-[11px] font-extrabold text-amber-200 shadow-lg">
             <Compass
               className="w-3.5 h-3.5 text-emerald-400 animate-spin"
               style={{ animationDuration: "8s" }}
             />
-            THAM QUAN 3D TOÀN XƯỞNG · {nearestLabel}
+            {nearestLabel}
           </div>
         </div>
         <div className="pointer-events-none rounded-lg bg-slate-950/80 px-2.5 py-1 text-[10px] text-slate-200 border border-white/10">

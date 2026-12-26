@@ -388,7 +388,7 @@ export function VirtualOffice1000m2({
   }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
-  const [vrSceneTab, setVrSceneTab] = useState<"walk3d" | "tong-the-1000m2">("walk3d");
+  const [vrSceneTab, setVrSceneTab] = useState<"walk3d" | "tong-the-1000m2">("tong-the-1000m2");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -608,19 +608,8 @@ export function VirtualOffice1000m2({
         </div>
       </div>
 
-      {/* CHUYỂN NHANH: ĐI BỘ 3D TOÀN NHÀ MÁY ↔ BẢN ĐỒ TỔNG THỂ 1.000M² */}
+      {/* CHUYỂN NHANH: BƯỚC 1 (BẢN ĐỒ 2D TRÊN NHÌN XUỐNG) → BƯỚC 2 (ĐI BỘ 3D NHƯ NGƯỜI THẬT) */}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setVrSceneTab("walk3d")}
-          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
-            vrSceneTab === "walk3d"
-              ? "bg-amber-400 text-slate-950 border-amber-300 shadow-lg"
-              : "bg-white/10 hover:bg-white/20 text-white border-white/15"
-          }`}
-        >
-          🎮 Đi bộ 3D Toàn Nhà Máy (1.000m² · 9 Khu liên thông)
-        </button>
         <button
           type="button"
           onClick={() => setVrSceneTab("tong-the-1000m2")}
@@ -630,7 +619,18 @@ export function VirtualOffice1000m2({
               : "bg-white/10 hover:bg-white/20 text-white border-white/15"
           }`}
         >
-          🗺️ Bản đồ Tổng Thể 1.000 m² (Nhìn từ trên xuống)
+          1️⃣ Bản đồ 2D Nhìn Từ Trên Xuống (1.000m² · 9 Khu)
+        </button>
+        <button
+          type="button"
+          onClick={() => setVrSceneTab("walk3d")}
+          className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
+            vrSceneTab === "walk3d"
+              ? "bg-amber-400 text-slate-950 border-amber-300 shadow-lg"
+              : "bg-white/10 hover:bg-white/20 text-white border-white/15"
+          }`}
+        >
+          2️⃣ 🚶 Đi bộ 3D như người thật (Nhìn qua nhìn lại 360°)
         </button>
       </div>
 
@@ -679,14 +679,14 @@ export function VirtualOffice1000m2({
           </div>
 
           <div
-            className={`relative rounded-2xl border border-emerald-500/25 bg-[#090d0c] overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
-              isFullscreen ? "h-[78vh] min-h-[600px]" : "h-[520px] sm:h-[640px] lg:h-[720px]"
+            className={`relative rounded-2xl border border-emerald-500/25 bg-[#090d0c] overflow-hidden flex items-center justify-center p-1 sm:p-2 ${
+              isFullscreen ? "h-[84vh] min-h-[640px]" : "h-[calc(100vh-230px)] min-h-[600px]"
             }`}
             style={{ perspective: "1400px" }}
           >
             {/* Photorealistic 3D Cutaway Render 1000m2 (1601x982) + 9 Interactive Live Hotspots */}
             <div
-              className="relative w-full max-w-[1180px] aspect-[1601/982] max-h-full rounded-xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-transform duration-500 ease-out"
+              className="relative w-full max-w-[1440px] aspect-[1601/982] max-h-full rounded-xl overflow-hidden shadow-[0_28px_80px_rgba(0,0,0,0.85)] transition-transform duration-500 ease-out"
               style={{
                 transformStyle: "preserve-3d",
                 transform: `scale(${zoom}) rotateX(${tiltX}deg) rotateZ(${rotateZ}deg)`,

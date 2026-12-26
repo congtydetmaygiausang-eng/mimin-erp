@@ -384,8 +384,8 @@ export default function AgentsDashboardPage() {
   const totalActiveWarnings = allWarnings.length;
 
   return (
-    <div className="min-h-screen p-2.5 md:p-4 bg-[#03130f] text-white space-y-3">
-      <div className="w-full max-w-[1840px] mx-auto space-y-3">
+    <div className="min-h-screen p-1.5 sm:p-2 bg-[#03130f] text-white space-y-2">
+      <div className="w-full max-w-none mx-auto space-y-2">
         {/* ========================================================= */}
         {/* COMPACT SPATIAL 3D COMMAND BAR (TRẢI NGHIỆM NHƯ GAME / AI WORLD) */}
         {/* ========================================================= */}
