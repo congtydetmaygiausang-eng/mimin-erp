@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Compass,
   RotateCcw,
@@ -16,8 +16,11 @@ import {
   Sparkles,
   Send,
   Loader2,
+  Users,
+  Bot,
 } from "lucide-react";
 import type { Agent3DNode } from "./Agent3DStage";
+import { useNhanSu } from "@/lib/data/nhan-su-store";
 
 interface VrZoneSpec {
   id: string;
@@ -37,6 +40,8 @@ interface VrZoneSpec {
   realPhoto: string;
   photoPos: string;
   quickPrompts: string[];
+  staffMatcher: RegExp;
+  defaultRoles: Array<{ name: string; role: string }>;
   kind:
     | "cutting"
     | "fabric"
@@ -69,6 +74,11 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "left center",
     quickPrompts: ["Báo cáo lệnh cắt chưa hoàn thành", "Tiến độ bàn cắt POLOMIMIN & MAN PJ"],
+    staffMatcher: /cắt|cat|may|chuyền|san-xuat|sản xuất/i,
+    defaultRoles: [
+      { name: "Tổ trưởng Cắt", role: "Trải vải & Cắt POLOMIMIN" },
+      { name: "Thợ cắt 02", role: "Bàn cắt MAN PJ" },
+    ],
     kind: "cutting",
   },
   {
@@ -88,6 +98,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "right center",
     quickPrompts: ["Vải nào đang tồn kho thấp?", "Tổng quan kho vải hiện tại"],
+    staffMatcher: /kho|vải|vai|nhuộm|dệt/i,
+    defaultRoles: [
+      { name: "Thủ kho Vải", role: "Kiểm cây vải & màu PTN" },
+    ],
     kind: "fabric",
   },
   {
@@ -107,6 +121,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
     quickPrompts: ["Phụ liệu nào cần đặt thêm?", "Kiểm tra NPL cho lệnh đang chạy"],
+    staffMatcher: /phụ liệu|npl|soạn|cấp phát/i,
+    defaultRoles: [
+      { name: "NV Soạn NPL", role: "Cấp chỉ, bo, nút, tem nhãn" },
+    ],
     kind: "prep",
   },
   {
@@ -126,6 +144,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
     quickPrompts: ["Phân tích định mức vải & hao hụt", "Đề xuất tối ưu sơ đồ cắt"],
+    staffMatcher: /thiết kế|rập|sơ đồ|kỹ thuật|ky-thuat|mẫu/i,
+    defaultRoles: [
+      { name: "Kỹ thuật Rập", role: "Đi sơ đồ & nhảy size" },
+    ],
     kind: "design",
   },
   {
@@ -145,6 +167,11 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "left center",
     quickPrompts: ["Tổng tồn kho thành phẩm hiện tại", "Mã nào bán chạy cần đóng gói thêm?"],
+    staffMatcher: /đóng gói|dong-goi|thành phẩm|qc|kiểm|gấp/i,
+    defaultRoles: [
+      { name: "Tổ Đóng gói", role: "Gấp xếp & đóng túi theo Ri" },
+      { name: "QC Thành phẩm", role: "Kiểm lỗi trước nhập kho" },
+    ],
     kind: "packing",
   },
   {
@@ -164,6 +191,11 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "center center",
     quickPrompts: ["Kiểm tra hàng lỗi QC / ủi", "Tiến độ hoàn thiện các lệnh cắt"],
+    staffMatcher: /ủi|ui|khuy|nút|hoàn thiện/i,
+    defaultRoles: [
+      { name: "Tổ Ủi 1–2", role: "Ủi hơi thành phẩm" },
+      { name: "Tổ Ủi 3–4", role: "Hoàn thiện & kiểm form" },
+    ],
     kind: "ironing",
   },
   {
@@ -183,6 +215,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "right center",
     quickPrompts: ["Báo cáo tổng hợp toàn xưởng hôm nay", "Có cảnh báo nào cần xử lý gấp?"],
+    staffMatcher: /giám đốc|ban-giam-doc|admin|điều hành|hệ thống|it|marketing/i,
+    defaultRoles: [
+      { name: "Ban Giám Đốc", role: "Điều hành hệ thống ERP" },
+    ],
     kind: "erp",
   },
   {
@@ -202,6 +238,10 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-cat-kho-1000m2.jpg",
     photoPos: "center center",
     quickPrompts: ["Báo giá sỉ theo Ri POLOMIMIN & MAN PJ", "Chính sách đại lý & OEM"],
+    staffMatcher: /kinh doanh|kinh-doanh|bán hàng|sale|cskh|tư vấn/i,
+    defaultRoles: [
+      { name: "NV Kinh doanh", role: "Tiếp khách sỉ & Showroom" },
+    ],
     kind: "showroom",
   },
   {
@@ -221,6 +261,11 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
     realPhoto: "/company/vr-factory/xuong-ui-hoan-thien-1000m2.jpg",
     photoPos: "right center",
     quickPrompts: ["Tổng công nợ gia công hiện tại", "Báo cáo thu chi & lệnh chờ duyệt"],
+    staffMatcher: /kế toán|ke-toan|giao hàng|vận chuyển|gia công|tài chính/i,
+    defaultRoles: [
+      { name: "Kế toán công nợ", role: "Đối soát phiếu & giao nhận" },
+      { name: "NV Giao nhận", role: "Xuất/nhập hàng gia công" },
+    ],
     kind: "outsourcing",
   },
 ];
@@ -238,9 +283,48 @@ export function VirtualOffice1000m2({
   onOpenChat: (id: string) => void;
   onOpenConfig: (id: string) => void;
 }) {
+  const { list: dsNhanSu } = useNhanSu();
   const [tiltX, setTiltX] = useState(0);
   const [rotateZ, setRotateZ] = useState(0);
   const [zoom, setZoom] = useState(1);
+
+  // Phân bổ nhân sự thực tế từ useNhanSu() vào đúng 9 khu vực đang làm việc
+  const staffByZone = useMemo(() => {
+    const activeStaff = (dsNhanSu || []).filter(
+      (nv) => !/nghỉ|nghi|tạm ngưng/i.test(String(nv.trangThai || ""))
+    );
+    const map: Record<
+      string,
+      Array<{ id: string; name: string; role: string; avatar?: string; isReal: boolean }>
+    > = {};
+
+    for (const zone of VR_ZONES_1000M2) {
+      const matched = activeStaff
+        .filter((nv) => {
+          const hay = `${nv.phongBan || ""} ${nv.chucVu || ""} ${nv.ghiChu || ""}`;
+          return zone.staffMatcher.test(hay);
+        })
+        .slice(0, 6)
+        .map((nv) => ({
+          id: nv.id,
+          name: nv.hoTen || nv.maNV || "Nhân sự",
+          role: nv.chucVu || nv.phongBan || "Nhân viên",
+          avatar: nv.avatar,
+          isReal: true,
+        }));
+
+      map[zone.id] =
+        matched.length > 0
+          ? matched
+          : zone.defaultRoles.map((d, i) => ({
+              id: `${zone.id}-role-${i}`,
+              name: d.name,
+              role: d.role,
+              isReal: false,
+            }));
+    }
+    return map;
+  }, [dsNhanSu]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
@@ -676,21 +760,50 @@ export function VirtualOffice1000m2({
                       </div>
                     )}
 
-                    {/* Agent avatar pill at bottom */}
-                    {node && (
-                      <div className="relative z-10 flex items-center gap-1 pt-0.5">
-                        {node.persona.avatar && (
-                          <img
-                            src={node.persona.avatar}
-                            alt={node.persona.name}
-                            className="w-4 h-4 rounded-full object-cover border border-white shrink-0"
-                          />
-                        )}
-                        <span className="text-[8px] font-extrabold text-white truncate">
-                          {node.persona.name} · {node.kpiValue}
+                    {/* Nhân sự đang làm việc + AI Agent Quản lý vận hành */}
+                    <div className="relative z-10 flex items-center justify-between gap-1 pt-0.5 border-t border-black/25 mt-0.5">
+                      {/* Cụm nhân sự đang làm việc trong khu */}
+                      <div className="flex items-center gap-1 min-w-0">
+                        <div className="flex -space-x-1.5 shrink-0">
+                          {(staffByZone[zone.id] || []).slice(0, 3).map((st) => (
+                            <span
+                              key={st.id}
+                              title={`${st.name} · ${st.role} (Đang làm việc)`}
+                              className="relative inline-flex w-4 h-4 rounded-full bg-slate-900 border border-amber-300 items-center justify-center text-[7px] font-black text-amber-200 overflow-hidden"
+                            >
+                              {st.avatar ? (
+                                <img src={st.avatar} alt={st.name} className="w-full h-full object-cover" />
+                              ) : (
+                                st.name.trim().slice(0, 1).toUpperCase()
+                              )}
+                              <span className="absolute -bottom-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-lime-400 animate-pulse" />
+                            </span>
+                          ))}
+                        </div>
+                        <span className="text-[8px] font-bold text-amber-100 truncate">
+                          {(staffByZone[zone.id] || []).length} NS
                         </span>
                       </div>
-                    )}
+
+                      {/* AI Agent Quản lý vận hành */}
+                      {node && (
+                        <div
+                          className="flex items-center gap-1 rounded-full bg-slate-950/80 border border-emerald-400/60 px-1.5 py-0.5 shrink-0 max-w-[65%]"
+                          title={`Người vận hành quản lý (AI Agent): ${node.persona.name}`}
+                        >
+                          {node.persona.avatar && (
+                            <img
+                              src={node.persona.avatar}
+                              alt={node.persona.name}
+                              className="w-3.5 h-3.5 rounded-full object-cover border border-emerald-300 shrink-0"
+                            />
+                          )}
+                          <span className="text-[8px] font-extrabold text-emerald-200 truncate">
+                            QL: {node.persona.name.split(" ")[0]}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </button>
                 );
               })}
@@ -717,15 +830,48 @@ export function VirtualOffice1000m2({
                     <img
                       src={activeNode.persona.avatar}
                       alt={activeNode.persona.name}
-                      className="w-13 h-13 rounded-2xl object-cover border-2 border-emerald-400/60 shadow-lg"
+                      className="w-12 h-12 rounded-2xl object-cover border-2 border-emerald-400/70 shadow-lg shrink-0"
                     />
                   ) : null}
                   <div className="min-w-0">
                     <h4 className="text-sm font-black text-white leading-tight">{activeZone.title}</h4>
-                    <p className="text-xs text-emerald-300 font-bold mt-0.5">
-                      Phụ trách AI: {activeNode.persona.name}
+                    <p className="text-xs text-emerald-300 font-bold mt-0.5 flex items-center gap-1">
+                      <Bot className="w-3.5 h-3.5 shrink-0" />
+                      Quản lý vận hành (AI): {activeNode.persona.name}
                     </p>
                     <p className="text-[11px] text-slate-300 mt-0.5">{activeZone.capacity}</p>
+                  </div>
+                </div>
+
+                {/* NHÂN SỰ BỘ PHẬN ĐANG LÀM VIỆC TRONG KHÂU NÀY */}
+                <div className="rounded-xl bg-white/5 border border-amber-400/25 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-amber-200">
+                    <span className="flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-amber-300" />
+                      Nhân sự đang làm việc ({(staffByZone[activeZone.id] || []).length} người)
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-lime-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-ping" />
+                      Đang trực ca
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(staffByZone[activeZone.id] || []).map((st) => (
+                      <div
+                        key={st.id}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-black/35 border border-white/10 px-2 py-1 text-[10px]"
+                      >
+                        <span className="w-4 h-4 rounded-full bg-emerald-700 text-white font-bold flex items-center justify-center overflow-hidden shrink-0">
+                          {st.avatar ? (
+                            <img src={st.avatar} alt={st.name} className="w-full h-full object-cover" />
+                          ) : (
+                            st.name.trim().slice(0, 1).toUpperCase()
+                          )}
+                        </span>
+                        <span className="font-bold text-white">{st.name}</span>
+                        <span className="text-slate-400">· {st.role}</span>
+                      </div>
+                    ))}
                   </div>
                 </div>
 
