@@ -176,6 +176,7 @@ export default function AgentsDashboardPage() {
   const [search, setSearch] = useState("");
   const [filterDomain, setFilterDomain] = useState<string>("all");
   const [loading, setLoading] = useState(true);
+  const [mainTab, setMainTab] = useState<"office3d" | "dailyreport" | "agents_config">("office3d");
   const [activeModalAgent, setActiveModalAgent] = useState<AgentPersona | null>(null);
 
   // Lấy dữ liệu thực tế từ các store
@@ -388,7 +389,7 @@ export default function AgentsDashboardPage() {
         {/* ========================================================= */}
         {/* HERO BANNER & REAL-TIME KPI OVERVIEW */}
         {/* ========================================================= */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-purple-900 text-white p-5 md:p-8 shadow-2xl border border-indigo-700/40">
+        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#052920] via-teal-800 to-[#0A4F3C] text-white p-5 md:p-8 shadow-2xl border border-emerald-500/25">
           <div className="absolute -right-16 -top-16 w-80 h-80 bg-purple-500/20 rounded-full blur-3xl pointer-events-none" />
           <div className="absolute -left-16 -bottom-16 w-80 h-80 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
 
@@ -488,33 +489,61 @@ export default function AgentsDashboardPage() {
               <div className="text-[10px] text-indigo-200/80">Phân luồng tự động 100%</div>
             </div>
           </div>
+
+          {/* THANH TAB CHÍNH GOM GỌN (3 TAB CHUẨN) */}
+          <div className="flex overflow-x-auto no-scrollbar tab-scroll-mobile items-center gap-1.5 bg-black/25 backdrop-blur-md rounded-2xl p-1.5 mt-5 border border-white/15">
+            {[
+              { id: "office3d" as const, label: "🏢 Văn phòng 3D & Điều phối" },
+              { id: "dailyreport" as const, label: "📊 Báo cáo ngày & Thu Chi" },
+              { id: "agents_config" as const, label: "🤖 6 Agent & Quy trình 10 bước" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setMainTab(t.id)}
+                className={`shrink-0 px-4 py-2 text-xs sm:text-sm rounded-xl font-bold transition-all whitespace-nowrap cursor-pointer ${
+                  mainTab === t.id
+                    ? "bg-white text-[#0A4F3C] shadow-md"
+                    : "text-white/80 hover:text-white hover:bg-white/10"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* ========================================================= */}
-        {/* MÔ HÌNH 3D ĐIỀU PHỐI 6 AGENT (INTERACTIVE 3D STAGE) */}
-        {/* ========================================================= */}
-        <Agent3DStage
-          nodes={rows.map((r) => ({
-            persona: r.persona,
-            kpiValue: String(r.liveMetrics.kpi1.value),
-            kpiLabel: r.liveMetrics.kpi1.label,
-            pendingTasks: pendingTasksMap[r.persona.agent_id] || 0,
-            callsToday: r.summary?.callsToday ?? 0,
-          }))}
-          onSelectChat={(persona) => setActiveChatAgent(persona)}
-          onSelectConfig={(persona) => setActiveModalAgent(persona)}
-          onAfterOrchestrate={() => void loadMetrics()}
-        />
+        {/* TAB 1: VĂN PHÒNG 3D & ĐIỀU PHỐI */}
+        {mainTab === "office3d" && (
+          <div className="space-y-5">
+            <Agent3DStage
+              nodes={rows.map((r) => ({
+                persona: r.persona,
+                kpiValue: String(r.liveMetrics.kpi1.value),
+                kpiLabel: r.liveMetrics.kpi1.label,
+                pendingTasks: pendingTasksMap[r.persona.agent_id] || 0,
+                callsToday: r.summary?.callsToday ?? 0,
+              }))}
+              onSelectChat={(persona) => setActiveChatAgent(persona)}
+              onSelectConfig={(persona) => setActiveModalAgent(persona)}
+              onAfterOrchestrate={() => void loadMetrics()}
+            />
+            <MoneyRequestsPanel />
+          </div>
+        )}
 
-        {/* ========================================================= */}
-        {/* BÁO CÁO TỔNG HỢP HẰNG NGÀY THEO TỪNG BỘ PHẬN (TỰ ĐỘNG 60S) */}
-        {/* ========================================================= */}
-        <DailyDepartmentReportTable
-          onOpenChat={(persona) => setActiveChatAgent(persona)}
-        />
+        {/* TAB 2: BÁO CÁO NGÀY & CÂN ĐỐI THU CHI */}
+        {mainTab === "dailyreport" && (
+          <DailyDepartmentReportTable
+            onOpenChat={(persona) => setActiveChatAgent(persona)}
+          />
+        )}
 
-        {/* ========================================================= */}
-        {/* LUỒNG PHỐI HỢP 6 AGENT THEO 10 BƯỚC SẢN XUẤT CỐT LÕI */}
+        {/* TAB 3: 6 AGENT CHI TIẾT & QUY TRÌNH 10 BƯỚC */}
+        {mainTab === "agents_config" && (
+          <div className="space-y-5">
+            {/* ========================================================= */}
+            {/* LUỒNG PHỐI HỢP 6 AGENT THEO 10 BƯỚC SẢN XUẤT CỐT LÕI */}
         {/* ========================================================= */}
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 md:p-6 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
@@ -626,6 +655,8 @@ export default function AgentsDashboardPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
               Vui lòng thử tìm kiếm bằng từ khóa khác hoặc chuyển sang tab &quot;Tất cả Agent&quot;.
             </p>
+          </div>
+        )}
           </div>
         )}
       </div>
