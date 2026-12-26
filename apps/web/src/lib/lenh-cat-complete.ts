@@ -42,26 +42,29 @@ function reopenCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
 }
 
 /**
- * Mở lại một lệnh cắt đang `HoanThanh` quay về trạng thái `DangCat` ("Đang làm"):
- * - Đưa toàn bộ các khâu trong `phanCong` về `dang_lam` và reset sản lượng/lỗi/chi tiết về `0`
- *   để cập nhật lại từng bước từ đầu và ẩn lệnh khỏi mục Hoàn thành ở mọi khâu.
- * - Reset `slThucTe`, `tyLeSizeChiTiet`, `tongSLThucTe` về `0` nhưng giữ nguyên định mức/kế hoạch `dsMau`.
- * - Đánh dấu `bangCOGS.vatTuDaChotTruocDo = true` (giữ nguyên `khoDaTru` & `phuLieuDaTru`) để
- *   TUYỆT ĐỐI không cộng trả tồn kho và không trừ thêm tồn kho gây lệch vật tư.
+ * Reset toàn bộ công đoạn và dữ liệu cắt/thực tế theo màu về trạng thái chưa làm (`cho_giao`),
+ * dùng chung cho cả mở lại lệnh `HoanThanh -> Đang làm` lẫn đưa lệnh ở Tổ Cắt về `Chưa nhận việc`.
  */
-export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
-  const nextPhanCong = (Array.isArray(lc.phanCong) ? lc.phanCong : []).map((pc) => {
+export function buildResetStagesAndColorsFields(lc: LenhCat): {
+  phanCong: CongDoanItem[];
+  dsMau: MauVai[];
+  tongSLThucTe: number;
+  tongSLThucTeAo: number;
+  tongSLThucTeQuan: number;
+} {
+  const phanCong = (Array.isArray(lc.phanCong) ? lc.phanCong : []).map((pc) => {
     const nextCatChiTiet = reopenCatChiTiet(pc.catChiTiet);
     return {
       ...pc,
-      trangThaiCD: "dang_lam" as const,
+      trangThaiCD: "cho_giao" as const,
+      ngayNhanViec: undefined,
+      ngayHoanThanh: undefined,
       soLuongHoanThanh: 0,
       soLuongDatCuoi: undefined,
       soLuongLoi: 0,
       soLuongSuaXong: undefined,
       soLuongPhePham: undefined,
       lyDoLoi: undefined,
-      ngayHoanThanh: undefined,
       chiTietMau: [],
       lichSuQC: [],
       lichSuNhapSL: [],
@@ -69,7 +72,7 @@ export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
     } as CongDoanItem;
   });
 
-  const nextDsMau = (Array.isArray(lc.dsMau) ? lc.dsMau : []).map((mau) => {
+  const dsMau = (Array.isArray(lc.dsMau) ? lc.dsMau : []).map((mau) => {
     const { aoDuTheoSize: _aoDu, quanDuTheoSize: _quanDu, kgThucTe: _kg, ...restMau } = mau;
     return {
       ...restMau,
@@ -77,6 +80,26 @@ export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
       tyLeSizeChiTiet: {},
     };
   });
+
+  return {
+    phanCong,
+    dsMau,
+    tongSLThucTe: 0,
+    tongSLThucTeAo: 0,
+    tongSLThucTeQuan: 0,
+  };
+}
+
+/**
+ * Mở lại một lệnh cắt đang `HoanThanh` quay về trạng thái `DangCat` ("Đang làm"):
+ * - Đưa toàn bộ các khâu trong `phanCong` về `cho_giao` và reset sản lượng/lỗi/chi tiết về `0`
+ *   để cập nhật lại từng mã từ bước Chờ nhận việc ở Tổ Cắt và ẩn lệnh khỏi mục Hoàn thành ở mọi khâu.
+ * - Reset `slThucTe`, `tyLeSizeChiTiet`, `tongSLThucTe` về `0` nhưng giữ nguyên định mức/kế hoạch `dsMau`.
+ * - Đánh dấu `bangCOGS.vatTuDaChotTruocDo = true` (giữ nguyên `khoDaTru` & `phuLieuDaTru`) để
+ *   TUYỆT ĐỐI không cộng trả tồn kho và không trừ thêm tồn kho gây lệch vật tư.
+ */
+export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
+  const resetFields = buildResetStagesAndColorsFields(lc);
 
   const nextBangCOGS = {
     ...(lc.bangCOGS || {
@@ -91,9 +114,7 @@ export function buildReopenedOrderPatch(lc: LenhCat): Partial<LenhCat> {
 
   return {
     trangThai: "DangCat",
-    tongSLThucTe: 0,
-    phanCong: nextPhanCong,
-    dsMau: nextDsMau,
+    ...resetFields,
     bangCOGS: nextBangCOGS,
   };
 }

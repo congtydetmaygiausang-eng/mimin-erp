@@ -5,7 +5,9 @@ import type {
   TrangThaiCongDoan,
 } from "./data/lenh-cat-store";
 import { buildChiTietMauFromSizes, type ChiTietMauCongDoan } from "./data/cong-doan-helper";
+import { buildResetStagesAndColorsFields } from "./lenh-cat-complete";
 import { isCuttingStage } from "./production-stage-order";
+import { isLenhCatVisibleInToCat } from "./to-cat-visibility";
 
 export interface ToCatMetricsResult {
   hasCatEntered: boolean;
@@ -150,6 +152,75 @@ export function matchesToCatQuickFilter(
   if (filter === "dang_cat") return params.tt === "dang_lam" && !params.canTransfer;
   if (filter === "thieu_ten_mau") return params.emptyColorNamesCount > 0;
   return true;
+}
+
+/**
+ * Kiểm tra một lệnh cắt đang hiển thị ở Tổ Cắt có thể quay lại trạng thái "Chưa nhận việc"
+ * (`ChuyenTiep` / `cho_giao`) để cập nhật lại từ đầu hay không.
+ */
+export function canResetToCatToUnreceived(
+  lc?: Pick<
+    LenhCat,
+    "trangThai" | "daAn" | "phanCong" | "tongSLThucTe" | "dsMau"
+  > | null,
+  pcCat?: Pick<CongDoanItem, "trangThaiCD" | "soLuongHoanThanh"> | null
+): boolean {
+  if (!lc || !isLenhCatVisibleInToCat(lc)) return false;
+  if (lc.trangThai === "HoanThanh") return false;
+
+  const catStage =
+    pcCat || (lc.phanCong || []).find((p) => isCuttingStage(p)) || null;
+  const catTT = resolveToCatStageStatus(lc, catStage);
+  if (catTT !== "cho_giao") return true;
+  if (lc.trangThai === "DangCat") return true;
+  if ((Number(lc.tongSLThucTe) || 0) > 0) return true;
+
+  const hasStartedAnyStage = (lc.phanCong || []).some((p) => {
+    const rawTT = p?.trangThaiCD;
+    if (
+      rawTT === "dang_lam" ||
+      rawTT === "hoan_thanh" ||
+      rawTT === "cho_qc" ||
+      rawTT === "co_loi"
+    ) {
+      return true;
+    }
+    if ((Number(p?.soLuongHoanThanh) || 0) > 0) return true;
+    if (
+      p?.catChiTiet &&
+      Object.values(p.catChiTiet).some((v) => v === "hoan_thanh")
+    ) {
+      return true;
+    }
+    return false;
+  });
+  if (hasStartedAnyStage) return true;
+
+  return (lc.dsMau || []).some(
+    (m) =>
+      (Number(m?.slThucTe) || 0) > 0 ||
+      Boolean(m?.tyLeSizeChiTiet && Object.keys(m.tyLeSizeChiTiet).length > 0)
+  );
+}
+
+/**
+ * Tạo patch đưa lệnh cắt trong Tổ Cắt quay lại đúng trạng thái lúc Chưa nhận việc (`ChuyenTiep` / `cho_giao`)
+ * để cập nhật lại từng mã từ đầu.
+ */
+export function buildResetToCatUnreceivedPatch(
+  lc: LenhCat,
+  nextBangCOGS?: LenhCat["bangCOGS"]
+): Partial<LenhCat> {
+  const resetFields = buildResetStagesAndColorsFields(lc);
+  return {
+    trangThai: "ChuyenTiep",
+    ...resetFields,
+    ...(nextBangCOGS !== undefined
+      ? { bangCOGS: nextBangCOGS }
+      : lc.bangCOGS
+        ? { bangCOGS: lc.bangCOGS }
+        : {}),
+  };
 }
 
 /**

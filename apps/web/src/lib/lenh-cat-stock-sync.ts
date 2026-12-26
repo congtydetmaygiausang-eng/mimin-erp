@@ -13,6 +13,10 @@ import {
   syncInventoryWithSupabase,
 } from "./inventory-engine";
 import { isCuttingStage, isNhapKhoStage } from "./production-stage-order";
+import {
+  buildResetToCatUnreceivedPatch,
+  canResetToCatToUnreceived,
+} from "./to-cat-logic";
 
 const formatTonKhoVai = (tonKho: number) =>
   new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 3 }).format(tonKho);
@@ -1255,4 +1259,130 @@ export async function hoanTonKhoVatTuTheoLenhCat(args: {
       if (kqPL) await kqPL.rollback().catch(() => {});
     },
   };
+}
+
+/**
+ * Tóm tắt tác động tồn kho khi đưa 1 hoặc nhiều lệnh cắt tại Tổ Cắt về trạng thái "Chưa nhận việc":
+ * - Lệnh có `vatTuDaChotTruocDo === true` (từng chốt Hoàn thành trước đó): giữ nguyên tồn kho (0 cộng, 0 trừ).
+ * - Lệnh mới bấm Nhận việc / chưa chốt trước đó nhưng có `khoDaTru`/`phuLieuDaTru`: hoàn trả về Kho để nhận việc lại chuẩn xác.
+ */
+export function describeResetToCatUnreceivedBatch(orders: LenhCat[]): {
+  total: number;
+  stockPreservedCount: number;
+  stockRefundCount: number;
+  message: string;
+} {
+  let stockPreservedCount = 0;
+  let stockRefundCount = 0;
+
+  for (const lc of orders) {
+    if (lc.bangCOGS?.vatTuDaChotTruocDo === true) {
+      stockPreservedCount += 1;
+    } else if (hasLenhCatDeductedStock(lc)) {
+      stockRefundCount += 1;
+    }
+  }
+
+  const lines: string[] = [
+    orders.length === 1
+      ? `Đưa lệnh ${orders[0].id}${orders[0].tenSP ? ` (${orders[0].tenSP})` : ""} tại Tổ Cắt quay lại trạng thái lúc Chưa nhận việc ("Chờ giao") và reset SL thực tế các khâu về 0.`
+      : `Đưa toàn bộ ${orders.length} lệnh cắt đang làm/đã nhận tại Tổ Cắt quay lại trạng thái lúc Chưa nhận việc ("Chờ giao") và reset SL thực tế các khâu về 0 để anh cập nhật từng mã chính xác từ đầu.`,
+  ];
+
+  if (stockPreservedCount > 0) {
+    lines.push(
+      `• ${stockPreservedCount} lệnh đã chốt vật tư trước đó (mở lại từ Hoàn thành): giữ nguyên tồn kho (KHÔNG cộng lại và KHÔNG trừ thêm).`
+    );
+  }
+  if (stockRefundCount > 0) {
+    lines.push(
+      `• ${stockRefundCount} lệnh đã xuất kho khi Nhận việc ở Tổ Cắt: tự động hoàn trả đúng số vải/phụ liệu về Kho để khi bấm Nhận việc lại sẽ trừ chuẩn.`
+    );
+  }
+
+  return {
+    total: orders.length,
+    stockPreservedCount,
+    stockRefundCount,
+    message: lines.join("\n\n"),
+  };
+}
+
+/**
+ * Đưa một lệnh cắt ở Tổ Cắt quay lại trạng thái lúc Chưa nhận việc (`ChuyenTiep` / `cho_giao`)
+ * một cách an toàn cho tồn kho:
+ * - Giữ nguyên tồn kho nếu `vatTuDaChotTruocDo === true`.
+ * - Hoàn kho + rollback an toàn nếu lệnh chưa chốt trước đó nhưng đã trừ `khoDaTru`/`phuLieuDaTru`.
+ */
+export async function executeResetToCatUnreceived(args: {
+  lc: LenhCat;
+  nguoiThucHien: string;
+  suaLenhCat: (id: string, patch: Partial<LenhCat>, u: any) => Promise<void>;
+  user: any;
+}): Promise<{
+  ok: boolean;
+  preservedStock: boolean;
+  daHoanVai: string[];
+  daHoanPhuLieu: string[];
+  error?: string;
+}> {
+  const { lc, nguoiThucHien, suaLenhCat, user } = args;
+  if (!canResetToCatToUnreceived(lc)) {
+    return {
+      ok: false,
+      preservedStock: false,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      error: `Lệnh ${lc.id} hiện đang ở trạng thái Chưa nhận việc hoặc đã Hoàn thành toàn đơn.`,
+    };
+  }
+
+  const preservedStock = Boolean(lc.bangCOGS?.vatTuDaChotTruocDo);
+  let nextBangCOGS = lc.bangCOGS;
+  let daHoanVai: string[] = [];
+  let daHoanPhuLieu: string[] = [];
+  let refundRollback: () => Promise<void> = async () => {};
+
+  if (!preservedStock && hasLenhCatDeductedStock(lc)) {
+    const refundRes = await hoanTonKhoVatTuTheoLenhCat({
+      lc,
+      nguoiThucHien,
+    });
+    if (!refundRes.ok) {
+      return {
+        ok: false,
+        preservedStock: false,
+        daHoanVai: [],
+        daHoanPhuLieu: [],
+        error: refundRes.loi.join("\n• "),
+      };
+    }
+    daHoanVai = refundRes.daHoanVai;
+    daHoanPhuLieu = refundRes.daHoanPhuLieu;
+    nextBangCOGS = refundRes.nextBangCOGS;
+    refundRollback = refundRes.rollback;
+  }
+
+  const patch = buildResetToCatUnreceivedPatch(lc, nextBangCOGS);
+  try {
+    await suaLenhCat(lc.id, patch, user);
+    return {
+      ok: true,
+      preservedStock,
+      daHoanVai,
+      daHoanPhuLieu,
+    };
+  } catch (err: any) {
+    await refundRollback();
+    try {
+      await syncInventoryWithSupabase();
+    } catch { /* ignore */ }
+    return {
+      ok: false,
+      preservedStock,
+      daHoanVai: [],
+      daHoanPhuLieu: [],
+      error: err?.message || "Lỗi cập nhật lệnh cắt (đã hoàn tác tồn kho).",
+    };
+  }
 }

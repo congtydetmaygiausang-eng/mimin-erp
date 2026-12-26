@@ -5,16 +5,16 @@
 // Xem lệnh cắt được giao, cập nhật trạng thái, xem sơ đồ cắt
 
 import { useStageColorInput } from "@/lib/use-stage-color-input";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Scissors, Package, Calendar, FileText, CheckCircle2, Clock, AlertTriangle, Eye, Ruler, ImageIcon, PenTool, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCongDoan, type LenhCat } from "@/lib/data/lenh-cat-store";
 import { soLuongDatCuaCongDoan } from "@/lib/data/cong-doan-helper";
 import { isCuttingStage } from "@/lib/production-stage-order";
 import { isLenhCatVisibleInToCat } from "@/lib/to-cat-visibility";
-import { computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
+import { canResetToCatToUnreceived, computeToCatMetrics, resolveToCatStageStatus, syncCuttingStageFromSizes } from "@/lib/to-cat-logic";
 import { buildForwardToInTheuWarning } from "@/lib/in-theu-logic";
-import { canRevertForwardToLenhCat, describeRevertForwardAction, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
+import { canRevertForwardToLenhCat, describeResetToCatUnreceivedBatch, describeRevertForwardAction, executeResetToCatUnreceived, executeRevertForwardOrder, hasPendingFabricDeduction, reconcileLenhCatStockOnTransition } from "@/lib/lenh-cat-stock-sync";
 import {
   getSupplementableMissingColorIndices,
   prepareStageTransfer,
@@ -42,6 +42,9 @@ export default function CongViecCatPage() {
   const [viewDetailId, setViewDetailId] = useState<string | null>(null);
   const [pendingRevertLC, setPendingRevertLC] = useState<LenhCat | null>(null);
   const [revertLoading, setRevertLoading] = useState(false);
+  const [pendingResetLC, setPendingResetLC] = useState<LenhCat | null>(null);
+  const [confirmBatchResetOpen, setConfirmBatchResetOpen] = useState(false);
+  const [resetUnreceivedLoading, setResetUnreceivedLoading] = useState(false);
   const receivingIdsRef = useRef<Set<string>>(new Set());
   const { selectedMau, setSelectedMau, handleSaveColorBatch } = useStageColorInput();
 
@@ -346,6 +349,51 @@ export default function CongViecCatPage() {
     }
   }
 
+  async function handleConfirmResetToUnreceived(targets: LenhCat[]) {
+    if (targets.length === 0 || resetUnreceivedLoading) return;
+    setResetUnreceivedLoading(true);
+    let successCount = 0;
+    let preservedCount = 0;
+    const errors: string[] = [];
+
+    try {
+      for (const lc of targets) {
+        const res = await executeResetToCatUnreceived({
+          lc,
+          nguoiThucHien: user?.email || user?.name || "Tổ Cắt",
+          suaLenhCat: suaLenhCat as any,
+          user: user || { id: "system", name: "Tổ Cắt" },
+        });
+        if (res.ok) {
+          successCount += 1;
+          if (res.preservedStock) preservedCount += 1;
+        } else if (res.error) {
+          errors.push(`${lc.id}: ${res.error}`);
+        }
+      }
+
+      if (successCount > 0) {
+        const note =
+          preservedCount > 0
+            ? ` (${preservedCount} lệnh đã chốt vật tư trước đó được giữ nguyên tồn kho)`
+            : "";
+        toast.success(
+          `↩️ Đã đưa ${successCount} lệnh cắt về trạng thái Chưa nhận việc${note}.`,
+          { duration: 6000 }
+        );
+      }
+      if (errors.length > 0) {
+        toast.error(`Có ${errors.length} lệnh chưa đưa về được:\n• ${errors.join("\n• ")}`, {
+          duration: 9000,
+        });
+      }
+      setPendingResetLC(null);
+      setConfirmBatchResetOpen(false);
+    } finally {
+      setResetUnreceivedLoading(false);
+    }
+  }
+
   function handleCoLoi(lc: any) {
     const pc = getPhanCongCat(lc);
     if (!pc) return;
@@ -382,6 +430,22 @@ export default function CongViecCatPage() {
               {lcCoCat.length} lệnh cắt · {tongSLChuaCat.toLocaleString()} SP chưa cắt
             </p>
           </div>
+          {(() => {
+            const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc)));
+            if (resettable.length === 0) return null;
+            return (
+              <button
+                type="button"
+                disabled={resetUnreceivedLoading}
+                onClick={() => setConfirmBatchResetOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60"
+                title="Đưa tất cả các lệnh đang cắt / có lỗi / chưa chốt toàn đơn về trạng thái Chưa nhận việc để cập nhật lại từng mã"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Đưa tất cả về Chưa nhận việc ({resettable.length})</span>
+              </button>
+            );
+          })()}
         </div>
 
         {/* KPIs */}
@@ -414,6 +478,7 @@ export default function CongViecCatPage() {
         onReceiveStageClick={(lc) => { void handleNhanViec(lc); }}
         onTransferStageClick={(lc) => { void handleChuyenKhau(lc); }}
         onRevertForwardClick={(lc) => setPendingRevertLC(lc)}
+        onResetToUnreceivedClick={(lc) => setPendingResetLC(lc)}
         onDeleteClick={async (lc) => {
           const label = lc.id + (lc.tenSP ? ` (${lc.tenSP})` : "");
           if (confirm(`Bạn có chắc chắn muốn xoá lệnh cắt ${label}?\nHành động này sẽ xóa dữ liệu trên hệ thống và không thể hoàn tác.`)) {
@@ -666,6 +731,16 @@ export default function CongViecCatPage() {
                         <Clock className="w-4 h-4" /> Làm lại
                       </button>
                     )}
+                    {canResetToCatToUnreceived(lc, pc) && (
+                      <button
+                        type="button"
+                        onClick={() => setPendingResetLC(lc)}
+                        className="px-3.5 py-2.5 rounded-xl bg-sky-50 text-sky-800 font-bold text-xs sm:text-sm hover:bg-sky-100 border border-sky-200 flex items-center justify-center gap-1.5 shadow-sm shrink-0"
+                        title="Đưa lệnh này quay lại trạng thái lúc Chưa nhận việc ở Tổ Cắt"
+                      >
+                        <RotateCcw className="w-4 h-4" /> Về Chưa nhận việc
+                      </button>
+                    )}
                     {canRevertForwardToLenhCat(lc).ok && (
                       <button
                         type="button"
@@ -808,6 +883,38 @@ export default function CongViecCatPage() {
         confirmLabel="Hoàn chuyển tiếp & Hoàn kho"
         cancelLabel="Huỷ"
       />
+
+      <ConfirmDialog
+        open={Boolean(pendingResetLC)}
+        onClose={() => !resetUnreceivedLoading && setPendingResetLC(null)}
+        onConfirm={() => {
+          if (pendingResetLC) void handleConfirmResetToUnreceived([pendingResetLC]);
+        }}
+        loading={resetUnreceivedLoading}
+        variant="warning"
+        title="Đưa lệnh cắt về Chưa nhận việc?"
+        description={pendingResetLC ? describeResetToCatUnreceivedBatch([pendingResetLC]).message : ""}
+        confirmLabel="Đưa về Chưa nhận việc"
+        cancelLabel="Huỷ"
+      />
+
+      {(() => {
+        const resettableAll = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc)));
+        const batchSummary = describeResetToCatUnreceivedBatch(resettableAll);
+        return (
+          <ConfirmDialog
+            open={confirmBatchResetOpen}
+            onClose={() => !resetUnreceivedLoading && setConfirmBatchResetOpen(false)}
+            onConfirm={() => { void handleConfirmResetToUnreceived(resettableAll); }}
+            loading={resetUnreceivedLoading}
+            variant="warning"
+            title={`Đưa toàn bộ ${resettableAll.length} lệnh về Chưa nhận việc?`}
+            description={batchSummary.message}
+            confirmLabel={`Đưa ${resettableAll.length} lệnh về Chưa nhận việc`}
+            cancelLabel="Huỷ"
+          />
+        );
+      })()}
 
     </div>
   );
