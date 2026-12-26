@@ -9,6 +9,7 @@ import { BottomNav } from "./BottomNav";
 import { FloatingAI } from "@/components/FloatingAI";
 import { AgentSidePanel } from "./AgentSidePanel";
 import { VoiceConfigPanel } from "@/components/VoiceConfigPanel";
+import { UserNextDayTasksBanner } from "./UserNextDayTasksBanner";
 
 export function AppShell({ children, moduleClass = "bg-module-default" }: { children: React.ReactNode; moduleClass?: string }) {
   const { user, loading, signOut } = useSession();
@@ -80,6 +81,7 @@ export function AppShell({ children, moduleClass = "bg-module-default" }: { chil
         </div>
         
         <main className="relative flex-1 p-2.5 sm:p-4 md:p-6 lg:p-8 pb-6 md:pb-10 overflow-x-hidden overflow-y-auto animate-page-entry bg-transparent w-full print:p-0 print:overflow-visible print:h-auto print:block print:bg-white">
+          <UserNextDayTasksBanner />
           {children}
         </main>
 

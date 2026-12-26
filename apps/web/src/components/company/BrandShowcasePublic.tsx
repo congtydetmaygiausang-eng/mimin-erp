@@ -20,8 +20,10 @@ import {
   Send,
   X,
   MessageCircle,
+  Globe,
+  ExternalLink,
 } from "lucide-react";
-import { COMPANY_INFO } from "@/lib/company-info";
+import { COMPANY_INFO, SUPPLY_CHAIN_PARTNERS } from "@/lib/company-info";
 import { supabase } from "@/lib/supabase/client";
 
 const HERO_SLIDES = [
@@ -276,6 +278,10 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
 
     if (q.includes("giặt") || q.includes("bảo quản") || q.includes("ủi")) {
       return "Dạ áo dễ chăm lắm anh/chị ơi, mình cứ giặt nước mát dưới 40 độ, hạn chế thuốc tẩy mạnh và ủi nhẹ dưới 110 độ là áo giữ form bền đẹp lâu lắm á. Anh/chị đang dùng mẫu nào bên em rồi ạ?";
+    }
+
+    if (q.includes("tân đức khánh") || q.includes("chuỗi cung ứng") || q.includes("đối tác nhuộm") || q.includes("nhà máy nhuộm")) {
+      return "Dạ đối tác dệt nhuộm chiến lược của POLOMIMIN & MAN PJ là Công ty TNHH Dệt Nhuộm Tân Đức Khanh (MST 1101744462) tại KCN Hải Sơn, Đức Hòa, Long An, website https://detnhuomtanduckhanh.com ạ. Nhờ hợp tác trực tiếp từ khâu sợi – dệt – nhuộm nên màu vải luôn chuẩn PTN và bền màu khi giặt anh/chị nha!";
     }
 
     if (q.includes("công ty") || q.includes("văn bằng") || q.includes("địa chỉ") || q.includes("liên hệ") || q.includes("mst") || q.includes("uy tín")) {
@@ -1256,12 +1262,42 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           {[
-            { step: "01", title: "Tuyển chọn Sợi nguyên liệu", src: "/company/videos/pin-867646684488261785.mp4" },
-            { step: "02", title: "Dệt vải kim & Kiểm định mộc", src: "/company/videos/khau-det.mp4" },
-            { step: "03", title: "Trải vải tự động & Cắt rập chính xác", src: "/company/videos/may-tria-vai-tu-dong.mp4" },
-            { step: "04", title: "Chuyền may gia công chuyên môn", src: "/company/videos/pin-1136736762215177806.mp4" },
-            { step: "05", title: "Kiểm soát chất lượng QC", src: "/company/videos/pin-1136736762217928166.mp4" },
-            { step: "06", title: "In / Thêu chuyên nghiệp", src: "/company/videos/pin-1136736762218390816.mp4" },
+            {
+              step: "01",
+              title: "Tuyển chọn Sợi nguyên liệu",
+              src: "/company/videos/pin-867646684488261785.mp4",
+              poster: "/company/process/buoc-01-chon-soi.jpg",
+            },
+            {
+              step: "02",
+              title: "Dệt vải kim & Kiểm định mộc",
+              src: "/company/videos/khau-det.mp4",
+              poster: "/company/process/buoc-02-det-gia-cong.jpg",
+            },
+            {
+              step: "03",
+              title: "Trải vải tự động & Cắt rập chính xác",
+              src: "/company/videos/may-tria-vai-tu-dong.mp4",
+              poster: "/company/factory/xuong-cat-1.jpg",
+            },
+            {
+              step: "04",
+              title: "Chuyền may gia công chuyên môn",
+              src: "/company/videos/pin-1136736762215177806.mp4",
+              poster: "/company/process/buoc-05-gia-cong-may.jpg",
+            },
+            {
+              step: "05",
+              title: "Kiểm soát chất lượng QC",
+              src: "/company/videos/pin-1136736762217928166.mp4",
+              poster: "/company/factory/xuong-cat-2.jpg",
+            },
+            {
+              step: "06",
+              title: "In / Thêu chuyên nghiệp",
+              src: "/company/videos/pin-1136736762218390816.mp4",
+              poster: "/company/factory/xuong-ui-hoan-thien.jpg",
+            },
           ].map((v) => (
             <div
               key={v.src}
@@ -1270,6 +1306,7 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
               <div className="aspect-square w-full bg-slate-900 overflow-hidden">
                 <video
                   src={v.src}
+                  poster={v.poster}
                   controls
                   playsInline
                   preload="metadata"
@@ -1305,6 +1342,110 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
               </div>
               <div className="p-2.5 text-xs font-bold text-slate-800 truncate">{f.label}</div>
             </button>
+          ))}
+        </div>
+      </div>
+
+      {/* ĐỐI TÁC CHUỖI CUNG ỨNG CHIẾN LƯỢC */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-widest text-[#0A4F3C]">
+              Minh bạch nguồn gốc · Liên kết sản xuất
+            </div>
+            <h2 className="text-base sm:text-lg font-black text-slate-900">
+              Đối tác Chuỗi cung ứng Chiến lược (POLOMIMIN® &amp; MAN PJ®)
+            </h2>
+          </div>
+          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 text-[11px] font-bold text-[#0A4F3C]">
+            Đối tác kiểm định pháp lý
+          </span>
+        </div>
+        <div className="grid grid-cols-1 gap-4">
+          {SUPPLY_CHAIN_PARTNERS.map((partner) => (
+            <div
+              key={partner.mst}
+              className="rounded-2xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/40 via-white to-slate-50/60 p-4 sm:p-5 space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#0A4F3C] px-2.5 py-0.5 text-[10px] font-extrabold text-white">
+                      <Building2 className="w-3 h-3" /> {partner.role}
+                    </span>
+                    <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                      Cung ứng cho {partner.brands}
+                    </span>
+                  </div>
+                  <h3 className="text-sm sm:text-base font-black text-slate-900 pt-1">
+                    {partner.name}
+                  </h3>
+                  <p className="text-[11px] font-medium text-slate-500">{partner.englishName}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <a
+                    href={partner.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#0A4F3C] hover:bg-[#083d2e] text-white px-3 py-2 text-xs font-bold shadow-xs transition"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Website chính thức</span>
+                    <ExternalLink className="w-3 h-3 opacity-80" />
+                  </a>
+                  <a
+                    href={partner.masothueUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 px-3 py-2 text-xs font-bold transition"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#0A4F3C]" />
+                    <span>Tra cứu MST</span>
+                    <ExternalLink className="w-3 h-3 opacity-60" />
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-2 border-t border-slate-200/80">
+                <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Mã số thuế · Hoạt động</div>
+                  <div className="font-mono font-extrabold text-slate-800 mt-0.5">
+                    {partner.mst} · Từ {partner.established}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Đại diện pháp luật</div>
+                  <div className="font-bold text-slate-800 mt-0.5">{partner.representative}</div>
+                </div>
+                <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
+                  <div className="text-[10px] font-bold uppercase text-slate-400">Website đối tác</div>
+                  <a
+                    href={partner.website}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-block break-all"
+                  >
+                    {partner.website.replace("https://", "")}
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+                <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-slate-700">
+                  <MapPin className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-slate-900">Địa chỉ nhà máy:</strong> {partner.address}
+                  </span>
+                </div>
+                <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-slate-700">
+                  <Layers className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="text-slate-900">Hạng mục cung ứng:</strong> {partner.scope}
+                  </span>
+                </div>
+              </div>
+            </div>
           ))}
         </div>
       </div>

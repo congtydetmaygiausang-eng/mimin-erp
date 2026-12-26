@@ -1,5 +1,6 @@
 import "server-only";
 import { supabaseAdmin, supabaseRead } from "@/lib/supabase/admin";
+import { COMPANY_INFO, SUPPLY_CHAIN_PARTNERS } from "@/lib/company-info";
 import type { LiveSyncSource } from "./agent-defaults";
 
 export interface SmartSyncOutput {
@@ -21,6 +22,8 @@ const ALL_SOURCES: LiveSyncSource[] = [
 
 function normalizeText(value: string): string {
   return value
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
@@ -71,18 +74,47 @@ function cleanRecord(row: Record<string, unknown>): Record<string, unknown> {
   return cleaned;
 }
 
-function dedupeAndTop10(rows: Record<string, unknown>[], keyField: string): Record<string, unknown>[] {
+function scoreRowRelevance(row: Record<string, unknown>, queryNorm: string): number {
+  if (!queryNorm) return 0;
+  const tokens = queryNorm
+    .split(/[^a-z0-9-]+/i)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  if (tokens.length === 0) return 0;
+  const hay = normalizeText(JSON.stringify(row));
+  let score = 0;
+  for (const tok of tokens) {
+    if (hay.includes(tok)) {
+      score += tok.includes("-") || /\d/.test(tok) ? 5 : 1;
+    }
+  }
+  return score;
+}
+
+function dedupeAndTop10(
+  rows: Record<string, unknown>[],
+  keyField: string,
+  queryNorm: string = ""
+): Record<string, unknown>[] {
   const seen = new Set<string>();
-  const out: Record<string, unknown>[] = [];
+  const scored: Array<{ row: Record<string, unknown>; score: number }> = [];
   for (const r of rows) {
     const cleaned = cleanRecord(r);
-    const dedupeKey = String(cleaned[keyField] ?? cleaned.id ?? JSON.stringify(cleaned));
+    const dedupeKey = String(
+      cleaned[keyField] ??
+        cleaned.sku ??
+        cleaned.ma_vt ??
+        cleaned.ma_lenh ??
+        cleaned.ma_don ??
+        cleaned.id ??
+        JSON.stringify(cleaned)
+    );
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    out.push(cleaned);
-    if (out.length >= 10) break;
+    scored.push({ row: cleaned, score: scoreRowRelevance(cleaned, queryNorm) });
   }
-  return out;
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, 10).map((s) => s.row);
 }
 
 /**
@@ -93,7 +125,7 @@ export function routeIntentToSources(query: string, allowedSources: LiveSyncSour
   const q = normalizeText(query);
   const picked = new Set<LiveSyncSource>();
 
-  if (/ton kho|kho vai|kho thanh pham|ma sp|mau vai|size|ban hang|san pham|ao polo/.test(q)) {
+  if (/ton kho|kho vai|kho thanh pham|ma sp|mau vai|size|ban hang|san pham|ao polo|vai-|so cay/.test(q)) {
     picked.add("live_inventory");
   }
   if (/qc|loi|hong|sua|phe pham|kiem hang|chat luong/.test(q)) {
@@ -102,19 +134,55 @@ export function routeIntentToSources(query: string, allowedSources: LiveSyncSour
   if (/tien|cong no|thanh toan|thu chi|tam ung|gia von|doanh thu|loi nhuan|duyet chi/.test(q)) {
     picked.add("live_finance");
   }
-  if (/khach hang|dai ly|khach si|doi tac|don vi/.test(q)) {
+  if (/khach hang|dai ly|khach si|doi tac|don vi|ncc|nha cung cap|don hang/.test(q)) {
     picked.add("live_customers");
   }
-  if (/lenh|san xuat|cat|may|in|theu|ui|dong goi|tien do|ke hoach|tre han|lc-|lsx-/.test(q)) {
+  if (/lenh|san xuat|cat|may|in|theu|ui|dong goi|tien do|ke hoach|tre han|lc-|lsx-|idlsxv|nhuom|det|moc/.test(q)) {
     picked.add("live_production_orders");
   }
-  if (/polomimin|man pj|thuong hieu|chung nhan|vtri|oeko|van bang|chat lieu|mat|xu long|giat/.test(q)) {
+  if (/polomimin|man pj|thuong hieu|chung nhan|vtri|oeko|van bang|chat lieu|mat|xu long|giat|cong ty|giau sang|mst|dia chi|website|tan duc khanh|chuoi cung ung|doi tac/.test(q)) {
     picked.add("knowledge_base");
   }
 
-  const filtered = Array.from(picked).filter((s) => allowed.has(s));
+  const filtered = Array.from(picked).filter(
+    (s) => allowed.has(s) || s === "knowledge_base"
+  );
   if (filtered.length > 0) return filtered;
   return Array.from(allowed).slice(0, 3);
+}
+
+function buildCompanyKnowledgeRows(): Record<string, unknown>[] {
+  const companyRow: Record<string, unknown> = {
+    id: "kb-company-giau-sang",
+    loai: "ho_so_doanh_nghiep",
+    ten_cong_ty: COMPANY_INFO.tenTiengViet,
+    ten_tieng_anh: COMPANY_INFO.tenTiengAnh,
+    mst: COMPANY_INFO.maSoThue,
+    dai_dien_phap_luat: COMPANY_INFO.nguoiDaiDien,
+    dia_chi_tru_so: COMPANY_INFO.diaChiTruSoChinh,
+    dien_thoai: COMPANY_INFO.dienThoai,
+    chung_nhan_hop_quy: `VTRI CR ${COMPANY_INFO.vtriCrCode} (${COMPANY_INFO.vtriStandard})`,
+    thanh_phan_vai_chuan: COMPANY_INFO.thanhPhanChuan,
+    thuong_hieu: COMPANY_INFO.trademarks.map((t) => `${t.brand} (GCN ${t.certificateNo})`).join(", "),
+  };
+
+  const partnerRows: Record<string, unknown>[] = SUPPLY_CHAIN_PARTNERS.map((p) => ({
+    id: `kb-partner-${p.mst}`,
+    loai: "doi_tac_chuoi_cung_ung",
+    ten_doi_tac: p.name,
+    ten_quoc_te: p.englishName,
+    vai_tro: p.role,
+    thuong_hieu_cung_ung: p.brands,
+    mst: p.mst,
+    ngay_hoat_dong: p.established,
+    dai_dien_phap_luat: p.representative,
+    dia_chi: p.address,
+    pham_vi_cung_ung: p.scope,
+    website: p.website,
+    masothue_url: p.masothueUrl,
+  }));
+
+  return [companyRow, ...partnerRows];
 }
 
 async function queryTableWithFallback(
@@ -130,21 +198,39 @@ async function queryTableWithFallback(
     .limit(15);
 
   if (!primary.error && Array.isArray(primary.data) && primary.data.length > 0) {
-    return { rows: primary.data as Record<string, unknown>[], usedFallback: false };
+    const rows = primary.data as Record<string, unknown>[];
+    if (source === "knowledge_base") {
+      return { rows: [...buildCompanyKnowledgeRows(), ...rows], usedFallback: false };
+    }
+    return { rows, usedFallback: false };
   }
 
-  // Fallback đọc từ các bảng ERP thật nếu bảng live_* chưa được đồng bộ
-  const fallbackMap: Partial<Record<LiveSyncSource, string>> = {
-    live_production_orders: "lenh_cat",
-    live_inventory: "kho_thanh_pham",
-    live_customers: "don_hang",
+  if (source === "knowledge_base") {
+    return { rows: buildCompanyKnowledgeRows(), usedFallback: true };
+  }
+
+  // Fallback đọc từ nhiều bảng ERP thật nếu bảng live_* chưa được đồng bộ
+  const fallbackMap: Partial<Record<LiveSyncSource, string[]>> = {
+    live_production_orders: ["lenh_cat", "lenh_det_nhuom"],
+    live_inventory: ["kho", "kho_thanh_pham"],
+    live_customers: ["don_hang", "nha_cung_cap"],
+    live_finance: ["thu_chi", "phan_cong"],
   };
-  const fbTable = fallbackMap[source];
-  if (fbTable) {
-    const fb = await db.from(fbTable).select("*").limit(15);
+  const fbTables = fallbackMap[source] || [];
+  const mergedRows: Record<string, unknown>[] = [];
+  for (const fbTable of fbTables) {
+    const fb = await db.from(fbTable).select("*").limit(200);
     if (!fb.error && Array.isArray(fb.data) && fb.data.length > 0) {
-      return { rows: fb.data as Record<string, unknown>[], usedFallback: true };
+      mergedRows.push(
+        ...(fb.data as Record<string, unknown>[]).map((r) => ({
+          _nguon_bang: fbTable,
+          ...r,
+        }))
+      );
     }
+  }
+  if (mergedRows.length > 0) {
+    return { rows: mergedRows, usedFallback: true };
   }
 
   return { rows: [], usedFallback: false };
@@ -176,11 +262,13 @@ export async function runSmartDataSync(params: {
     knowledge_base: "id",
   };
 
+  const queryNorm = normalizeText(params.query);
+
   await Promise.all(
     sources.map(async (src) => {
       try {
         const { rows, usedFallback } = await queryTableWithFallback(src);
-        const top10 = dedupeAndTop10(rows, keyFieldMap[src]);
+        const top10 = dedupeAndTop10(rows, keyFieldMap[src], queryNorm);
         dataBySource[src] = top10;
         totalRecords += top10.length;
         if (usedFallback) {

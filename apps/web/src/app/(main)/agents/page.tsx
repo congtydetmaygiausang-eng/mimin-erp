@@ -37,6 +37,8 @@ import { getAgentSummaryToday, type AgentSummary } from "@/lib/agent-usage-track
 import { AgentConfigModal } from "./components/AgentConfigModal";
 import { MoneyRequestsPanel } from "./components/MoneyRequestsPanel";
 import { AgentChatModal } from "./components/AgentChatModal";
+import { Agent3DStage } from "./components/Agent3DStage";
+import { DailyDepartmentReportTable } from "./components/DailyDepartmentReportTable";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useKho } from "@/lib/data/kho-store";
 import { usePhanCong } from "@/lib/data/cong-no-store";
@@ -489,6 +491,29 @@ export default function AgentsDashboardPage() {
         </div>
 
         {/* ========================================================= */}
+        {/* MÔ HÌNH 3D ĐIỀU PHỐI 6 AGENT (INTERACTIVE 3D STAGE) */}
+        {/* ========================================================= */}
+        <Agent3DStage
+          nodes={rows.map((r) => ({
+            persona: r.persona,
+            kpiValue: String(r.liveMetrics.kpi1.value),
+            kpiLabel: r.liveMetrics.kpi1.label,
+            pendingTasks: pendingTasksMap[r.persona.agent_id] || 0,
+            callsToday: r.summary?.callsToday ?? 0,
+          }))}
+          onSelectChat={(persona) => setActiveChatAgent(persona)}
+          onSelectConfig={(persona) => setActiveModalAgent(persona)}
+          onAfterOrchestrate={() => void loadMetrics()}
+        />
+
+        {/* ========================================================= */}
+        {/* BÁO CÁO TỔNG HỢP HẰNG NGÀY THEO TỪNG BỘ PHẬN (TỰ ĐỘNG 60S) */}
+        {/* ========================================================= */}
+        <DailyDepartmentReportTable
+          onOpenChat={(persona) => setActiveChatAgent(persona)}
+        />
+
+        {/* ========================================================= */}
         {/* LUỒNG PHỐI HỢP 6 AGENT THEO 10 BƯỚC SẢN XUẤT CỐT LÕI */}
         {/* ========================================================= */}
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 md:p-6 border border-slate-200 dark:border-slate-800 shadow-sm">
@@ -666,9 +691,23 @@ function EnhancedAgentCard({
   const hasErrors = (summary?.errorCount || 0) > 0;
   const hasImg = persona.avatar.startsWith("/avatars/");
   const quickPrompts = AGENT_QUICK_PROMPTS[persona.agent_id] || [];
+  const [cardTilt, setCardTilt] = useState({ x: 0, y: 0, active: false });
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between overflow-hidden group">
+    <div
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const nx = (e.clientX - rect.left) / rect.width - 0.5;
+        const ny = (e.clientY - rect.top) / rect.height - 0.5;
+        setCardTilt({ x: -ny * 7, y: nx * 9, active: true });
+      }}
+      onMouseLeave={() => setCardTilt({ x: 0, y: 0, active: false })}
+      style={{
+        transform: `perspective(1000px) rotateX(${cardTilt.x}deg) rotateY(${cardTilt.y}deg) translateY(${cardTilt.active ? -4 : 0}px)`,
+        transformStyle: "preserve-3d",
+      }}
+      className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-md hover:shadow-2xl transition-all duration-200 ease-out flex flex-col justify-between overflow-hidden group"
+    >
       <div>
         {/* Top Avatar Area with Soft Native Gradient */}
         <div className={`relative h-48 ${cardBg} overflow-hidden`}>

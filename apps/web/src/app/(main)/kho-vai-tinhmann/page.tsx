@@ -1953,7 +1953,7 @@ export default function KhoVaiPage() {
                           (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
                             draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
                         const isSavingCode = !!savingMauCodeSkus[v.maVT];
-                        const imgSrc = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
+                        const imgSrc = getEffectiveVaiImage(v);
                         const isManPJ = detectThuongHieuVai(v) === "manpj";
 
                         return (
@@ -2090,7 +2090,7 @@ export default function KhoVaiPage() {
                               (draftCode.maMau.trim() !== (v.maMau || "").trim() ||
                                 draftCode.maMauPtn.trim() !== (v.maMauPtn || "").trim());
                             const isSavingCode = !!savingMauCodeSkus[v.maVT];
-                            const imgSrc = vaiImages[v.maVT] || (v as KhoVaiWithImage).imageUrl;
+                            const imgSrc = getEffectiveVaiImage(v);
                             return (
                               <tr key={v.maVT} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition-colors">
                                 <td className="py-2.5 px-2.5 font-mono text-xs text-teal-700 dark:text-teal-400 font-bold whitespace-nowrap align-middle">{v.maVT}</td>
@@ -2422,7 +2422,7 @@ export default function KhoVaiPage() {
           const displayMaMau = (viewingVai.maMau !== undefined && viewingVai.maMau !== "" ? viewingVai.maMau : savedCode.maMau) || autoMaMau || "—";
           const displayMaMauPtn = (viewingVai.maMauPtn !== undefined && viewingVai.maMauPtn !== "" ? viewingVai.maMauPtn : savedCode.maMauPTN) || "—";
           const isManPJ = detectThuongHieuVai(viewingVai) === "manpj";
-          const imgSrc = vaiImages[viewingVai.maVT] || (viewingVai as KhoVaiWithImage).imageUrl;
+          const imgSrc = getEffectiveVaiImage(viewingVai);
           return (
             <ResponsiveModal
               open={Boolean(viewingVai)}
@@ -2534,7 +2534,7 @@ export default function KhoVaiPage() {
         {isAdmin && editingDanhMucVai && (
           <DanhMucVaiEditModal
             vai={editingDanhMucVai}
-            imageSrc={vaiImages[editingDanhMucVai.maVT] || (editingDanhMucVai as KhoVaiWithImage).imageUrl}
+            imageSrc={getEffectiveVaiImage(editingDanhMucVai)}
             colorCode={{
               maMau: editingDanhMucVai.maMau !== undefined ? editingDanhMucVai.maMau : vaiColorCodes[editingDanhMucVai.maVT]?.maMau,
               maMauPTN: editingDanhMucVai.maMauPtn !== undefined ? editingDanhMucVai.maMauPtn : vaiColorCodes[editingDanhMucVai.maVT]?.maMauPTN,
