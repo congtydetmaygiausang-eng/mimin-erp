@@ -380,8 +380,8 @@ export function VrKhauUiGiaoHang({
         <div className="xl:col-span-9 rounded-2xl border border-emerald-400/30 bg-[#070d0b] overflow-hidden flex items-center justify-center p-2 sm:p-3 min-h-[560px] lg:min-h-[680px]">
           {viewMedia === "game3d" ? (
             <FactoryWalkthrough3DGame
-              activeStationId={activeStationId}
-              onSelectStation={(id) => setActiveStationId(id)}
+              activeZoneId={activeStationId}
+              onSelectZone={(id) => setActiveStationId(id)}
               onBackToMap={onBackToMap}
             />
           ) : viewMedia === "video" ? (

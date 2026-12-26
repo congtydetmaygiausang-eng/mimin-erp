@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Compass, Navigation } from "lucide-react";
 
-interface StationWaypoint {
+export interface FactoryWaypoint {
   id: string;
   label: string;
   x: number;
@@ -14,51 +14,88 @@ interface StationWaypoint {
   agentLabel: string;
 }
 
-const WAYPOINTS: StationWaypoint[] = [
+// 9 điểm dịch chuyển đúng hành trình tham quan từ Cổng chính (z=+19) vào tới Khu Cắt & Kho Vải (z=-17)
+export const FACTORY_WAYPOINTS: FactoryWaypoint[] = [
   {
-    id: "khuy-nut",
-    label: "3 Máy Khuy Nút",
-    x: -0.6,
-    z: 6.2,
-    lookX: -4.2,
-    lookZ: 4.5,
-    agentLabel: "QL: Minh",
+    id: "giao-hang-gia-cong",
+    label: "1. Cổng & Giao Nhận GC",
+    x: 0.4,
+    z: 16.5,
+    lookX: -5.5,
+    lookZ: 12.0,
+    agentLabel: "QL: Hà",
   },
   {
-    id: "chuan-bi-ui",
-    label: "Chuẩn bị trước ủi",
-    x: -0.6,
-    z: 2.2,
-    lookX: -5.2,
-    lookZ: 1.5,
-    agentLabel: "QL: Minh",
-  },
-  {
-    id: "ban-ui-hoi",
-    label: "Dãy Bàn Ủi Hơi",
-    x: -0.6,
-    z: -2.2,
-    lookX: -5.2,
-    lookZ: -3.0,
-    agentLabel: "QL: Minh",
-  },
-  {
-    id: "ke-sau-ui",
-    label: "Kệ Hàng Sau Ủi",
+    id: "khu-ui",
+    label: "2. Khuy Nút & 4 Bàn Ủi",
     x: -0.4,
-    z: -6.5,
-    lookX: -4.2,
-    lookZ: -6.8,
+    z: 13.5,
+    lookX: 5.5,
+    lookZ: 11.5,
+    agentLabel: "QL: Minh",
+  },
+  {
+    id: "soan-npl",
+    label: "3. Khu Soạn NPL",
+    x: 5.5,
+    z: 7.5,
+    lookX: 11.5,
+    lookZ: 7.5,
     agentLabel: "QL: Lan",
   },
   {
-    id: "giao-hang-gia-cong",
-    label: "Giao Hàng Gia Công",
-    x: 0.6,
-    z: 1.0,
-    lookX: 5.2,
-    lookZ: -0.5,
-    agentLabel: "QL: Hà",
+    id: "ban-hang-trung-bay",
+    label: "4. Phòng Trưng Bày",
+    x: 0.2,
+    z: 3.2,
+    lookX: -5.8,
+    lookZ: 2.5,
+    agentLabel: "QL: Vy",
+  },
+  {
+    id: "he-thong-ung-dung",
+    label: "5. Phòng MIMIN ERP",
+    x: 0.2,
+    z: -2.0,
+    lookX: -5.8,
+    lookZ: -2.6,
+    agentLabel: "QL: Mavis",
+  },
+  {
+    id: "dong-goi-tp",
+    label: "6. Gấp Xếp Đóng Gói",
+    x: -0.2,
+    z: 0.5,
+    lookX: 6.0,
+    lookZ: 0.0,
+    agentLabel: "QL: Lan",
+  },
+  {
+    id: "thiet-ke-so-do",
+    label: "7. Phòng Sơ Đồ & Lệnh Cắt",
+    x: -0.4,
+    z: -8.2,
+    lookX: -6.2,
+    lookZ: -8.5,
+    agentLabel: "QL: MIMIN Help",
+  },
+  {
+    id: "khau-cat",
+    label: "8. Khu Vực Cắt Vải (2 Bàn)",
+    x: -1.5,
+    z: -12.2,
+    lookX: -2.0,
+    lookZ: -17.5,
+    agentLabel: "QL: Minh",
+  },
+  {
+    id: "kho-vai",
+    label: "9. Khu Vực Kho Vải",
+    x: 4.5,
+    z: -16.0,
+    lookX: 10.5,
+    lookZ: -16.0,
+    agentLabel: "QL: Lan",
   },
 ];
 
@@ -66,7 +103,8 @@ function makeSignTexture(
   title: string,
   subtitle: string,
   bg = "#ffffff",
-  accent = "#0A4F3C"
+  accent = "#0A4F3C",
+  titleColor = "#0f172a"
 ): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
@@ -75,14 +113,14 @@ function makeSignTexture(
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = accent;
-  ctx.fillRect(0, 0, canvas.width, 32);
-  ctx.fillRect(0, canvas.height - 16, canvas.width, 16);
-  ctx.fillStyle = "#0f172a";
-  ctx.font = "900 58px sans-serif";
+  ctx.fillRect(0, 0, canvas.width, 34);
+  ctx.fillRect(0, canvas.height - 14, canvas.width, 14);
+  ctx.fillStyle = titleColor;
+  ctx.font = "900 52px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(title, canvas.width / 2, 128);
+  ctx.fillText(title, canvas.width / 2, 126);
   ctx.fillStyle = "#334155";
-  ctx.font = "700 34px sans-serif";
+  ctx.font = "700 30px sans-serif";
   ctx.fillText(subtitle, canvas.width / 2, 192);
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
@@ -91,25 +129,25 @@ function makeSignTexture(
 
 function makeBadgeSprite(text: string, bg = "#064e3b", border = "#facc15"): THREE.Sprite {
   const canvas = document.createElement("canvas");
-  canvas.width = 512;
+  canvas.width = 560;
   canvas.height = 128;
   const ctx = canvas.getContext("2d")!;
   ctx.fillStyle = bg;
   ctx.strokeStyle = border;
   ctx.lineWidth = 8;
   ctx.beginPath();
-  ctx.roundRect(12, 16, 488, 96, 48);
+  ctx.roundRect(12, 16, 536, 96, 48);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = "#ffffff";
-  ctx.font = "900 36px sans-serif";
+  ctx.font = "900 34px sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, 256, 66);
+  ctx.fillText(text, 280, 66);
   const tex = new THREE.CanvasTexture(canvas);
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.3, 0.58, 1);
+  sprite.scale.set(2.5, 0.58, 1);
   return sprite;
 }
 
@@ -132,7 +170,10 @@ function createWorkerMesh(
   torso.position.set(0, 1.07, 0);
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 16, 16), skinMat);
   head.position.set(0, 1.54, 0);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.175, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+    hairMat
+  );
   hair.position.set(0, 1.56, 0);
 
   const leftArm = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.06, 0.48, 8), shirtMat);
@@ -144,35 +185,43 @@ function createWorkerMesh(
   rightArm.rotation.x = -Math.PI / 3;
   rightArm.name = "armR";
 
-  const badge = makeBadgeSprite(label, "rgba(2, 44, 34, 0.9)", "#34d399");
+  const badge = makeBadgeSprite(label, "rgba(2, 44, 34, 0.92)", "#34d399");
   badge.position.set(0, 2.08, 0);
-  badge.scale.set(1.75, 0.44, 1);
+  badge.scale.set(1.85, 0.44, 1);
 
   g.add(leftLeg, rightLeg, torso, head, hair, leftArm, rightArm, badge);
   return g;
 }
 
 export function FactoryWalkthrough3DGame({
-  activeStationId,
-  onSelectStation,
+  activeZoneId,
+  onSelectZone,
   onBackToMap,
 }: {
-  activeStationId: string;
-  onSelectStation: (stationId: string) => void;
+  activeZoneId: string;
+  onSelectZone: (zoneId: string) => void;
   onBackToMap?: () => void;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const keysRef = useRef<Record<string, boolean>>({});
   const targetPosRef = useRef<{ x: number; z: number; yaw: number } | null>(null);
-  const camStateRef = useRef({ x: 0, z: 9.2, yaw: 0, pitch: -0.06, targetYaw: 0, targetPitch: -0.06 });
-  const [nearestLabel, setNearestLabel] = useState<string>("Lối đi trung tâm xưởng");
+  // Xuất phát ngay Cổng chính (z=+18.5) nhìn thẳng vào dọc nhà xưởng giống video
+  const camStateRef = useRef({
+    x: 0,
+    z: 18.5,
+    yaw: 0,
+    pitch: -0.05,
+    targetYaw: 0,
+    targetPitch: -0.05,
+  });
+  const [nearestLabel, setNearestLabel] = useState<string>("Cổng chính · Lối vào xưởng 1.000m²");
 
-  const teleportTo = (wp: StationWaypoint) => {
+  const teleportTo = (wp: FactoryWaypoint) => {
     const dx = wp.lookX - wp.x;
     const dz = wp.lookZ - wp.z;
     const yaw = Math.atan2(-dx, -dz);
     targetPosRef.current = { x: wp.x, z: wp.z, yaw };
-    onSelectStation(wp.id);
+    onSelectZone(wp.id);
     setNearestLabel(wp.label);
   };
 
@@ -182,15 +231,15 @@ export function FactoryWalkthrough3DGame({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xdbeafe);
-    scene.fog = new THREE.Fog(0xcbd5e1, 20, 42);
+    scene.fog = new THREE.Fog(0xdbeafe, 28, 62);
 
     const camera = new THREE.PerspectiveCamera(
       62,
       container.clientWidth / Math.max(1, container.clientHeight),
       0.1,
-      80
+      100
     );
-    camera.position.set(0, 1.65, 9.2);
+    camera.position.set(0, 1.65, 18.5);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(container.clientWidth, container.clientHeight);
@@ -199,222 +248,392 @@ export function FactoryWalkthrough3DGame({
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Lighting — sáng chuẩn xưởng may LED
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x166534, 1.15);
+    // Ánh sáng xưởng LED trắng sáng tự nhiên
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x166534, 1.2);
     scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xffffff, 0.9);
-    dir.position.set(6, 12, 8);
-    dir.castShadow = true;
+    const dir = new THREE.DirectionalLight(0xffffff, 0.85);
+    dir.position.set(8, 16, 10);
     scene.add(dir);
 
-    // 1. SÀN EPOXY XANH LÁ + VẠCH VÀNG AN TOÀN
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x1c9450, roughness: 0.35, metalness: 0.08 });
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 24), floorMat);
+    // 1. SÀN EPOXY XANH LÁ TOÀN NHÀ MÁY 1.000M² (26m x 44m) + VẠCH VÀNG LỐI ĐI CHÍNH
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x1b9650,
+      roughness: 0.32,
+      metalness: 0.08,
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(28, 46), floorMat);
     floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
     scene.add(floor);
 
     const yellowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
-    const lineL = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 21), yellowMat);
-    lineL.rotation.x = -Math.PI / 2;
-    lineL.position.set(-2.2, 0.01, 0);
-    const lineR = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 21), yellowMat);
-    lineR.rotation.x = -Math.PI / 2;
-    lineR.position.set(2.4, 0.01, 0);
-    scene.add(lineL, lineR);
+    const mainLineL = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 34), yellowMat);
+    mainLineL.rotation.x = -Math.PI / 2;
+    mainLineL.position.set(-2.3, 0.01, 4);
+    const mainLineR = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 34), yellowMat);
+    mainLineR.rotation.x = -Math.PI / 2;
+    mainLineR.position.set(2.3, 0.01, 4);
+    scene.add(mainLineL, mainLineR);
 
-    // 2. TƯỜNG & MÁI TÔN KHUNG THÉP + ĐÈN LED
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.9 });
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.2, 24), wallMat);
-    leftWall.position.set(-8.8, 3.1, 0);
-    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.2, 24), wallMat);
-    rightWall.position.set(8.8, 3.1, 0);
+    // 2. VỎ NHÀ XƯỞNG, KHUNG KÈO THÉP & ĐÈN LED TUÝP DỌC 42M
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.88 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.1,
+      metalness: 0.2,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+
+    const outerLeftWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.2, 46), wallMat);
+    outerLeftWall.position.set(-9.5, 3.1, 0);
+    const outerRightWall = new THREE.Mesh(new THREE.BoxGeometry(0.3, 6.2, 46), wallMat);
+    outerRightWall.position.set(13.8, 3.1, 0);
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(24, 6.2, 0.3), wallMat);
+    backWall.position.set(2.1, 3.1, -22.5);
     const roof = new THREE.Mesh(
-      new THREE.PlaneGeometry(18, 24),
+      new THREE.PlaneGeometry(28, 46),
       new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.7, side: THREE.DoubleSide })
     );
     roof.rotation.x = Math.PI / 2;
     roof.position.y = 6.2;
-    scene.add(leftWall, rightWall, roof);
+    scene.add(outerLeftWall, outerRightWall, backWall, roof);
 
-    // Khung kèo thép & dãy đèn LED tuýp sáng
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.4 });
+    // Cổng xếp trắng mặt tiền (z = +20.5)
+    const gateL = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.2, 0.3), wallMat);
+    gateL.position.set(-6.1, 3.1, 20.5);
+    const gateR = new THREE.Mesh(new THREE.BoxGeometry(10.5, 6.2, 0.3), wallMat);
+    gateR.position.set(8.55, 3.1, 20.5);
+    scene.add(gateL, gateR);
+
+    // Khung kèo thép & dãy đèn LED tuýp
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.5, roughness: 0.4 });
     const ledMat = new THREE.MeshBasicMaterial({ color: 0xfefce8 });
-    for (let z = -9; z <= 9; z += 4.5) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(17.6, 0.22, 0.22), beamMat);
-      beam.position.set(0, 5.8, z);
+    for (let z = -20; z <= 18; z += 4.8) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(23.2, 0.22, 0.22), beamMat);
+      beam.position.set(2.1, 5.85, z);
       scene.add(beam);
-      for (const lx of [-4.5, 0, 4.5]) {
+      for (const lx of [-5.0, 0, 5.5, 10.5]) {
         const led = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.08, 2.4), ledMat);
-        led.position.set(lx, 5.62, z);
+        led.position.set(lx, 5.65, z);
         scene.add(led);
       }
     }
 
-    // Cổng xưởng mở phía trước (ánh sáng tự nhiên + cây xanh ngoài sân)
-    const gateFrameL = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.2, 0.35), wallMat);
-    gateFrameL.position.set(-6.05, 3.1, -11.8);
-    const gateFrameR = new THREE.Mesh(new THREE.BoxGeometry(5.5, 6.2, 0.35), wallMat);
-    gateFrameR.position.set(6.05, 3.1, -11.8);
-    const gateTop = new THREE.Mesh(new THREE.BoxGeometry(7.0, 1.8, 0.35), wallMat);
-    gateTop.position.set(0, 5.3, -11.8);
-    scene.add(gateFrameL, gateFrameR, gateTop);
-
-    // 3. BIỂN HIỆU CHÍNH HÃNG TRÊN TƯỜNG (GIỐNG VIDEO THỰC TẾ)
-    const bannerUiLeft = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.2, 1.55),
-      new THREE.MeshBasicMaterial({
-        map: makeSignTexture("POLOMIMIN · CHUẨN BỊ TRƯỚC KHI ỦI", "1. Phân loại hàng · 2. Kiểm tra SP · 3. Chuẩn bị thiết bị"),
-      })
-    );
-    bannerUiLeft.position.set(-8.6, 4.2, 1.5);
-    bannerUiLeft.rotation.y = Math.PI / 2;
-    scene.add(bannerUiLeft);
-
-    const bannerThaoTacUi = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.2, 1.55),
-      new THREE.MeshBasicMaterial({
-        map: makeSignTexture("POLOMIMIN · THAO TÁC ỦI", "1. Ủi cổ & nẹp · 2. Ủi tay áo · 3. Ủi thân áo"),
-      })
-    );
-    bannerThaoTacUi.position.set(-8.6, 4.2, -5.8);
-    bannerThaoTacUi.rotation.y = Math.PI / 2;
-    scene.add(bannerThaoTacUi);
-
-    const bannerRight = new THREE.Mesh(
-      new THREE.PlaneGeometry(11.5, 1.55),
-      new THREE.MeshBasicMaterial({
-        map: makeSignTexture("MAN PJ   |   KHU VỰC GIAO HÀNG GIA CÔNG   |   POLOMIMIN", "Quản lý vận hành: AI Hà · Đối soát phiếu & công nợ"),
-      })
-    );
-    bannerRight.position.set(8.6, 4.2, 0);
-    bannerRight.rotation.y = -Math.PI / 2;
-    scene.add(bannerRight);
-
-    const clickableMeshes: Array<{ mesh: THREE.Object3D; stationId: string }> = [];
+    const clickableMeshes: Array<{ mesh: THREE.Object3D; zoneId: string }> = [];
     const animatedWorkers: THREE.Group[] = [];
     const beacons: THREE.Sprite[] = [];
-
     const tableMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-    const legMetalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.5 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.5, roughness: 0.5 });
 
-    // TRẠM 1: DÃY 3 MÁY KHUY NÚT (Bên trái gần lối vào)
-    const machineMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.25, roughness: 0.4 });
-    for (let i = 0; i < 3; i++) {
-      const z = 7.0 - i * 1.9;
-      const tbl = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.08, 1.5), tableMat);
-      tbl.position.set(-3.4, 0.85, z);
-      const base = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.82, 1.2), legMetalMat);
-      base.position.set(-3.4, 0.41, z);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.38, 0.65), machineMat);
-      head.position.set(-3.4, 1.08, z);
-      scene.add(tbl, base, head);
-      clickableMeshes.push({ mesh: tbl, stationId: "khuy-nut" });
+    // =========================================================================
+    // KHU 1 (BÊN TRÁI CỔNG VÀO, z=+18..+7): KHU GIAO NHẬN HÀNG GIA CÔNG (AI HÀ)
+    // =========================================================================
+    const signGiaCong = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.6, 1.5),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture(
+          "KHU VỰC GIAO NHẬN HÀNG · MAY THÀNH PHẨM",
+          "MAN PJ  |  POLOMIMIN  ·  QL vận hành: AI Hà"
+        ),
+      })
+    );
+    signGiaCong.position.set(-9.3, 4.1, 13.0);
+    signGiaCong.rotation.y = Math.PI / 2;
+    scene.add(signGiaCong);
+
+    const sackMat1 = new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.92 });
+    const sackMat2 = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.92 });
+    for (let r = 0; r < 2; r++) {
+      for (let i = 0; i < 6; i++) {
+        const sack = new THREE.Mesh(
+          new THREE.SphereGeometry(0.55, 12, 10),
+          (i + r) % 2 === 0 ? sackMat1 : sackMat2
+        );
+        sack.scale.set(1.0, 1.32, 1.0);
+        sack.position.set(-4.0 - r * 1.4, 0.65, 17.5 - i * 1.65);
+        scene.add(sack);
+        clickableMeshes.push({ mesh: sack, zoneId: "giao-hang-gia-cong" });
+      }
     }
-    const wKhuy1 = createWorkerMesh(0xffffff, 0x1e293b, "@khuynut_01 · Khuy nút");
-    wKhuy1.position.set(-4.3, 0, 6.2);
-    wKhuy1.rotation.y = Math.PI / 2;
-    scene.add(wKhuy1);
-    animatedWorkers.push(wKhuy1);
+    const wGc = createWorkerMesh(0x10b981, 0x0f172a, "@giaonhan_gc · Giao nhận");
+    wGc.position.set(-3.1, 0, 12.2);
+    wGc.rotation.y = -Math.PI / 2;
+    scene.add(wGc);
+    animatedWorkers.push(wGc);
 
-    const b1 = makeBadgeSprite("🤖 QL: Minh · 3 Máy Khuy Nút", "#064e3b", "#facc15");
-    b1.position.set(-3.4, 2.65, 5.2);
-    scene.add(b1);
-    beacons.push(b1);
+    const bGc = makeBadgeSprite("🤖 QL: Hà · Giao Nhận Gia Công", "#78350f", "#facc15");
+    bGc.position.set(-5.0, 2.75, 13.0);
+    scene.add(bGc);
+    beacons.push(bGc);
 
-    // TRẠM 2: BÀN CHUẨN BỊ TRƯỚC KHI ỦI
-    const prepTbl = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.1, 2.2), tableMat);
-    prepTbl.position.set(-5.6, 0.88, 1.6);
-    const prepBase = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.84, 1.9), legMetalMat);
-    prepBase.position.set(-5.6, 0.42, 1.6);
-    scene.add(prepTbl, prepBase);
-    clickableMeshes.push({ mesh: prepTbl, stationId: "chuan-bi-ui" });
+    // =========================================================================
+    // KHU 2 (BÊN PHẢI CỔNG VÀO, z=+18..+8): 3 MÁY KHUY NÚT & 4 BÀN ỦI (AI MINH)
+    // =========================================================================
+    const signUi = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.6, 1.5),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture(
+          "POLOMIMIN · CHUẨN BỊ TRƯỚC KHI ỦI & THAO TÁC ỦI",
+          "1. Phân loại · 2. Ủi cổ/tay/thân · 3. Xếp kệ theo màu"
+        ),
+      })
+    );
+    signUi.position.set(8.6, 4.1, 13.0);
+    signUi.rotation.y = -Math.PI / 2;
+    scene.add(signUi);
 
-    const wPrep = createWorkerMesh(0xffffff, 0x334155, "@phanloai_ui · Phân loại");
-    wPrep.position.set(-4.3, 0, 1.6);
-    wPrep.rotation.y = -Math.PI / 2;
-    scene.add(wPrep);
-    animatedWorkers.push(wPrep);
-
-    // TRẠM 3: 3 BÀN ỦI HƠI CÔNG NGHIỆP (Sát tường trái)
-    const boilerMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.7, roughness: 0.3 });
+    // 3 Máy khuy nút sát vạch vàng phải
     for (let i = 0; i < 3; i++) {
-      const z = -1.2 - i * 2.3;
-      const ironTbl = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 1.7), tableMat);
-      ironTbl.position.set(-6.4, 0.9, z);
-      const ironLeg = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.86, 1.4), legMetalMat);
-      ironLeg.position.set(-6.4, 0.43, z);
-      const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.24, 0.9, 12), boilerMat);
-      boiler.position.set(-7.5, 0.45, z);
-      scene.add(ironTbl, ironLeg, boiler);
-      clickableMeshes.push({ mesh: ironTbl, stationId: "ban-ui-hoi" });
-
-      if (i < 2) {
-        const wIron = createWorkerMesh(0xffffff, 0x0f172a, `@to_ui_0${i + 1} · Thợ Ủi`);
-        wIron.position.set(-5.3, 0, z);
-        wIron.rotation.y = -Math.PI / 2;
+      const z = 16.8 - i * 1.85;
+      const tbl = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.08, 1.45), tableMat);
+      tbl.position.set(3.4, 0.85, z);
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.82, 1.15), metalMat);
+      base.position.set(3.4, 0.41, z);
+      const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.42, 0.36, 0.58),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
+      );
+      head.position.set(3.4, 1.07, z);
+      scene.add(tbl, base, head);
+      clickableMeshes.push({ mesh: tbl, zoneId: "khu-ui" });
+    }
+    // 4 Bàn ủi hơi công nghiệp phía sau hàng khuy nút
+    const poloColors = [0xd6d3d1, 0x1e3a8a, 0x3f6212, 0x111827, 0xf8fafc];
+    for (let i = 0; i < 4; i++) {
+      const z = 17.0 - i * 2.15;
+      const ironTbl = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.12, 1.65), tableMat);
+      ironTbl.position.set(6.8, 0.9, z);
+      const ironLeg = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.86, 1.35), metalMat);
+      ironLeg.position.set(6.8, 0.43, z);
+      scene.add(ironTbl, ironLeg);
+      clickableMeshes.push({ mesh: ironTbl, zoneId: "khu-ui" });
+      if (i === 1 || i === 2) {
+        const wIron = createWorkerMesh(0xffffff, 0x0f172a, `@to_ui_0${i} · Thợ Ủi`);
+        wIron.position.set(5.5, 0, z);
+        wIron.rotation.y = Math.PI / 2;
         scene.add(wIron);
         animatedWorkers.push(wIron);
       }
     }
-    const bUi = makeBadgeSprite("🤖 QL: Minh · Dãy Bàn Ủi Hơi", "#064e3b", "#facc15");
-    bUi.position.set(-6.2, 2.75, -3.5);
+    // Kệ hàng sau ủi đủ 5 màu
+    for (let i = 0; i < 4; i++) {
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.1, 0.9), tableMat);
+      rack.position.set(3.5, 0.55, 11.2 - i * 1.0);
+      const stack = new THREE.Mesh(
+        new THREE.BoxGeometry(0.85, 0.4, 0.72),
+        new THREE.MeshStandardMaterial({ color: poloColors[i] })
+      );
+      stack.position.set(3.5, 1.3, 11.2 - i * 1.0);
+      scene.add(rack, stack);
+      clickableMeshes.push({ mesh: rack, zoneId: "khu-ui" });
+    }
+    const bUi = makeBadgeSprite("🤖 QL: Minh · Khuy Nút & 4 Bàn Ủi", "#064e3b", "#facc15");
+    bUi.position.set(5.5, 2.75, 13.0);
     scene.add(bUi);
     beacons.push(bUi);
 
-    // TRẠM 4: KỆ HÀNG SAU ỦI (XẾP CHỒNG ÁO POLO ĐỦ MÀU)
-    const poloColors = [0xd6d3d1, 0x1e3a8a, 0x3f6212, 0x111827, 0xf8fafc];
-    for (let i = 0; i < 5; i++) {
-      const z = -4.2 - i * 1.1;
-      const rack = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.25, 0.95), tableMat);
-      rack.position.set(-3.3, 0.62, z);
-      const stack = new THREE.Mesh(
-        new THREE.BoxGeometry(0.92, 0.45, 0.78),
-        new THREE.MeshStandardMaterial({ color: poloColors[i], roughness: 0.85 })
-      );
-      stack.position.set(-3.3, 1.48, z);
-      scene.add(rack, stack);
-      clickableMeshes.push({ mesh: rack, stationId: "ke-sau-ui" });
+    // =========================================================================
+    // KHU 3 (RẼ PHẢI SAU KHÂU ỦI, x=+9..+13.5, z=+10..+5): KHU SOẠN NPL (AI LAN)
+    // =========================================================================
+    for (let i = 0; i < 3; i++) {
+      const nplShelf = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 1.9), tableMat);
+      nplShelf.position.set(12.2, 1.05, 9.5 - i * 2.2);
+      scene.add(nplShelf);
+      clickableMeshes.push({ mesh: nplShelf, zoneId: "soan-npl" });
     }
-    const bKe = makeBadgeSprite("🤖 QL: Lan · Kệ Hàng Sau Ủi", "#0f766e", "#34d399");
-    bKe.position.set(-3.3, 2.55, -6.4);
-    scene.add(bKe);
-    beacons.push(bKe);
+    const bNpl = makeBadgeSprite("🤖 QL: Lan · Khu Soạn NPL", "#0f766e", "#34d399");
+    bNpl.position.set(11.0, 2.65, 7.5);
+    scene.add(bNpl);
+    beacons.push(bNpl);
 
-    // TRẠM 5: KHU GIAO HÀNG GIA CÔNG (BÊN PHẢI — BAO HÀNG MAN PJ & POLOMIMIN)
-    const sackMat1 = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.92 });
-    const sackMat2 = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.92 });
-    for (let row = 0; row < 2; row++) {
-      for (let i = 0; i < 7; i++) {
-        const sack = new THREE.Mesh(
-          new THREE.SphereGeometry(0.58, 12, 10),
-          i % 2 === 0 ? sackMat1 : sackMat2
+    // =========================================================================
+    // KHU 4 & 5 (BÊN TRÁI HÀNH LANG GIỮA, z=+5..-5): 2 PHÒNG KÍNH TRƯNG BÀY & MIMIN ERP
+    // =========================================================================
+    // Vách kính khung trắng mặt tiền phòng văn phòng
+    const glassFront = new THREE.Mesh(new THREE.BoxGeometry(0.12, 3.6, 10.4), glassMat);
+    glassFront.position.set(-2.9, 1.8, 0.0);
+    const officeHeader = new THREE.Mesh(new THREE.BoxGeometry(6.6, 1.2, 10.6), frameMat);
+    officeHeader.position.set(-6.2, 4.2, 0.0);
+    const dividerWall = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.6, 0.16), frameMat);
+    dividerWall.position.set(-6.2, 1.8, 0.0);
+    scene.add(glassFront, officeHeader, dividerWall);
+
+    // Phòng 4 (z=+5..0): Phòng Bán Hàng & Trưng Bày Mẫu (AI Vy)
+    const showroomTable = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.85, 1.2), tableMat);
+    showroomTable.position.set(-5.8, 0.42, 2.6);
+    scene.add(showroomTable);
+    clickableMeshes.push({ mesh: showroomTable, zoneId: "ban-hang-trung-bay" });
+    const wVy = createWorkerMesh(0x059669, 0x0f172a, "@sale_showroom · Tư vấn");
+    wVy.position.set(-4.5, 0, 2.6);
+    wVy.rotation.y = Math.PI / 2;
+    scene.add(wVy);
+    animatedWorkers.push(wVy);
+
+    const bVy = makeBadgeSprite("🤖 QL: Vy · Phòng Trưng Bày Mẫu", "#065f46", "#facc15");
+    bVy.position.set(-5.6, 2.75, 2.6);
+    scene.add(bVy);
+    beacons.push(bVy);
+
+    // Phòng 5 (z=0..-5): Phòng Hệ Thống Ứng Dụng MIMIN ERP (đèn LED hộp PJ MAN PJ + bàn máy tính)
+    const ledLogoManPj = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.4, 1.2),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture("PJ  ·  MAN PJ", "PHÒNG HỆ THỐNG MIMIN ERP", "#ffffff", "#06b6d4", "#0A4F3C"),
+      })
+    );
+    ledLogoManPj.position.set(-9.25, 2.4, -2.5);
+    ledLogoManPj.rotation.y = Math.PI / 2;
+    scene.add(ledLogoManPj);
+
+    const erpDesk = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.82, 3.6), tableMat);
+    erpDesk.position.set(-4.2, 0.41, -2.5);
+    scene.add(erpDesk);
+    clickableMeshes.push({ mesh: erpDesk, zoneId: "he-thong-ung-dung" });
+    for (let m = 0; m < 3; m++) {
+      const monitor = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.42, 0.68),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.45 })
+      );
+      monitor.position.set(-4.0, 1.08, -1.4 - m * 1.1);
+      scene.add(monitor);
+    }
+    const wErp = createWorkerMesh(0x0284c7, 0x0f172a, "@sang · Điều hành ERP");
+    wErp.position.set(-5.4, 0, -2.5);
+    wErp.rotation.y = Math.PI / 2;
+    scene.add(wErp);
+    animatedWorkers.push(wErp);
+
+    const bMavis = makeBadgeSprite("🤖 QL: Mavis · Phòng MIMIN ERP", "#1e1b4b", "#38bdf8");
+    bMavis.position.set(-5.6, 2.75, -2.5);
+    scene.add(bMavis);
+    beacons.push(bMavis);
+
+    // =========================================================================
+    // KHU 6 (BÊN PHẢI HÀNH LANG GIỮA, z=+5..-6): GẤP XẾP ĐÓNG GÓI & KỆ KHO TP (AI LAN)
+    // =========================================================================
+    const packTable = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.86, 5.4), tableMat);
+    packTable.position.set(5.2, 0.43, 0.0);
+    scene.add(packTable);
+    clickableMeshes.push({ mesh: packTable, zoneId: "dong-goi-tp" });
+
+    // Kệ kho thành phẩm cao kịch trần sát tường phải
+    for (let i = 0; i < 4; i++) {
+      const tpRack = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.6, 2.3), metalMat);
+      tpRack.position.set(12.2, 1.8, 3.6 - i * 2.5);
+      scene.add(tpRack);
+      clickableMeshes.push({ mesh: tpRack, zoneId: "dong-goi-tp" });
+    }
+    const wPack = createWorkerMesh(0xffffff, 0x1e293b, "@dinh · Đóng gói Ri");
+    wPack.position.set(3.5, 0, -0.5);
+    wPack.rotation.y = Math.PI / 2;
+    scene.add(wPack);
+    animatedWorkers.push(wPack);
+
+    const bPack = makeBadgeSprite("🤖 QL: Lan · Đóng Gói Thành Phẩm", "#0f766e", "#facc15");
+    bPack.position.set(5.4, 2.75, 0.0);
+    scene.add(bPack);
+    beacons.push(bPack);
+
+    // =========================================================================
+    // KHU 7 (CUỐI HÀNH LANG BÊN TRÁI, z=-6..-10.5): PHÒNG THIẾT KẾ ĐI SƠ ĐỒ & TẠO LỆNH CẮT
+    // =========================================================================
+    const plotter = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 1.05, 0.75),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4 })
+    );
+    plotter.position.set(-6.4, 0.52, -9.8);
+    const cadDesk = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.82, 1.1), tableMat);
+    cadDesk.position.set(-5.8, 0.41, -7.6);
+    scene.add(plotter, cadDesk);
+    clickableMeshes.push({ mesh: plotter, zoneId: "thiet-ke-so-do" });
+    clickableMeshes.push({ mesh: cadDesk, zoneId: "thiet-ke-so-do" });
+
+    const bCad = makeBadgeSprite("🤖 QL: MIMIN Help · Sơ Đồ & Lệnh Cắt", "#312e81", "#818cf8");
+    bCad.position.set(-5.8, 2.7, -8.2);
+    scene.add(bCad);
+    beacons.push(bCad);
+
+    // =========================================================================
+    // CỔNG VÒM BIỂN "KHU VỰC CẮT VẢI" (z = -10.8)
+    // =========================================================================
+    const archBanner = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.2, 1.7),
+      new THREE.MeshBasicMaterial({
+        map: makeSignTexture(
+          "KHU VỰC CẮT VẢI · POLOMIMIN | MAN PJ",
+          "CHẤT LƯỢNG TỪ NHỮNG ĐƯỜNG CẮT ĐẦU TIÊN",
+          "#ffffff",
+          "#0f2d52",
+          "#0f2d52"
+        ),
+      })
+    );
+    archBanner.position.set(-1.5, 4.4, -10.8);
+    scene.add(archBanner);
+
+    // =========================================================================
+    // KHU 8 (z=-11.5..-21.5): KHU VỰC CẮT VẢI — 2 BÀN CẮT 10M POLOMIMIN & MAN PJ
+    // =========================================================================
+    const cutTbl1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.9, 9.2), tableMat);
+    cutTbl1.position.set(-4.6, 0.45, -16.5);
+    const fabric1 = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 0.08, 8.6),
+      new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.85 })
+    );
+    fabric1.position.set(-4.6, 0.94, -16.5);
+
+    const cutTbl2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.9, 9.2), tableMat);
+    cutTbl2.position.set(0.6, 0.45, -16.5);
+    const fabric2 = new THREE.Mesh(
+      new THREE.BoxGeometry(2.15, 0.08, 8.6),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.85 })
+    );
+    fabric2.position.set(0.6, 0.94, -16.5);
+
+    scene.add(cutTbl1, fabric1, cutTbl2, fabric2);
+    clickableMeshes.push({ mesh: cutTbl1, zoneId: "khau-cat" });
+    clickableMeshes.push({ mesh: cutTbl2, zoneId: "khau-cat" });
+
+    const wCut1 = createWorkerMesh(0xffffff, 0x0f172a, "@khang · Bàn cắt POLOMIMIN");
+    wCut1.position.set(-2.9, 0, -15.5);
+    wCut1.rotation.y = -Math.PI / 2;
+    const wCut2 = createWorkerMesh(0xffffff, 0x0f172a, "@cat_manpj · Bàn cắt MAN PJ");
+    wCut2.position.set(2.3, 0, -17.0);
+    wCut2.rotation.y = -Math.PI / 2;
+    scene.add(wCut1, wCut2);
+    animatedWorkers.push(wCut1, wCut2);
+
+    const bCut = makeBadgeSprite("🤖 QL: Minh · 2 Bàn Cắt POLOMIMIN & MAN PJ", "#064e3b", "#facc15");
+    bCut.position.set(-2.0, 2.95, -15.8);
+    scene.add(bCut);
+    beacons.push(bCut);
+
+    // =========================================================================
+    // KHU 9 (CỬA RẼ PHẢI KHU CẮT, x=+6.5..+13.2, z=-11.5..-21.5): KHO VẢI (AI LAN)
+    // =========================================================================
+    const rollColors = [0x991b1b, 0x1e3a8a, 0x111827, 0xd6d3d1, 0x3f6212, 0x475569];
+    for (let col = 0; col < 3; col++) {
+      for (let r = 0; r < 5; r++) {
+        const roll = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.28, 0.28, 1.55, 12),
+          new THREE.MeshStandardMaterial({
+            color: rollColors[(col + r) % rollColors.length],
+            roughness: 0.75,
+          })
         );
-        sack.scale.set(1.0, 1.35, 1.0);
-        sack.position.set(4.1 + row * 1.45, 0.65, 5.2 - i * 1.75);
-        scene.add(sack);
-        clickableMeshes.push({ mesh: sack, stationId: "giao-hang-gia-cong" });
+        roll.rotation.z = Math.PI / 2;
+        roll.position.set(8.2 + col * 2.0, 0.35 + (r % 2) * 0.55, -12.5 - r * 1.85);
+        scene.add(roll);
+        clickableMeshes.push({ mesh: roll, zoneId: "kho-vai" });
       }
     }
-    // Kệ phân loại gia công sát tường phải
-    for (let i = 0; i < 3; i++) {
-      const gcRack = new THREE.Mesh(new THREE.BoxGeometry(1.2, 2.2, 2.8), tableMat);
-      gcRack.position.set(7.6, 1.1, 3.2 - i * 3.4);
-      scene.add(gcRack);
-      clickableMeshes.push({ mesh: gcRack, stationId: "giao-hang-gia-cong" });
-    }
-    const wGc = createWorkerMesh(0x10b981, 0x0f172a, "@giaonhan_gc · Giao nhận");
-    wGc.position.set(3.2, 0, 0.8);
-    wGc.rotation.y = Math.PI / 2;
-    scene.add(wGc);
-    animatedWorkers.push(wGc);
+    const bVai = makeBadgeSprite("🤖 QL: Lan · Khu Vực Kho Vải (130m²)", "#0f766e", "#facc15");
+    bVai.position.set(10.0, 2.8, -16.0);
+    scene.add(bVai);
+    beacons.push(bVai);
 
-    const bGc = makeBadgeSprite("🤖 QL: Hà · Giao Hàng Gia Công", "#78350f", "#facc15");
-    bGc.position.set(5.2, 2.75, 0.2);
-    scene.add(bGc);
-    beacons.push(bGc);
-
-    // MOUSE DRAG TO LOOK 360° + WHEEL TO WALK + RIGHT-DRAG TO STRAFE + CLICK TO INSPECT
+    // MOUSE & KEYBOARD CONTROLS
     let dragging = false;
     let dragButton = 0;
     let moved = false;
@@ -428,7 +647,7 @@ export function FactoryWalkthrough3DGame({
       e.preventDefault();
       targetPosRef.current = null;
       const cs = camStateRef.current;
-      const step = -Math.sign(e.deltaY) * 1.15;
+      const step = -Math.sign(e.deltaY) * 1.35;
       cs.x += -Math.sin(cs.yaw) * step;
       cs.z += -Math.cos(cs.yaw) * step;
     };
@@ -449,20 +668,15 @@ export function FactoryWalkthrough3DGame({
       targetPosRef.current = null;
       const cs = camStateRef.current;
       if (dragButton === 2 || e.shiftKey) {
-        // Chuột phải / Shift + kéo: di chuyển ngang/dọc mượt
         const rightX = Math.cos(cs.yaw);
         const rightZ = -Math.sin(cs.yaw);
         const fwdX = -Math.sin(cs.yaw);
         const fwdZ = -Math.cos(cs.yaw);
-        cs.x -= rightX * dx * 0.02 + fwdX * dy * 0.02;
-        cs.z -= rightZ * dx * 0.02 + fwdZ * dy * 0.02;
+        cs.x -= rightX * dx * 0.025 + fwdX * dy * 0.025;
+        cs.z -= rightZ * dx * 0.025 + fwdZ * dy * 0.025;
       } else {
-        // Chuột trái + kéo: xoay đầu 360° siêu mượt
         cs.targetYaw -= dx * 0.0045;
-        cs.targetPitch = Math.max(
-          -0.6,
-          Math.min(0.5, cs.targetPitch - dy * 0.0035)
-        );
+        cs.targetPitch = Math.max(-0.6, Math.min(0.5, cs.targetPitch - dy * 0.0035));
       }
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -475,9 +689,9 @@ export function FactoryWalkthrough3DGame({
         if (hits.length > 0) {
           const found = clickableMeshes.find((c) => c.mesh === hits[0].object);
           if (found) {
-            const wp = WAYPOINTS.find((w) => w.id === found.stationId);
+            const wp = FACTORY_WAYPOINTS.find((w) => w.id === found.zoneId);
             if (wp) teleportTo(wp);
-            else onSelectStation(found.stationId);
+            else onSelectZone(found.zoneId);
           }
         }
       }
@@ -513,7 +727,7 @@ export function FactoryWalkthrough3DGame({
     };
     window.addEventListener("resize", onResize);
 
-    // GAME LOOP 60FPS
+    // 60FPS GAME LOOP
     let rafId = 0;
     const clock = new THREE.Clock();
     const animate = () => {
@@ -522,7 +736,7 @@ export function FactoryWalkthrough3DGame({
       const t = clock.elapsedTime;
 
       const cs = camStateRef.current;
-      const speed = 5.2 * dt;
+      const speed = 6.2 * dt;
       const forwardX = -Math.sin(cs.yaw);
       const forwardZ = -Math.cos(cs.yaw);
       const rightX = Math.cos(cs.yaw);
@@ -561,25 +775,22 @@ export function FactoryWalkthrough3DGame({
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         cs.targetYaw += diff * 0.12;
-        if (Math.hypot(tp.x - cs.x, tp.z - cs.z) < 0.06 && Math.abs(diff) < 0.03) {
+        if (Math.hypot(tp.x - cs.x, tp.z - cs.z) < 0.08 && Math.abs(diff) < 0.03) {
           targetPosRef.current = null;
         }
       }
 
-      // Damping mượt cho góc xoay chuột
       cs.yaw += (cs.targetYaw - cs.yaw) * 0.22;
       cs.pitch += (cs.targetPitch - cs.pitch) * 0.22;
 
-      // Giới hạn di chuyển an toàn trong xưởng
-      cs.x = Math.max(-7.4, Math.min(7.4, cs.x));
-      cs.z = Math.max(-10.2, Math.min(10.2, cs.z));
+      cs.x = Math.max(-8.2, Math.min(12.2, cs.x));
+      cs.z = Math.max(-21.2, Math.min(19.5, cs.z));
 
       camera.position.set(cs.x, 1.65, cs.z);
       camera.rotation.order = "YXZ";
       camera.rotation.y = cs.yaw;
       camera.rotation.x = cs.pitch;
 
-      // Hoạt ảnh công nhân đang thao tác + beacon AI bay nhẹ
       animatedWorkers.forEach((w, idx) => {
         const armL = w.getObjectByName("armL");
         const armR = w.getObjectByName("armR");
@@ -589,7 +800,7 @@ export function FactoryWalkthrough3DGame({
         }
       });
       beacons.forEach((b, idx) => {
-        b.position.y = 2.65 + Math.sin(t * 2.2 + idx) * 0.1;
+        b.position.y = 2.75 + Math.sin(t * 2.1 + idx) * 0.1;
       });
 
       renderer.render(scene, camera);
@@ -608,18 +819,18 @@ export function FactoryWalkthrough3DGame({
       window.removeEventListener("resize", onResize);
       renderer.dispose();
     };
-  }, [onSelectStation]);
+  }, [onSelectZone]);
 
   const holdMove = (code: string, pressed: boolean) => {
     keysRef.current[code] = pressed;
   };
 
   return (
-    <div className="relative w-full h-[560px] lg:h-[680px] rounded-xl overflow-hidden border border-emerald-400/40 bg-slate-950 select-none">
-      {/* 3D WEBGL GAME CANVAS */}
+    <div className="relative w-full h-[580px] lg:h-[720px] rounded-2xl overflow-hidden border border-emerald-400/40 bg-slate-950 select-none">
+      {/* 3D WEBGL FULL FACTORY CANVAS */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* TOP-LEFT GAME HUD */}
+      {/* TOP-LEFT HUD */}
       <div className="absolute top-3 left-3 flex flex-col gap-1.5">
         <div className="flex items-center gap-1.5">
           {onBackToMap && (
@@ -632,19 +843,22 @@ export function FactoryWalkthrough3DGame({
             </button>
           )}
           <div className="pointer-events-none inline-flex items-center gap-1.5 rounded-full bg-slate-950/85 backdrop-blur-xs border border-amber-300/60 px-3 py-1 text-[11px] font-extrabold text-amber-200 shadow-lg">
-            <Compass className="w-3.5 h-3.5 text-emerald-400 animate-spin" style={{ animationDuration: "8s" }} />
-            ĐI BỘ 3D · {nearestLabel}
+            <Compass
+              className="w-3.5 h-3.5 text-emerald-400 animate-spin"
+              style={{ animationDuration: "8s" }}
+            />
+            THAM QUAN 3D TOÀN XƯỞNG · {nearestLabel}
           </div>
         </div>
-        <div className="pointer-events-none rounded-lg bg-slate-950/75 px-2.5 py-1 text-[10px] text-slate-200 border border-white/10">
-          🖱️ <strong>Kéo trái</strong> xoay 360° · <strong>Cuộn chuột</strong> tiến/lùi · <strong>Kéo phải</strong> dịch ngang · <strong>Bấm bàn/kệ</strong> đi tới trạm
+        <div className="pointer-events-none rounded-lg bg-slate-950/80 px-2.5 py-1 text-[10px] text-slate-200 border border-white/10">
+          🖱️ <strong>Kéo trái</strong> xoay 360° · <strong>Cuộn chuột</strong> đi tới/lùi · <strong>Kéo phải</strong> dịch ngang · <strong>Bấm bàn/máy</strong> vào khu
         </div>
       </div>
 
-      {/* TOP-RIGHT TELEPORT WAYPOINTS */}
-      <div className="absolute top-3 right-3 flex flex-wrap justify-end gap-1 max-w-[360px]">
-        {WAYPOINTS.map((wp) => {
-          const active = activeStationId === wp.id;
+      {/* TOP-RIGHT 9-ZONE TELEPORT WAYPOINTS */}
+      <div className="absolute top-3 right-3 flex flex-wrap justify-end gap-1 max-w-[460px]">
+        {FACTORY_WAYPOINTS.map((wp) => {
+          const active = activeZoneId === wp.id;
           return (
             <button
               key={wp.id}
@@ -653,7 +867,7 @@ export function FactoryWalkthrough3DGame({
               className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer flex items-center gap-1 ${
                 active
                   ? "bg-amber-400 text-slate-950 border-amber-300 shadow"
-                  : "bg-slate-950/80 hover:bg-emerald-600/80 text-white border-white/20"
+                  : "bg-slate-950/80 hover:bg-emerald-600/85 text-white border-white/20"
               }`}
             >
               <Navigation className="w-2.5 h-2.5" />
@@ -663,7 +877,7 @@ export function FactoryWalkthrough3DGame({
         })}
       </div>
 
-      {/* BOTTOM-LEFT ON-SCREEN GAME D-PAD */}
+      {/* BOTTOM-LEFT ON-SCREEN D-PAD */}
       <div className="absolute bottom-3 left-3 grid grid-cols-3 gap-1 bg-slate-950/75 p-1.5 rounded-xl border border-white/15 backdrop-blur-xs">
         <div />
         <button

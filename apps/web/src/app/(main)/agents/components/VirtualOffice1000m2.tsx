@@ -23,7 +23,7 @@ import type { Agent3DNode } from "./Agent3DStage";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { USERS } from "@/lib/users";
 import { useSession } from "@/components/session-provider";
-import { VrKhauUiGiaoHang } from "./VrKhauUiGiaoHang";
+import { FactoryWalkthrough3DGame } from "./FactoryWalkthrough3DGame";
 
 interface VrZoneSpec {
   id: string;
@@ -388,7 +388,7 @@ export function VirtualOffice1000m2({
   }, [dsNhanSu, currentUser]);
   const [autoTour, setAutoTour] = useState(false);
   const [activeZoneId, setActiveZoneId] = useState<string>("khau-cat");
-  const [vrSceneTab, setVrSceneTab] = useState<"ui-gia-cong" | "tong-the-1000m2">("tong-the-1000m2");
+  const [vrSceneTab, setVrSceneTab] = useState<"walk3d" | "tong-the-1000m2">("walk3d");
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -608,18 +608,18 @@ export function VirtualOffice1000m2({
         </div>
       </div>
 
-      {/* CHUYỂN NHANH: KHÂU ỦI & GIAO HÀNG GIA CÔNG (XÂY TRƯỚC) ↔ TỔNG THỂ 1.000M² */}
+      {/* CHUYỂN NHANH: ĐI BỘ 3D TOÀN NHÀ MÁY ↔ BẢN ĐỒ TỔNG THỂ 1.000M² */}
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => setVrSceneTab("ui-gia-cong")}
+          onClick={() => setVrSceneTab("walk3d")}
           className={`px-3.5 py-2 rounded-xl text-xs font-extrabold border transition cursor-pointer ${
-            vrSceneTab === "ui-gia-cong"
+            vrSceneTab === "walk3d"
               ? "bg-amber-400 text-slate-950 border-amber-300 shadow-lg"
               : "bg-white/10 hover:bg-white/20 text-white border-white/15"
           }`}
         >
-          ♨️ VR Khâu Ủi &amp; Giao Hàng Gia Công (5 Trạm · Thực tế)
+          🎮 Đi bộ 3D Toàn Nhà Máy (1.000m² · 9 Khu liên thông)
         </button>
         <button
           type="button"
@@ -630,22 +630,26 @@ export function VirtualOffice1000m2({
               : "bg-white/10 hover:bg-white/20 text-white border-white/15"
           }`}
         >
-          🗺️ Tổng thể Nhà Xưởng 1.000 m² (9 Khu)
+          🗺️ Bản đồ Tổng Thể 1.000 m² (Nhìn từ trên xuống)
         </button>
       </div>
 
-      {vrSceneTab === "ui-gia-cong" ? (
-        <VrKhauUiGiaoHang
-          nodes={nodes}
-          onOpenChat={onOpenChat}
-          onOpenConfig={onOpenConfig}
-          onBackToMap={() => setVrSceneTab("tong-the-1000m2")}
-        />
-      ) : (
-      /* MAIN GRID: 3D BLUEPRINT + INSPECTOR */
+      {/* MAIN GRID: 9 COLS (3D WALKTHROUGH OR 1000M2 MAP) + 3 COLS LIVE USER & CHAT INSPECTOR */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* 3D PERSPECTIVE VIEWPORT */}
+        {/* LEFT VIEWPORT */}
         <div className="xl:col-span-9 flex flex-col gap-3">
+          {vrSceneTab === "walk3d" ? (
+            <FactoryWalkthrough3DGame
+              activeZoneId={activeZoneId}
+              onSelectZone={(id) => {
+                setActiveZoneId(id);
+                const z = VR_ZONES_1000M2.find((item) => item.id === id);
+                if (z) onSelectAgent(z.agentId);
+              }}
+              onBackToMap={() => setVrSceneTab("tong-the-1000m2")}
+            />
+          ) : (
+            <>
           <div className="flex flex-wrap items-center gap-4 text-[11px] text-emerald-100/80 bg-black/25 rounded-xl px-3 py-2 border border-white/10">
             <label className="flex items-center gap-2">
               <span>Độ nghiêng: {tiltX}°</span>
@@ -749,6 +753,8 @@ export function VirtualOffice1000m2({
               })}
             </div>
           </div>
+            </>
+          )}
         </div>
 
         {/* RIGHT INSPECTOR */}
@@ -1025,10 +1031,10 @@ export function VirtualOffice1000m2({
               </div>
 
               <div className="flex items-center gap-2 pt-2 border-t border-white/10">
-                {(activeZone.id === "khu-ui" || activeZone.id === "giao-hang-gia-cong") && (
+                {vrSceneTab !== "walk3d" && (
                   <button
                     type="button"
-                    onClick={() => setVrSceneTab("ui-gia-cong")}
+                    onClick={() => setVrSceneTab("walk3d")}
                     className="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1 transition cursor-pointer shrink-0"
                   >
                     🎮 Vào 3D
@@ -1055,7 +1061,6 @@ export function VirtualOffice1000m2({
           )}
         </div>
       </div>
-      )}
 
       {/* LIGHTBOX PHÓNG TO */}
       {previewPhoto && (
