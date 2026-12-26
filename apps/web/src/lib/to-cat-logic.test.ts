@@ -303,6 +303,16 @@ test("8. canResetToCatToUnreceived, buildResetToCatUnreceivedPatch & executeRese
   assert.equal(directPatch.phanCong?.[0]?.ngayNhanViec, undefined);
   assert.equal(directPatch.phanCong?.[1]?.trangThaiCD, "cho_giao");
 
+  const cutCompletedActiveOrder = makeOrder({
+    trangThai: "DangCat",
+    phanCong: [
+      { id: "cat", tenCongDoan: "Cắt", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400 } as unknown as CongDoanItem,
+      { id: "may", tenCongDoan: "May", trangThaiCD: "dang_lam", soLuongHoanThanh: 0 } as unknown as CongDoanItem,
+    ],
+  });
+  assert.equal(canResetToCatToUnreceived(cutCompletedActiveOrder, undefined, "active_cutting"), false);
+  assert.equal(canResetToCatToUnreceived(cutCompletedActiveOrder, undefined, "include_cut_completed"), true);
+
   const finishedOrder = makeOrder({ trangThai: "HoanThanh" });
   assert.equal(canResetToCatToUnreceived(finishedOrder), false);
 });

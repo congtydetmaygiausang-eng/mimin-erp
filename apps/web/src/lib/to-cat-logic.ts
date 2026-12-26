@@ -163,7 +163,8 @@ export function canResetToCatToUnreceived(
     LenhCat,
     "trangThai" | "daAn" | "phanCong" | "tongSLThucTe" | "dsMau"
   > | null,
-  pcCat?: Pick<CongDoanItem, "trangThaiCD" | "soLuongHoanThanh"> | null
+  pcCat?: Pick<CongDoanItem, "trangThaiCD" | "soLuongHoanThanh"> | null,
+  scope: "include_cut_completed" | "active_cutting" = "include_cut_completed"
 ): boolean {
   if (!lc || !isLenhCatVisibleInToCat(lc)) return false;
   if (lc.trangThai === "HoanThanh") return false;
@@ -171,6 +172,9 @@ export function canResetToCatToUnreceived(
   const catStage =
     pcCat || (lc.phanCong || []).find((p) => isCuttingStage(p)) || null;
   const catTT = resolveToCatStageStatus(lc, catStage);
+  if (scope === "active_cutting" && catTT === "hoan_thanh") {
+    return false;
+  }
   if (catTT !== "cho_giao") return true;
   if (lc.trangThai === "DangCat") return true;
   if ((Number(lc.tongSLThucTe) || 0) > 0) return true;

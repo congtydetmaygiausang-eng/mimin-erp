@@ -1457,6 +1457,16 @@ export function LenhCatListView({
                         <Play className="w-3 h-3" /> Nhận
                       </button>
                     )}
+                    {stage === "cat" && metrics.tt !== "cho_giao" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting") && (
+                      <button
+                        type="button"
+                        onClick={() => onResetToUnreceivedClick(lc)}
+                        className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-xs shadow-2xs flex items-center gap-1"
+                        title="Đưa lệnh này về Chờ nhận việc để bấm Nhận việc lại từ đầu"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Về Chờ nhận
+                      </button>
+                    )}
                     {(stage === "in-theu" || stage === "may" || stage === "qc") && (
                       <BoWaitingReminderButton lc={lc} compact />
                     )}
@@ -2246,7 +2256,22 @@ export function LenhCatListView({
                                 </button>
                               );
                             }
-                            if (metrics.tt !== "cho_giao") return null;
+                            if (metrics.tt !== "cho_giao") {
+                              if (stage === "cat" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting")) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => onResetToUnreceivedClick(lc)}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                                    title="Đưa lệnh này quay lại Chờ nhận việc để hiện nút Nhận việc"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    <span>Về Chờ nhận</span>
+                                  </button>
+                                );
+                              }
+                              return null;
+                            }
                             return (
                               <button
                                 onClick={() => onReceiveStageClick(lc)}

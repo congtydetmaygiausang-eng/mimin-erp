@@ -431,7 +431,7 @@ export default function CongViecCatPage() {
             </p>
           </div>
           {(() => {
-            const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc)));
+            const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc), "active_cutting"));
             if (resettable.length === 0) return null;
             return (
               <button
@@ -439,7 +439,7 @@ export default function CongViecCatPage() {
                 disabled={resetUnreceivedLoading}
                 onClick={() => setConfirmBatchResetOpen(true)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60"
-                title="Đưa tất cả các lệnh đang cắt / có lỗi / chưa chốt toàn đơn về trạng thái Chưa nhận việc để cập nhật lại từng mã"
+                title="Đưa tất cả các lệnh đang cắt / có lỗi về trạng thái Chưa nhận việc để cập nhật lại từng mã"
               >
                 <RotateCcw className="w-4 h-4" />
                 <span>Đưa tất cả về Chưa nhận việc ({resettable.length})</span>
@@ -899,7 +899,7 @@ export default function CongViecCatPage() {
       />
 
       {(() => {
-        const resettableAll = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc)));
+        const resettableAll = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc), "active_cutting"));
         const batchSummary = describeResetToCatUnreceivedBatch(resettableAll);
         return (
           <ConfirmDialog
