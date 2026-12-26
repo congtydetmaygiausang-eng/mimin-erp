@@ -1,12 +1,21 @@
 "use client";
 
 import { useEffect, useState, useMemo, useRef } from "react";
-import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X } from "lucide-react";
+import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X, PackageCheck, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
+import { checkSupabase, supabaseFetchAllRawWithStatus, supabaseUpsertRaw } from "@/lib/supabase/sync-helper";
+import {
+  buildKhoThanhPhamDbRowsFromPlan,
+  buildSanPhamDbPayloadFromPlan,
+  scanHiddenOrdersForProductSync,
+  type HiddenSyncScanResult,
+} from "@/lib/hidden-lenh-cat-sync";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { useSession } from "@/components/session-provider";
 import { isOrderAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { ConfirmDialog, EmptyState, LenhCatTableView } from "@/components/ui";
@@ -45,6 +54,7 @@ export default function LenhCatPage() {
   // đây không hề được lấy ra -> lưu tỷ lệ size hoặc giao việc là lỗi "suaLenhCat
   // is not defined" ngay tại chỗ.
   const { dsLenhCat, themLenhCat, xoaLenhCat, xoaNhieuLenhCat, anNhieuLenhCat, suaLenhCat, capNhatTrangThai, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
+  const { dsSanPham: dsDanhMucSP, refresh: refreshDanhMucSP } = useDanhMucSP();
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
 
@@ -106,6 +116,10 @@ export default function LenhCatPage() {
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");
   const [quickChipFilter, setQuickChipFilter] = useState<LenhCatQuickFilterKey>("ALL");
+  const [hiddenSyncScan, setHiddenSyncScan] = useState<HiddenSyncScanResult | null>(null);
+  const [hiddenSyncModalOpen, setHiddenSyncModalOpen] = useState(false);
+  const [hiddenSyncScanning, setHiddenSyncScanning] = useState(false);
+  const [hiddenSyncExecuting, setHiddenSyncExecuting] = useState(false);
   const [khoVaiAlertList, setKhoVaiAlertList] = useState<KhoVai[]>(() =>
     typeof window !== "undefined" ? getAllInventory() : []
   );
@@ -450,6 +464,105 @@ export default function LenhCatPage() {
       // xoaNhieuLenhCat đã rollback & hiển thị toast lỗi Supabase
     } finally {
       setIsBulkProcessing(false);
+    }
+  };
+
+  const handleOpenHiddenSyncPreview = async () => {
+    if (hiddenSyncScanning) return;
+    setHiddenSyncScanning(true);
+    try {
+      let existingKhoRows: any[] = [];
+      let existingDanhMucRows: any[] = dsDanhMucSP || [];
+
+      if (checkSupabase()) {
+        const [khoRes, spRes] = await Promise.all([
+          supabaseFetchAllRawWithStatus<any>("kho_thanh_pham", "ma_sp", true).catch(() => ({ rows: [], ok: false })),
+          supabaseFetchAllRawWithStatus<any>("san_pham", "ma_sp", true).catch(() => ({ rows: [], ok: false })),
+        ]);
+        if (khoRes.ok) existingKhoRows = khoRes.rows;
+        if (spRes.ok) existingDanhMucRows = spRes.rows;
+      }
+
+      if (existingKhoRows.length === 0 && typeof window !== "undefined") {
+        try {
+          existingKhoRows = JSON.parse(localStorage.getItem("mimin_kho_thanh_pham_v2") || "[]");
+        } catch { /* ignore */ }
+      }
+      if (existingDanhMucRows.length === 0 && typeof window !== "undefined") {
+        try {
+          existingDanhMucRows = JSON.parse(localStorage.getItem("mimin_danh_muc_v2") || "[]");
+        } catch { /* ignore */ }
+      }
+
+      const scan = scanHiddenOrdersForProductSync({
+        orders: hiddenLenhCat as any,
+        existingKhoRows,
+        existingDanhMucRows,
+        minDistinctColorImages: 4,
+      });
+      setHiddenSyncScan(scan);
+      setHiddenSyncModalOpen(true);
+    } catch (err) {
+      toast.error(`Không thể kiểm tra danh sách đồng bộ: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setHiddenSyncScanning(false);
+    }
+  };
+
+  const handleConfirmHiddenSync = async () => {
+    if (!hiddenSyncScan || hiddenSyncScan.eligible.length === 0 || hiddenSyncExecuting) return;
+    setHiddenSyncExecuting(true);
+    try {
+      const ktpRowsToInsert = hiddenSyncScan.eligible.flatMap((plan) => buildKhoThanhPhamDbRowsFromPlan(plan));
+      const spRowsToInsert = hiddenSyncScan.eligible.map((plan) => buildSanPhamDbPayloadFromPlan(plan));
+
+      if (checkSupabase()) {
+        await Promise.all(
+          ktpRowsToInsert.map((row) => supabaseUpsertRaw("kho_thanh_pham", row))
+        );
+        const { supabase } = await import("@/lib/supabase/client");
+        if (supabase) {
+          for (const spPayload of spRowsToInsert) {
+            const { data: existingRows } = await supabase
+              .from("san_pham")
+              .select("id")
+              .ilike("ma_sp", spPayload.ma_sp)
+              .limit(1);
+            if (existingRows && existingRows.length > 0) continue;
+            const { error } = await supabase.from("san_pham").insert([spPayload]);
+            if (error) {
+              throw new Error(`san_pham (${spPayload.ma_sp}): ${error.message}`);
+            }
+          }
+        }
+      }
+
+      if (typeof window !== "undefined") {
+        try {
+          const khoKey = "mimin_kho_thanh_pham_v2";
+          const currentKho = JSON.parse(localStorage.getItem(khoKey) || "[]");
+          const { fromSupabaseRow } = await import("@/app/(main)/kho-thanh-pham/data");
+          const appRows = ktpRowsToInsert.map(fromSupabaseRow);
+          const addedIds = new Set(appRows.map((r: any) => r.id));
+          localStorage.setItem(
+            khoKey,
+            JSON.stringify([...appRows, ...(Array.isArray(currentKho) ? currentKho.filter((x: any) => !addedIds.has(x.id)) : [])])
+          );
+        } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent("mimin:kho-thanh-pham-changed"));
+        window.dispatchEvent(new CustomEvent("mimin:danh-muc-sp-changed"));
+      }
+      refreshDanhMucSP();
+
+      toast.success(
+        `Đã đồng bộ ${hiddenSyncScan.eligible.length} mã (${ktpRowsToInsert.length} biến thể màu) sang Kho thành phẩm & Danh mục sản phẩm!`
+      );
+      setHiddenSyncModalOpen(false);
+      setHiddenSyncScan(null);
+    } catch (err) {
+      toast.error(`Lỗi khi đồng bộ sang Kho TP / Danh mục SP: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setHiddenSyncExecuting(false);
     }
   };
 
@@ -1031,6 +1144,23 @@ export default function LenhCatPage() {
                 <X className="w-3 h-3" /> Bỏ lọc
               </button>
             )}
+
+            {filterTrangThai === "DA_AN" && (
+              <button
+                type="button"
+                disabled={hiddenSyncScanning || hiddenLenhCat.length === 0}
+                onClick={() => void handleOpenHiddenSyncPreview()}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] sm:text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs disabled:opacity-50 transition-all cursor-pointer whitespace-nowrap"
+                title="Lọc các lệnh cắt đang ẩn có đủ từ 4 ảnh màu áo trở lên và đồng bộ sang Kho thành phẩm & Danh mục sản phẩm (bỏ qua mã đã tồn tại)"
+              >
+                {hiddenSyncScanning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <PackageCheck className="w-3.5 h-3.5" />
+                )}
+                <span>Đồng bộ ≥4 ảnh màu → Kho TP & SP</span>
+              </button>
+            )}
           </div>
 
           {visibleSelectedIds.length > 0 && (
@@ -1337,6 +1467,113 @@ export default function LenhCatPage() {
         confirmLabel="Xác nhận về Đang làm"
         cancelLabel="Huỷ"
       />
+
+      <ResponsiveModal
+        open={hiddenSyncModalOpen}
+        onClose={() => !hiddenSyncExecuting && setHiddenSyncModalOpen(false)}
+        maxWidth="2xl"
+        className="bg-white overflow-hidden"
+      >
+        {hiddenSyncScan && (
+          <div className="p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Đồng bộ Lệnh cắt ẩn (≥4 ảnh màu) → Kho TP & Danh mục SP
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Chỉ đồng bộ mã chưa tồn tại trong Kho thành phẩm hoặc Danh mục sản phẩm; giữ đúng số lượng & chi tiết size từ lệnh cắt.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={hiddenSyncExecuting}
+                onClick={() => setHiddenSyncModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-2.5">
+                <div className="text-[11px] font-bold text-emerald-700">Sẵn sàng đồng bộ</div>
+                <div className="text-xl font-black text-emerald-800">{hiddenSyncScan.eligible.length}</div>
+              </div>
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                <div className="text-[11px] font-bold text-slate-600">Đã có sẵn (bỏ qua)</div>
+                <div className="text-xl font-black text-slate-700">{hiddenSyncScan.skippedExisting.length}</div>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5">
+                <div className="text-[11px] font-bold text-amber-700">Chưa đủ 4 ảnh màu</div>
+                <div className="text-xl font-black text-amber-800">{hiddenSyncScan.skippedNotEnoughImages.length}</div>
+              </div>
+            </div>
+
+            {hiddenSyncScan.eligible.length === 0 ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs font-semibold text-emerald-800">
+                Tất cả các mã lệnh cắt ẩn có đủ ≥4 ảnh màu áo đều đã có trong Kho thành phẩm hoặc Danh mục sản phẩm.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                {hiddenSyncScan.eligible.map((plan) => (
+                  <div key={plan.orderId} className="p-3 flex items-center justify-between gap-3 text-xs hover:bg-slate-50">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-teal-700">{plan.maSP}</span>
+                        <span className="font-mono text-[11px] text-slate-400">({plan.orderId})</span>
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold text-[10px]">
+                          {plan.thuongHieu}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-slate-800 truncate mt-0.5">{plan.tenSP}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                        {plan.variants.length} màu: {plan.variants.map((v) => `${v.mauTen} (${v.soLuong})`).join(" · ")}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-black text-emerald-700 text-sm">
+                        {plan.tongSL.toLocaleString("vi-VN")} SP
+                      </div>
+                      <div className="text-[10px] text-slate-400">{plan.variants.length} ảnh màu</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={hiddenSyncExecuting}
+                onClick={() => setHiddenSyncModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs cursor-pointer"
+              >
+                Đóng
+              </button>
+              {hiddenSyncScan.eligible.length > 0 && (
+                <button
+                  type="button"
+                  disabled={hiddenSyncExecuting}
+                  onClick={() => void handleConfirmHiddenSync()}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-60"
+                >
+                  {hiddenSyncExecuting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {hiddenSyncExecuting
+                      ? "Đang đồng bộ..."
+                      : `Xác nhận đồng bộ ${hiddenSyncScan.eligible.length} mã`}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </ResponsiveModal>
     </div>
   );
 }
