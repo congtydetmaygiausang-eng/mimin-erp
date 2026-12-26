@@ -385,7 +385,7 @@ export default function AgentsDashboardPage() {
 
   return (
     <div className="min-h-screen p-3 md:p-6 bg-gradient-to-br from-slate-50 via-blue-50/20 to-purple-50/15 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 space-y-6">
-      <div className="max-w-7xl mx-auto space-y-6">
+      <div className="w-full max-w-[1760px] mx-auto space-y-6">
         {/* ========================================================= */}
         {/* HERO BANNER & REAL-TIME KPI OVERVIEW */}
         {/* ========================================================= */}
