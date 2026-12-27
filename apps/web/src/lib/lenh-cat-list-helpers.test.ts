@@ -9,6 +9,7 @@ import {
   isOrderUrgentOrOverdue,
   resolveConsistentLenhCatStatus,
   resolveLoaiSPInfo,
+  summarizeLenhCatStageTimeline,
   summarizeLenhCatWorkflowProgress,
 } from "./lenh-cat-list-helpers";
 
@@ -244,4 +245,90 @@ test("resolveLoaiSPInfo phan biet chinh xac Bo Co Tron / Bo Tru voi Ao Co Tron /
   assert.equal(resolveLoaiSPInfo({ loaiSP: "BoTru", tenSP: "BỘ TRỤ PHỐI VAI" }).label, "Bộ Trụ");
   assert.equal(resolveLoaiSPInfo({ loaiSP: "AoCoTron", tenSP: "ÁO TRÒN TRƠN" }).label, "Áo Cổ Tròn");
   assert.equal(resolveLoaiSPInfo({ loaiSP: "AoTru", tenSP: "ÁO TRỤ PHỐI" }).label, "Áo Trụ");
+});
+
+test("summarizeLenhCatStageTimeline phan biet dung nhanh song song, khau cho nhan va khau chua toi", () => {
+  const tpj337Order = makeOrder({
+    id: "LC-2026-0407",
+    loaiSP: "BoCoTron",
+    trangThai: "DangCat",
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Cắt bộ", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 400, nguoiTen: "Xưởng nhà" }),
+      makeStage({ id: "in_theu_ao", tenCongDoan: "In Áo", trangThaiCD: "cho_giao", nguoiTen: "Xưởng in anh Trung Nha Trang" }),
+      makeStage({ id: "may_ao", tenCongDoan: "May áo", trangThaiCD: "cho_giao", nguoiTen: "Xưởng may tròn chị Hằng" }),
+      makeStage({ id: "may_quan", tenCongDoan: "May quần", trangThaiCD: "dang_lam", nguoiTen: "Xưởng may quần anh Thơ" }),
+      makeStage({ id: "qc", tenCongDoan: "QC (Kiểm hàng)", trangThaiCD: "cho_giao", nguoiTen: "Tổ QC" }),
+      makeStage({ id: "ui", tenCongDoan: "Ủi", trangThaiCD: "cho_giao", nguoiTen: "Tổ Ủi" }),
+      makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", trangThaiCD: "cho_giao", nguoiTen: "Tổ Đóng gói" }),
+      makeStage({ id: "nhap_kho", tenCongDoan: "Nhập kho", trangThaiCD: "cho_giao", nguoiTen: "Kho" }),
+    ],
+  });
+
+  const timeline = summarizeLenhCatStageTimeline(tpj337Order);
+  assert.equal(timeline.totalCount, 7);
+  assert.equal(timeline.doneCount, 1);
+  assert.equal(timeline.percent, 14);
+  assert.equal(timeline.summaryTone, "amber");
+  assert.equal(timeline.summaryText, "Đang: May Quần");
+
+  const byId = Object.fromEntries(timeline.segments.map((s) => [s.id, s]));
+  assert.equal(byId.cat.status, "hoan_thanh");
+  assert.equal(byId.cat.qtyDone, 400);
+  assert.equal(byId.in_theu_ao.status, "cho_giao");
+  assert.equal(byId.in_theu_ao.code, "In Áo");
+  assert.equal(byId.may_ao.status, "chua_toi");
+  assert.equal(byId.may_quan.status, "dang_lam");
+  assert.equal(byId.qc.status, "chua_toi");
+});
+
+test("summarizeLenhCatStageTimeline xu ly dung nhieu khau cho nhan, 8 khau dang chay, loi va hoan thanh", () => {
+  const m38Order = makeOrder({
+    id: "LC-2026-0405",
+    loaiSP: "BoCoTron",
+    trangThai: "DangCat",
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Cắt bộ", trangThaiCD: "hoan_thanh" }),
+      makeStage({ id: "in_theu_ao", tenCongDoan: "Dập Áo", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "may_ao", tenCongDoan: "May áo", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "may_quan", tenCongDoan: "May quần", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "qc", tenCongDoan: "QC", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "ui", tenCongDoan: "Ủi", trangThaiCD: "cho_giao" }),
+      makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", trangThaiCD: "cho_giao" }),
+    ],
+  });
+  const m38Timeline = summarizeLenhCatStageTimeline(m38Order);
+  assert.equal(m38Timeline.doneCount, 1);
+  assert.equal(m38Timeline.summaryTone, "indigo");
+  assert.equal(m38Timeline.summaryText, "Chờ nhận: Dập Áo, May Quần");
+
+  const tina14Order = makeOrder({
+    id: "LC-2026-0379",
+    loaiSP: "BoCoTron",
+    trangThai: "DangCat",
+    phanCong: [
+      makeStage({ id: "cat", tenCongDoan: "Cắt bộ", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "in_theu", tenCongDoan: "Thêu", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "may_ao", tenCongDoan: "May áo", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "may_quan", tenCongDoan: "May quần", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "qc", tenCongDoan: "QC", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "ui_ao", tenCongDoan: "Ủi áo", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "ui_quan", tenCongDoan: "Ủi quần", trangThaiCD: "dang_lam" }),
+      makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", trangThaiCD: "dang_lam" }),
+    ],
+  });
+  const tina14Timeline = summarizeLenhCatStageTimeline(tina14Order);
+  assert.equal(tina14Timeline.totalCount, 8);
+  assert.equal(tina14Timeline.doneCount, 0);
+  assert.equal(tina14Timeline.percent, 0);
+  assert.equal(tina14Timeline.summaryTone, "amber");
+  assert.equal(tina14Timeline.summaryText, "Đang: Cắt, Thêu +6");
+
+  const doneTimeline = summarizeLenhCatStageTimeline({
+    ...tina14Order,
+    trangThai: "HoanThanh",
+  });
+  assert.equal(doneTimeline.percent, 100);
+  assert.equal(doneTimeline.summaryTone, "emerald");
+  assert.equal(doneTimeline.summaryText, "Hoàn tất toàn bộ");
+  assert.ok(doneTimeline.segments.every((s) => s.status === "hoan_thanh"));
 });
