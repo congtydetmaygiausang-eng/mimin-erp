@@ -773,7 +773,7 @@ export function LenhCatListView({
   }, [list, stage]);
 
   const todayStr = new Date().toISOString().slice(0, 10);
-  const isCompactProgressStage = stage === "in-theu" || stage === "may";
+  const isCompactProgressStage = stage !== "lenh-cat" && stage !== "cat";
 
   const tableColWidths = useMemo(() => {
     const hasStagePrimaryActions = Boolean(
@@ -787,7 +787,9 @@ export function LenhCatListView({
       stage === "lenh-cat"
         ? 248
         : isCompactProgressStage
-        ? 244
+        ? hasExtraAction && hasReceiveOrTransfer
+          ? 258
+          : 244
         : hasExtraAction && hasReceiveOrTransfer
         ? 410
         : hasExtraAction
@@ -823,7 +825,7 @@ export function LenhCatListView({
         34,  // # STT
         292, // Sản phẩm & Lệnh cắt
         124, // SL / Hạn giao
-        stage === "may" ? 206 : 186, // Phụ trách & Trạng thái
+        stage === "may" || stage === "qc" || stage === "ui" ? 206 : 186, // Phụ trách & Trạng thái
         228, // Tiến độ các khâu (Live)
         126, // Màu sắc & Mẫu
         actionColWidth, // Thao tác (2 tầng: Chính + Tiện ích)
@@ -842,8 +844,8 @@ export function LenhCatListView({
       74,  // Kế Hoạch
       72,  // SL Đạt / Cắt TT
       74,  // Lỗi / Hụt
-      stage === "qc" ? 124 : 108, // Người phụ trách
-      stage === "qc" ? 130 : 96,  // Trạng Thái
+      108, // Người phụ trách
+      96,  // Trạng Thái
       96,  // Màu Sắc
       82,  // In / Thêu
       actionColWidth, // Thao Tác
@@ -2264,7 +2266,24 @@ export function LenhCatListView({
 
                           {/* PHƯƠNG ÁN A: Thao tác chia 2 tầng cố định (Hàng 1 Chính · Hàng 2 Tiện ích) */}
                           <td rowSpan={sharedRowSpan} className="py-2.5 pl-2 pr-2.5 text-right align-middle">
-                            <div className="w-[228px] ml-auto space-y-1.5">
+                            {(() => {
+                              const hasWorkflowBtns = Boolean(onReceiveStageClick || onTransferStageClick);
+                              const putExtraInUtilityRow = Boolean(
+                                extraActionLabel && onExtraActionClick && hasWorkflowBtns
+                              );
+                              const nhapSlCompactBtn = (
+                                <button
+                                  type="button"
+                                  onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                                  className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
+                                  title={nhapSlUi.title}
+                                >
+                                  {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
+                                  <span>{nhapSlUi.label}</span>
+                                </button>
+                              );
+                              return (
+                            <div className={`${putExtraInUtilityRow ? "w-[244px]" : "w-[228px]"} ml-auto space-y-1.5`}>
                               {/* Hàng 1: Hành động chính */}
                               <div className="flex items-center gap-1.5">
                                 {transferBtnMeta?.kind === "ready" ? (
@@ -2282,15 +2301,7 @@ export function LenhCatListView({
                                       <ArrowRight className="w-3 h-3 shrink-0" />
                                       <span className="truncate">{transferBtnMeta.label}</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openNhapSLForOrder(lc, colorProgress)}
-                                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
-                                      title={nhapSlUi.title}
-                                    >
-                                      {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-                                      <span>{nhapSlUi.label}</span>
-                                    </button>
+                                    {nhapSlCompactBtn}
                                   </>
                                 ) : transferBtnMeta?.kind === "blocked" ? (
                                   <>
@@ -2307,15 +2318,7 @@ export function LenhCatListView({
                                       <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
                                       <span className="truncate">{transferBtnMeta.label}</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openNhapSLForOrder(lc, colorProgress)}
-                                      className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
-                                      title={nhapSlUi.title}
-                                    >
-                                      {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-                                      <span>Nhập SL</span>
-                                    </button>
+                                    {nhapSlCompactBtn}
                                   </>
                                 ) : receiveBtnMeta?.kind === "receive" ? (
                                   <>
@@ -2328,15 +2331,20 @@ export function LenhCatListView({
                                       <Play className="w-3 h-3 shrink-0" />
                                       <span className="truncate">{receiveBtnMeta.label}</span>
                                     </button>
+                                    {nhapSlCompactBtn}
+                                  </>
+                                ) : extraActionLabel && onExtraActionClick && !putExtraInUtilityRow ? (
+                                  <>
                                     <button
                                       type="button"
-                                      onClick={() => openNhapSLForOrder(lc, colorProgress)}
-                                      className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
-                                      title={nhapSlUi.title}
+                                      onClick={() => onExtraActionClick(lc)}
+                                      className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer"
+                                      title={extraActionLabel}
                                     >
-                                      {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5" /> : <CheckSquare className="w-3.5 h-3.5" />}
-                                      <span>{nhapSlUi.label}</span>
+                                      <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">{extraActionLabel}</span>
                                     </button>
+                                    {nhapSlCompactBtn}
                                   </>
                                 ) : (
                                   <button
@@ -2349,23 +2357,25 @@ export function LenhCatListView({
                                     <span className="truncate">{nhapSlUi.label}</span>
                                   </button>
                                 )}
-                                {extraActionLabel && onExtraActionClick && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onExtraActionClick(lc)}
-                                    className="shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer"
-                                    title={extraActionLabel}
-                                  >
-                                    <ClipboardList className="w-3.5 h-3.5" />
-                                    <span>{extraActionLabel}</span>
-                                  </button>
-                                )}
                               </div>
 
                               {/* Hàng 2: Tiện ích cố định thẳng hàng */}
                               <div className="flex items-center justify-between gap-1">
                                 <div className="flex items-center gap-1 min-w-0">
-                                  <BoWaitingReminderButton lc={lc} stage={stage} compact />
+                                  {putExtraInUtilityRow && extraActionLabel && onExtraActionClick && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onExtraActionClick(lc)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 cursor-pointer"
+                                      title={extraActionLabel}
+                                    >
+                                      <ClipboardList className="w-3 h-3" />
+                                      <span>{extraActionLabel}</span>
+                                    </button>
+                                  )}
+                                  {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                                    <BoWaitingReminderButton lc={lc} stage={stage} compact />
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
@@ -2404,6 +2414,8 @@ export function LenhCatListView({
                                 </div>
                               </div>
                             </div>
+                              );
+                            })()}
                           </td>
                         </>
                       ) : (
@@ -2890,10 +2902,6 @@ export function LenhCatListView({
                               <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
                               <span className="truncate">{transferBtnMeta.label}</span>
                             </button>
-                          )}
-
-                          {stage === "qc" && (
-                            <BoWaitingReminderButton lc={lc} stage={stage} compact />
                           )}
 
                           {/* Mở bình luận & tag @ nhân sự phụ trách */}
