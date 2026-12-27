@@ -209,7 +209,9 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"gioi-thieu" | "dat-hang-si">("gioi-thieu");
+  const [activeTab, setActiveTab] = useState<"gioi-thieu" | "dat-hang-si" | "thu-vien-mau">("gioi-thieu");
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [galleryBrand, setGalleryBrand] = useState<"all" | "POLOMIMIN" | "MAN PJ">("all");
 
   // Wholesale order state
   const [wsProducts, setWsProducts] = useState<WsProduct[]>([]);
@@ -747,7 +749,173 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
         >
           🛒 Kho Sỉ POLOMIMIN &amp; MAN PJ
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("thu-vien-mau")}
+          className={`px-5 py-3 text-sm font-bold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+            activeTab === "thu-vien-mau"
+              ? "border-teal-600 text-teal-800 bg-teal-50"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          🖼️ Thư viện mẫu
+        </button>
       </div>
+
+      {/* SAMPLE LIBRARY GALLERY TAB (THƯ VIỆN MẪU) */}
+      {activeTab === "thu-vien-mau" && (() => {
+        const enriched = enrichSanPhamListWithBangGia(rawDanhMucSP, layGia);
+        const filteredGallery = enriched.filter((sp) => {
+          const code = String(sp.maSP || sp.id || "").toLowerCase();
+          const name = String(sp.tenSP || "").toLowerCase();
+          const q = gallerySearch.trim().toLowerCase();
+          if (q && !code.includes(q) && !name.includes(q)) return false;
+          if (galleryBrand !== "all") {
+            const isManPj =
+              String(sp.thuongHieu || "").toLowerCase().includes("man") ||
+              code.startsWith("pj") ||
+              code.startsWith("bpj") ||
+              code.startsWith("tpj");
+            if (galleryBrand === "MAN PJ" && !isManPj) return false;
+            if (galleryBrand === "POLOMIMIN" && isManPj) return false;
+          }
+          return true;
+        });
+
+        return (
+          <div className="space-y-5 pb-10">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-slate-900">
+                  🖼️ Thư viện mẫu POLOMIMIN® &amp; MAN PJ® ({filteredGallery.length} mẫu)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Đồng bộ trực tiếp ảnh mẫu &amp; bảng màu thực tế từ Danh mục sản phẩm · Bấm vào ảnh để phóng to rõ nét
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={gallerySearch}
+                  onChange={(e) => setGallerySearch(e.target.value)}
+                  placeholder="Tìm mã hoặc tên mẫu..."
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium outline-none focus:border-[#0A4F3C] focus:bg-white w-44"
+                />
+                {(["all", "POLOMIMIN", "MAN PJ"] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setGalleryBrand(b)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      galleryBrand === b
+                        ? "bg-[#0A4F3C] text-white border-[#0A4F3C]"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {b === "all" ? "Tất cả" : b}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredGallery.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
+                Không tìm thấy mẫu phù hợp.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {filteredGallery.map((sp) => {
+                  const media = resolveProductDisplayMedia(sp);
+                  const cover = sp.dsMau?.[0]?.img || media?.coverImage || sp.hinhAnh || "";
+                  const code = sp.maSP || sp.id;
+                  const isManPj =
+                    String(sp.thuongHieu || "").toLowerCase().includes("man") ||
+                    String(code).toUpperCase().startsWith("PJ") ||
+                    String(code).toUpperCase().startsWith("BPJ") ||
+                    String(code).toUpperCase().startsWith("TPJ");
+                  const colorImgs = (sp.dsMau || []).filter((m) => Boolean(m.img));
+
+                  return (
+                    <div
+                      key={sp.id}
+                      className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs hover:shadow-md transition flex flex-col"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => cover && setPreviewImg(cover)}
+                        className="relative aspect-square w-full bg-slate-100 overflow-hidden cursor-zoom-in group"
+                      >
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={sp.tenSP}
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-4xl text-slate-300">
+                            👕
+                          </div>
+                        )}
+                        <span
+                          className={`absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-xs ${
+                            isManPj ? "bg-indigo-600 text-white" : "bg-[#0A4F3C] text-white"
+                          }`}
+                        >
+                          {isManPj ? "MAN PJ" : "POLOMIMIN"}
+                        </span>
+                        <span className="absolute top-2 right-2 rounded-full bg-black/65 text-white px-2 py-0.5 text-[10px] font-mono font-bold">
+                          {code}
+                        </span>
+                      </button>
+
+                      <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900 line-clamp-2">
+                            {sp.tenSP}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {(sp.dsMau || []).length} màu mẫu
+                          </div>
+                        </div>
+
+                        {colorImgs.length > 0 && (
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                            {colorImgs.slice(0, 5).map((m, idx) => (
+                              <button
+                                key={`${sp.id}-${idx}`}
+                                type="button"
+                                onClick={() => m.img && setPreviewImg(m.img)}
+                                title={`Xem mẫu màu ${m.ten}`}
+                                className="w-9 h-9 rounded-lg overflow-hidden border border-slate-200 hover:border-[#0A4F3C] shrink-0 cursor-zoom-in"
+                              >
+                                <img
+                                  src={m.img}
+                                  alt={`${sp.tenSP} - ${m.ten}`}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("dat-hang-si")}
+                          className="w-full py-1.5 rounded-xl bg-emerald-50 hover:bg-[#0A4F3C] text-[#0A4F3C] hover:text-white border border-emerald-200 text-[11px] font-extrabold transition cursor-pointer"
+                        >
+                          🛒 Đặt sỉ theo Ri
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* WHOLESALE ORDER TAB */}
       {activeTab === "dat-hang-si" && (
