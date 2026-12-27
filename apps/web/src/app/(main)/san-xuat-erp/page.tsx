@@ -92,6 +92,7 @@ function SanXuatERPContent() {
       String(user.email || "").toLowerCase().includes("thaithanh") ||
       String((user as any).maNV || (user as any).ma_nv || "").toUpperCase() === "NCC-004" ||
       String(user.name || "").toLowerCase().includes("thái thành") ||
+      String(user.name || "").toLowerCase().includes("thai thành") ||
       String(user.name || "").toLowerCase().includes("thai thanh")
     )
   );
@@ -207,8 +208,8 @@ function SanXuatERPContent() {
                 </span>
               )}
               {isThaiThanhAccount && (
-                <span className="px-3 py-1 rounded-xl bg-amber-400/25 border border-amber-200/40 text-[11px] font-bold text-amber-50 backdrop-blur-sm">
-                  🔒 Chỉ xem: Tân Thái Thành (NCC-004)
+                <span className="px-3 py-1 rounded-xl bg-emerald-400/25 border border-emerald-200/40 text-[11px] font-bold text-emerald-50 backdrop-blur-sm">
+                  🏭 Xưởng nhuộm: Tân Thái Thành (NCC-004) · Được nhập dữ liệu
                 </span>
               )}
             </div>

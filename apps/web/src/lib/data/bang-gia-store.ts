@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabase, isSupabaseEnabled } from "@/lib/supabase/client";
+import type { SanPham } from "./danh-muc-sp-store";
 
 export const KENH_BAN = ["ban-le", "ban-si", "ban-lo", "tiktok", "shopee"] as const;
 export type KenhBan = (typeof KENH_BAN)[number];
@@ -236,12 +237,84 @@ export function useBangGia() {
   }, []);
 
   const layGia = useCallback((kenhBan: KenhBan, maSP: string, maSKUBienThe?: string, soLuong = 1) => {
+    const targetMaSP = (maSP || "").trim().toUpperCase();
+    const targetSKU = (maSKUBienThe || "").trim().toUpperCase();
     const lists = bangGia.filter((item) => item.kenhBan === kenhBan && item.trangThai === "dang-ap-dung");
     const today = new Date().toISOString().slice(0, 10);
     const active = lists.filter((item) => (!item.tuNgay || item.tuNgay <= today) && (!item.denNgay || item.denNgay >= today));
-    const candidates = chiTiet.filter((item) => active.some((list) => list.id === item.bangGiaId) && item.maSP === maSP && (!item.maSKUBienThe || item.maSKUBienThe === maSKUBienThe) && item.soLuongTu <= soLuong && (!item.soLuongDen || soLuong <= item.soLuongDen));
+    const candidates = chiTiet.filter((item) => {
+      if (!active.some((list) => list.id === item.bangGiaId)) return false;
+      if ((item.maSP || "").trim().toUpperCase() !== targetMaSP) return false;
+      const itemSKU = (item.maSKUBienThe || "").trim().toUpperCase();
+      if (itemSKU && itemSKU !== targetSKU) return false;
+      return item.soLuongTu <= soLuong && (!item.soLuongDen || soLuong <= item.soLuongDen);
+    });
     return candidates.sort((a, b) => Number(Boolean(b.maSKUBienThe)) - Number(Boolean(a.maSKUBienThe)) || b.soLuongTu - a.soLuongTu)[0]?.giaBan;
   }, [bangGia, chiTiet]);
 
   return { bangGia, chiTiet, loading, refresh, themBangGia, suaBangGia, xoaBangGia, themChiTiet, suaChiTiet, xoaChiTiet, layGia };
+}
+
+/**
+ * Chuẩn hoá & đồng bộ giá bán từ Bảng Giá Bán vào danh sách Sản Phẩm.
+ * Nguồn ưu tiên: Bảng giá đang áp dụng -> giá đã có trên sản phẩm.
+ */
+export function enrichSanPhamListWithBangGia(
+  dsSanPham: SanPham[],
+  layGia: (kenhBan: KenhBan, maSP: string, maSKUBienThe?: string, soLuong?: number) => number | undefined
+): SanPham[] {
+  return dsSanPham.map((sp) => {
+    const codes = Array.from(new Set([sp.id, sp.maSP].filter((c): c is string => Boolean(c && c.trim()))));
+    const findPrice = (kenh: KenhBan, fallback?: number) => {
+      for (const code of codes) {
+        const p = layGia(kenh, code);
+        if (typeof p === "number" && p > 0) return p;
+      }
+      return fallback && fallback > 0 ? fallback : 0;
+    };
+
+    const giaBanLe = findPrice("ban-le", sp.giaBanLe);
+    const giaBanSi = findPrice("ban-si", sp.giaBanSi);
+    const giaBanLo = findPrice("ban-lo", sp.giaBanLo);
+    const giaTikTok = findPrice("tiktok", sp.giaTikTok);
+    const giaShopee = findPrice("shopee", sp.giaShopee);
+    const giaBanDuKien =
+      (sp.giaBanDuKien && sp.giaBanDuKien > 0 ? sp.giaBanDuKien : 0) ||
+      giaBanLe ||
+      giaBanSi ||
+      giaBanLo ||
+      giaTikTok ||
+      giaShopee ||
+      0;
+
+    return {
+      ...sp,
+      giaBanLe,
+      giaBanSi,
+      giaBanLo,
+      giaTikTok,
+      giaShopee,
+      giaBanDuKien,
+    };
+  });
+}
+
+/**
+ * Lấy đơn giá chuẩn theo loại đơn hàng / kênh bán từ 1 đối tượng SanPham đã đồng bộ.
+ */
+export function resolveUnitPriceByOrderChannel(sp: SanPham, loaiDonHang?: string): number {
+  switch (loaiDonHang) {
+    case "ban-si":
+      return sp.giaBanSi || sp.giaBanLe || sp.giaBanDuKien || 0;
+    case "ban-lo":
+      return sp.giaBanLo || sp.giaBanSi || sp.giaBanDuKien || 0;
+    case "tiktok":
+      return sp.giaTikTok || sp.giaBanLe || sp.giaBanDuKien || 0;
+    case "shopee":
+      return sp.giaShopee || sp.giaBanLe || sp.giaBanDuKien || 0;
+    case "ban-le":
+    case "ban-san":
+    default:
+      return sp.giaBanLe || sp.giaBanDuKien || sp.giaBanSi || 0;
+  }
 }

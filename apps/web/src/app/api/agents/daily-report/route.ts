@@ -110,6 +110,42 @@ export async function GET() {
     );
     const dauRaConPhaiThu = Math.max(0, dauRaTong - dauRaDaThu);
 
+    // Top công nợ khách hàng (từ don_hang)
+    const debtByCustomer = new Map<string, number>();
+    for (const dh of donHang) {
+      const tong = Number(dh.tong_tien ?? dh.thanh_tien ?? 0);
+      const daThu = Number(dh.da_thanh_toan ?? 0);
+      const no = Math.max(0, tong - daThu);
+      if (no <= 0) continue;
+      const khName = String(
+        dh.ten_khach_hang || dh.khach_hang || dh.ten_kh || dh.ma_kh || "Khách lẻ"
+      ).trim();
+      debtByCustomer.set(khName, (debtByCustomer.get(khName) || 0) + no);
+    }
+    const topCustomerDebts = Array.from(debtByCustomer.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, amount]) => ({ name, amount: Math.round(amount) }));
+
+    // Công nợ gia công theo xưởng (từ phan_cong)
+    const debtByWorkshop = new Map<string, number>();
+    for (const pc of phanCong) {
+      const tong =
+        Number(pc.so_luong_gia_cong || pc.so_luong || 0) *
+        Number(pc.don_gia_cong || pc.don_gia || 0);
+      const daTra = Number(pc.da_thanh_toan || 0);
+      const conNo = Math.max(0, tong - daTra);
+      if (conNo <= 0) continue;
+      const xuong = String(
+        pc.ten_xuong || pc.don_vi_gia_cong || pc.nguoi_nhan || "Xưởng gia công"
+      ).trim();
+      debtByWorkshop.set(xuong, (debtByWorkshop.get(xuong) || 0) + conNo);
+    }
+    const topWorkshopDebts = Array.from(debtByWorkshop.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([name, amount]) => ({ name, amount: Math.round(amount) }));
+
     // Đầu vào: Nhập kho vải/PL + Gia công ngoài
     const dauVaoNhapKho = giaoDichKho
       .filter((r) => String(r.loai || "").toUpperCase() === "NHAP")
@@ -303,6 +339,21 @@ export async function GET() {
       ok: true,
       date: todayIso,
       updatedAt: now.toISOString(),
+      mavisExecutiveSummary: {
+        topCustomerDebts,
+        topWorkshopDebts,
+        urgentOrders: [...overdueLenhCat, ...dueSoonLenhCat].slice(0, 6).map((o) => ({
+          maLenh: String(o.ma_lenh || o.id || ""),
+          tenSP: String(o.ten_sp || o.ma_sp || ""),
+          hanGiao: String(o.han_giao || "").slice(0, 10),
+          trangThai: String(o.trang_thai || ""),
+        })),
+        lowStockFabrics: lowStockVai.slice(0, 8).map((v) => ({
+          sku: String(v.sku || ""),
+          mau: String(v.mau_sac || v.ten_vat_tu || ""),
+          tonKho: Math.round(Number(v.ton_kho || 0) * 100) / 100,
+        })),
+      },
       financeBalance: {
         dauRaTong,
         dauRaDaThu,

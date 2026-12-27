@@ -1986,28 +1986,36 @@ function LenhRow({ lenh, maus, onView, onPrint, printLabel, children }: { lenh: 
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────
+function normViText(v: unknown): string {
+  return String(v || "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
 function isThaiThanhUser(user: any): boolean {
   if (!user) return false;
-  const email = String(user.email || "").toLowerCase();
+  const email = normViText(user.email);
   const maNV = String(user.maNV || user.ma_nv || "").toUpperCase();
-  const name = String(user.name || "").toLowerCase();
+  const name = normViText(user.name);
   return (
     email.includes("thaithanh") ||
     maNV === "NCC-004" ||
-    name.includes("thái thành") ||
     name.includes("thai thanh")
   );
 }
 
 function isHaiDuongUser(user: any): boolean {
   if (!user) return false;
-  const email = String(user.email || "").toLowerCase();
+  const email = normViText(user.email);
   const maNV = String(user.maNV || user.ma_nv || "").toUpperCase();
-  const name = String(user.name || "").toLowerCase();
+  const name = normViText(user.name);
   return (
     email.includes("haiduong") ||
     maNV === "NCC-003" ||
-    name.includes("hải dương") ||
     name.includes("hai duong")
   );
 }
@@ -2015,13 +2023,11 @@ function isHaiDuongUser(user: any): boolean {
 function matchesHaiDuongLenh(l: any): boolean {
   if (!l) return false;
   const nccId = String(l.ncc_det_id || "").toUpperCase();
-  const ten = String(l.ten_ncc_det || l.xuong_det || "").toLowerCase();
-  const note = String(l.ghi_chu || "").toLowerCase();
+  const ten = normViText(l.ten_ncc_det || l.xuong_det || "");
+  const note = normViText(l.ghi_chu || "");
   return (
     nccId === "NCC-003" ||
-    ten.includes("hải dương") ||
     ten.includes("hai duong") ||
-    note.includes("hải dương") ||
     note.includes("hai duong")
   );
 }
@@ -2029,14 +2035,11 @@ function matchesHaiDuongLenh(l: any): boolean {
 function matchesThaiThanhLenh(l: any): boolean {
   if (!l) return false;
   const nccId = String(l.ncc_nhuom_id || "").toUpperCase();
-  const ten = String(l.ten_ncc_nhuom || l.xuong_nhuom || "").toLowerCase();
-  const note = String(l.ghi_chu || "").toLowerCase();
+  const ten = normViText(l.ten_ncc_nhuom || l.xuong_nhuom || "");
+  const note = normViText(l.ghi_chu || "");
   return (
     nccId === "NCC-004" ||
-    ten.includes("thái thành") ||
     ten.includes("thai thanh") ||
-    ten.includes("tân thái thành") ||
-    note.includes("thái thành") ||
     note.includes("thai thanh")
   );
 }
@@ -9555,7 +9558,7 @@ function DetMocDaDet({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -10478,7 +10481,7 @@ function DetMocHoanThanhTab({ user }: { user?: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -10537,7 +10540,7 @@ function NhuomPanel({
       {sub === "xuatgiao" && <NhuomXuatKhoGiaoHangTab user={user} />}
       {sub === "hoanthanh" && <LenhHoanThanh user={user} />}
       {sub === "loinhuom" && <KhoVaiLoi loai="VaiLoiNhuom" title="Danh sách lỗi nhuộm" color="orange" />}
-      {sub === "congnonhuom" && <CongNoKhauTab khau="nhuom" />}
+      {sub === "congnonhuom" && <CongNoKhauTab khau="nhuom" user={user} />}
     </div>
   );
 }
@@ -12955,7 +12958,13 @@ function NhuomKeHoach({ user }: { user: any }) {
       .in("trang_thai", ["Da_det", "Dang_nhuom", "Hoan_thanh"])
       .order("ngay_tao", { ascending: false }).limit(100);
     const ls = lData || [];
-    setLenhs(isHaiDuongUser(user) ? ls.filter(matchesHaiDuongLenh) : ls);
+    setLenhs(
+      isHaiDuongUser(user)
+        ? ls.filter(matchesHaiDuongLenh)
+        : isThaiThanhUser(user)
+          ? ls.filter(matchesThaiThanhLenh)
+          : ls
+    );
     if (ls.length > 0) {
       const ids = ls.map((l) => l.id);
       const [mRes, cnRes] = await Promise.all([
@@ -12972,7 +12981,7 @@ function NhuomKeHoach({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -13743,7 +13752,7 @@ function NhuomDangNhuom({ user }: { user: any }) {
       for (const c of (cnRes.data || [])) { (cnMap[c.lenh_id] ||= []).push(c); }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   const [confirmedNhuomMap, setConfirmedNhuomMap] = useState<Record<string, boolean>>(() => {
     if (typeof window === "undefined") return {};
@@ -15137,7 +15146,7 @@ function LenhHoanThanh({ user }: { user: any }) {
       }
       setCongNoMap(cnMap);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -17176,7 +17185,12 @@ function CongNoKhauTab({ khau, user }: { khau: "det" | "nhuom"; user?: any }) {
         .order("ngay_tao", { ascending: false })
         .limit(200);
       const rawList = data || [];
-      const list = isDet && isHaiDuongUser(user) ? rawList.filter(matchesHaiDuongLenh) : rawList;
+      const list =
+        isDet && isHaiDuongUser(user)
+          ? rawList.filter(matchesHaiDuongLenh)
+          : !isDet && isThaiThanhUser(user)
+            ? rawList.filter(matchesThaiThanhLenh)
+            : rawList;
       setRows(list);
       if (list.length > 0 && !isDet) {
         const ids = list.map((l) => l.id);

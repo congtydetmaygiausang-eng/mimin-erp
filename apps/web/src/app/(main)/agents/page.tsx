@@ -176,6 +176,7 @@ export default function AgentsDashboardPage() {
   const [search, setSearch] = useState("");
   const [filterDomain, setFilterDomain] = useState<string>("all");
   const [loading, setLoading] = useState(true);
+  const [mainTab, setMainTab] = useState<"office3d" | "dailyreport" | "agents_config">("office3d");
   const [activeModalAgent, setActiveModalAgent] = useState<AgentPersona | null>(null);
 
   // Lấy dữ liệu thực tế từ các store
@@ -383,138 +384,100 @@ export default function AgentsDashboardPage() {
   const totalActiveWarnings = allWarnings.length;
 
   return (
-    <div className="min-h-screen p-3 md:p-6 bg-gradient-to-br from-slate-50 via-blue-50/20 to-purple-50/15 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 space-y-6">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="min-h-screen p-1.5 sm:p-2 bg-[#03130f] text-white space-y-2">
+      <div className="w-full max-w-none mx-auto space-y-2">
         {/* ========================================================= */}
-        {/* HERO BANNER & REAL-TIME KPI OVERVIEW */}
+        {/* COMPACT SPATIAL 3D COMMAND BAR (TRẢI NGHIỆM NHƯ GAME / AI WORLD) */}
         {/* ========================================================= */}
-        <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-900 via-indigo-800 to-purple-900 text-white p-5 md:p-8 shadow-2xl border border-indigo-700/40">
-          <div className="absolute -right-16 -top-16 w-80 h-80 bg-purple-500/20 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -left-16 -bottom-16 w-80 h-80 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
-
-          <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="rounded-2xl bg-gradient-to-r from-[#05241c] via-[#073328] to-[#05241c] border border-emerald-400/25 px-4 py-3 shadow-xl flex flex-wrap items-center justify-between gap-3">
+          {/* Brand & Live Engine Status */}
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-xl shrink-0">
+              🏭
+            </div>
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs font-medium tracking-wide mb-3">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>MIMIN OS · HỆ THỐNG 6 AI AGENT V6 CHUYÊN NGÀNH</span>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-black tracking-tight text-white">
+                  MIMIN VIRTUAL FACTORY 3D
+                </h1>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-pulse" />
+                  6/6 AI Online · Live Supabase
+                </span>
               </div>
-              <h1 className="text-2xl md:text-4xl font-extrabold tracking-tight flex items-center gap-3">
-                <span>🤖 AI Agent Dashboard</span>
-              </h1>
-              <p className="text-indigo-100/90 text-sm md:text-base mt-2 max-w-2xl leading-relaxed">
-                Được huấn luyện sâu theo quy trình xưởng may 10 bước chuẩn MIMIN. Từng Agent gắn chặt với cấu trúc dữ liệu thật, trực tiếp phát hiện sự cố, đối soát công nợ và hỗ trợ điều hành real-time.
-              </p>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-emerald-100/75 mt-0.5">
+                <span>Yêu cầu: <strong className="text-white">{loading ? "..." : totalCalls.toLocaleString()}</strong></span>
+                <span>Cảnh báo: <strong className="text-amber-300">{totalActiveWarnings}</strong></span>
+                <span>Độ trễ: <strong className="text-cyan-300">{loading ? "..." : avgLatency > 0 ? `${(avgLatency / 1000).toFixed(2)}s` : "< 1.2s"}</strong></span>
+                <span>Chi phí: <strong className="text-emerald-300">{loading ? "..." : `$${totalCost.toFixed(4)}`}</strong></span>
+              </div>
             </div>
+          </div>
 
-            {/* AI Engine Status & Quick Navigation */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 border border-white/15 text-xs space-y-1.5">
-                <div className="text-indigo-200 font-semibold flex items-center justify-between gap-3">
-                  <span>Trạng thái kết nối LLM:</span>
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-bold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" /> Sẵn sàng
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-white/10 text-indigo-100">
-                  <div className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> DeepSeek V3
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> MiniMax M3
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Gemini Flash
-                  </div>
-                </div>
-              </div>
-
-              <Link
-                href="/agents-chat"
-                className="px-5 py-3 rounded-2xl bg-white text-indigo-900 font-bold hover:bg-indigo-50 transition shadow-lg flex items-center justify-center gap-2 text-sm group shrink-0"
+          {/* 3 Workspace Mode Tabs */}
+          <div className="flex overflow-x-auto no-scrollbar items-center gap-1 bg-black/35 rounded-xl p-1 border border-white/10">
+            {[
+              { id: "office3d" as const, label: "🎮 Không gian Xưởng 3D" },
+              { id: "dailyreport" as const, label: "📊 Báo cáo ngày & Thu Chi" },
+              { id: "agents_config" as const, label: "🤖 6 Agent & Cấu hình" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setMainTab(t.id)}
+                className={`shrink-0 px-3.5 py-1.5 text-xs rounded-lg font-extrabold transition-all whitespace-nowrap cursor-pointer ${
+                  mainTab === t.id
+                    ? "bg-emerald-500 text-slate-950 shadow-md"
+                    : "text-slate-200 hover:text-white hover:bg-white/10"
+                }`}
               >
-                <MessageSquare className="w-4 h-4 text-indigo-600 group-hover:scale-110 transition-transform" />
-                Mở Trung Tâm Chat AI
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
+                {t.label}
+              </button>
+            ))}
           </div>
 
-          {/* Quick Real-Time KPI Strip */}
-          <div className="mt-6 pt-6 border-t border-white/15 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
-            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 border border-white/10">
-              <div className="flex items-center gap-2 text-xs text-indigo-200 mb-1">
-                <Activity className="w-3.5 h-3.5 text-emerald-300" /> Yêu cầu hôm nay
-              </div>
-              <div className="text-xl md:text-2xl font-bold">{loading ? "..." : totalCalls.toLocaleString()}</div>
-              <div className="text-[10px] text-indigo-200/80">Lượt gọi API thực tế</div>
-            </div>
-
-            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 border border-white/10">
-              <div className="flex items-center gap-2 text-xs text-indigo-200 mb-1">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-300" /> Cảnh báo xưởng
-              </div>
-              <div className="text-xl md:text-2xl font-bold text-amber-300">
-                {totalActiveWarnings} <span className="text-xs font-normal text-indigo-100">vấn đề</span>
-              </div>
-              <div className="text-[10px] text-indigo-200/80">Cần Agent hỗ trợ xử lý</div>
-            </div>
-
-            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 border border-white/10">
-              <div className="flex items-center gap-2 text-xs text-indigo-200 mb-1">
-                <Clock className="w-3.5 h-3.5 text-sky-300" /> Độ trễ phản hồi TB
-              </div>
-              <div className="text-xl md:text-2xl font-bold">
-                {loading ? "..." : avgLatency > 0 ? `${(avgLatency / 1000).toFixed(2)}s` : "< 1.2s"}
-              </div>
-              <div className="text-[10px] text-indigo-200/80">Tốc độ xử lý luồng</div>
-            </div>
-
-            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 border border-white/10">
-              <div className="flex items-center gap-2 text-xs text-indigo-200 mb-1">
-                <DollarSign className="w-3.5 h-3.5 text-emerald-300" /> Chi phí API hôm nay
-              </div>
-              <div className="text-xl md:text-2xl font-bold">{loading ? "..." : `$${totalCost.toFixed(4)}`}</div>
-              <div className="text-[10px] text-indigo-200/80">DeepSeek / MiniMax / Gemini</div>
-            </div>
-
-            <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 border border-white/10 col-span-2 sm:col-span-4 lg:col-span-1">
-              <div className="flex items-center gap-2 text-xs text-indigo-200 mb-1">
-                <Bot className="w-3.5 h-3.5 text-purple-300" /> Nhân sự AI V6
-              </div>
-              <div className="text-xl md:text-2xl font-bold flex items-center gap-1.5">
-                <span>6/6</span>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-200 font-medium">Online</span>
-              </div>
-              <div className="text-[10px] text-indigo-200/80">Phân luồng tự động 100%</div>
-            </div>
-          </div>
+          {/* Quick Open Full Chat Hub */}
+          <Link
+            href="/agents-chat"
+            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white font-bold transition flex items-center gap-1.5 text-xs shrink-0"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-emerald-300" />
+            Trung Tâm Chat AI
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
         </div>
 
-        {/* ========================================================= */}
-        {/* MÔ HÌNH 3D ĐIỀU PHỐI 6 AGENT (INTERACTIVE 3D STAGE) */}
-        {/* ========================================================= */}
-        <Agent3DStage
-          nodes={rows.map((r) => ({
-            persona: r.persona,
-            kpiValue: String(r.liveMetrics.kpi1.value),
-            kpiLabel: r.liveMetrics.kpi1.label,
-            pendingTasks: pendingTasksMap[r.persona.agent_id] || 0,
-            callsToday: r.summary?.callsToday ?? 0,
-          }))}
-          onSelectChat={(persona) => setActiveChatAgent(persona)}
-          onSelectConfig={(persona) => setActiveModalAgent(persona)}
-          onAfterOrchestrate={() => void loadMetrics()}
-        />
+        {/* TAB 1: KHÔNG GIAN XƯỞNG 3D THỰC TẾ ẢO */}
+        {mainTab === "office3d" && (
+          <div className="space-y-4">
+            <Agent3DStage
+              nodes={rows.map((r) => ({
+                persona: r.persona,
+                kpiValue: String(r.liveMetrics.kpi1.value),
+                kpiLabel: r.liveMetrics.kpi1.label,
+                pendingTasks: pendingTasksMap[r.persona.agent_id] || 0,
+                callsToday: r.summary?.callsToday ?? 0,
+              }))}
+              onSelectChat={(persona) => setActiveChatAgent(persona)}
+              onSelectConfig={(persona) => setActiveModalAgent(persona)}
+              onAfterOrchestrate={() => void loadMetrics()}
+            />
+            <MoneyRequestsPanel />
+          </div>
+        )}
 
-        {/* ========================================================= */}
-        {/* BÁO CÁO TỔNG HỢP HẰNG NGÀY THEO TỪNG BỘ PHẬN (TỰ ĐỘNG 60S) */}
-        {/* ========================================================= */}
-        <DailyDepartmentReportTable
-          onOpenChat={(persona) => setActiveChatAgent(persona)}
-        />
+        {/* TAB 2: BÁO CÁO NGÀY & CÂN ĐỐI THU CHI */}
+        {mainTab === "dailyreport" && (
+          <DailyDepartmentReportTable
+            onOpenChat={(persona) => setActiveChatAgent(persona)}
+          />
+        )}
 
-        {/* ========================================================= */}
-        {/* LUỒNG PHỐI HỢP 6 AGENT THEO 10 BƯỚC SẢN XUẤT CỐT LÕI */}
+        {/* TAB 3: 6 AGENT CHI TIẾT & QUY TRÌNH 10 BƯỚC */}
+        {mainTab === "agents_config" && (
+          <div className="space-y-5">
+            {/* ========================================================= */}
+            {/* LUỒNG PHỐI HỢP 6 AGENT THEO 10 BƯỚC SẢN XUẤT CỐT LÕI */}
         {/* ========================================================= */}
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-5 md:p-6 border border-slate-200 dark:border-slate-800 shadow-sm">
           <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
@@ -626,6 +589,8 @@ export default function AgentsDashboardPage() {
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
               Vui lòng thử tìm kiếm bằng từ khóa khác hoặc chuyển sang tab &quot;Tất cả Agent&quot;.
             </p>
+          </div>
+        )}
           </div>
         )}
       </div>

@@ -25,6 +25,18 @@ import {
 } from "lucide-react";
 import { COMPANY_INFO, SUPPLY_CHAIN_PARTNERS } from "@/lib/company-info";
 import { supabase } from "@/lib/supabase/client";
+import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
+import {
+  useBangGia,
+  enrichSanPhamListWithBangGia,
+  resolveUnitPriceByOrderChannel,
+} from "@/lib/data/bang-gia-store";
+import {
+  layTonKhoTheoSanPham,
+  layTonKhoTheoSanPhamSync,
+  type TonKhoTheoSanPham,
+} from "@/lib/data/ton-kho-theo-mau";
+import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 
 const HERO_SLIDES = [
   {
@@ -189,10 +201,17 @@ function fmtVnd(n: number) {
 }
 
 export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
+  const { dsSanPham: rawDanhMucSP } = useDanhMucSP();
+  const { layGia } = useBangGia();
+  const [tonKho, setTonKho] = useState<TonKhoTheoSanPham>(() =>
+    typeof window !== "undefined" ? layTonKhoTheoSanPhamSync() : {}
+  );
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"gioi-thieu" | "dat-hang-si">("gioi-thieu");
+  const [activeTab, setActiveTab] = useState<"gioi-thieu" | "dat-hang-si" | "thu-vien-mau">("gioi-thieu");
+  const [gallerySearch, setGallerySearch] = useState("");
+  const [galleryBrand, setGalleryBrand] = useState<"all" | "POLOMIMIN" | "MAN PJ">("all");
 
   // Wholesale order state
   const [wsProducts, setWsProducts] = useState<WsProduct[]>([]);
@@ -341,45 +360,32 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
     return () => clearInterval(t);
   }, [paused]);
 
-  // Fetch real products from kho_thanh_pham + official colors from lenh_cat & kho (vai)
+  // Fetch real products from Danh mục SP + Bảng giá + Kho thành phẩm + Lệnh cắt
   useEffect(() => {
-    if (activeTab !== "dat-hang-si" || wsProducts.length > 0 || !supabase) return;
+    if (activeTab !== "dat-hang-si") return;
+    let mounted = true;
     setWsLoading(true);
-    Promise.all([
-      supabase
-        .from("kho_thanh_pham")
-        .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
-        .eq("trang_thai", "con")
-        .gt("so_luong", 0),
-      supabase
-        .from("lenh_cat")
-        .select("ma_sp, ds_mau, updated_at")
-        .order("updated_at", { ascending: false }),
-      supabase
-        .from("kho")
-        .select("sku, mau_sac, loai")
-        .ilike("loai", "%vải%"),
-    ]).then(([khoTpRes, lcRes, khoVaiRes]) => {
-      if (khoTpRes.error || !khoTpRes.data) {
-        setWsLoading(false);
-        return;
-      }
 
+    const catalogEnriched = enrichSanPhamListWithBangGia(rawDanhMucSP, layGia);
+
+    const buildFromCatalogAndKho = (
+      khoTpRows: Array<Record<string, unknown>>,
+      lcRows: Array<Record<string, unknown>>,
+      khoVaiRows: Array<Record<string, unknown>>,
+      liveTonKho: TonKhoTheoSanPham
+    ) => {
       const normColorKey = (s: string) =>
         s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 
-      // 1. Map màu chuẩn từ Kho Vải (sku -> mau_sac, norm -> mau_sac)
       const khoVaiBySku = new Map<string, string>();
       const khoVaiCanonical = new Map<string, string>();
-      if (!khoVaiRes.error && Array.isArray(khoVaiRes.data)) {
-        for (const kv of khoVaiRes.data as Array<Record<string, unknown>>) {
-          const sku = String(kv.sku || "").trim().toUpperCase();
-          const mauSac = String(kv.mau_sac || "").trim();
-          if (mauSac) {
-            if (sku) khoVaiBySku.set(sku, mauSac);
-            const nk = normColorKey(mauSac);
-            if (!khoVaiCanonical.has(nk)) khoVaiCanonical.set(nk, mauSac);
-          }
+      for (const kv of khoVaiRows) {
+        const sku = String(kv.sku || "").trim().toUpperCase();
+        const mauSac = String(kv.mau_sac || "").trim();
+        if (mauSac) {
+          if (sku) khoVaiBySku.set(sku, mauSac);
+          const nk = normColorKey(mauSac);
+          if (!khoVaiCanonical.has(nk)) khoVaiCanonical.set(nk, mauSac);
         }
       }
 
@@ -391,64 +397,135 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
         return khoVaiCanonical.get(normColorKey(trimmed)) || trimmed;
       };
 
-      // 2. Map danh sách màu chuẩn từ Lệnh Cắt (lenh_cat.ds_mau) theo ma_sp
       const lcColorsMap = new Map<string, string[]>();
-      if (!lcRes.error && Array.isArray(lcRes.data)) {
-        for (const lc of lcRes.data as Array<Record<string, unknown>>) {
-          const codeKey = String(lc.ma_sp || "").trim().toUpperCase();
-          if (!codeKey) continue;
-          const rawDsMau = Array.isArray(lc.ds_mau) ? lc.ds_mau : [];
-          const existingList = lcColorsMap.get(codeKey) || [];
-          for (const m of rawDsMau) {
-            const rec = (typeof m === "object" && m !== null ? m : {}) as Record<string, unknown>;
-            const rawTen = typeof m === "string" ? m : String(rec.ten || rec.mau || rec.tenMau || "");
-            const maVai = String(rec.maVai || rec.skuVai || rec.maVT || "");
-            const resolved = resolveCanonicalColor(rawTen, maVai);
-            if (
-              resolved &&
-              !existingList.some((c) => normColorKey(c) === normColorKey(resolved))
-            ) {
-              existingList.push(resolved);
-            }
+      for (const lc of lcRows) {
+        const codeKey = String(lc.ma_sp || "").trim().toUpperCase();
+        if (!codeKey) continue;
+        const rawDsMau = Array.isArray(lc.ds_mau) ? lc.ds_mau : [];
+        const existingList = lcColorsMap.get(codeKey) || [];
+        for (const m of rawDsMau) {
+          const rec = (typeof m === "object" && m !== null ? m : {}) as Record<string, unknown>;
+          const rawTen = typeof m === "string" ? m : String(rec.ten || rec.mau || rec.tenMau || "");
+          const maVai = String(rec.maVai || rec.skuVai || rec.maVT || "");
+          const resolved = resolveCanonicalColor(rawTen, maVai);
+          if (
+            resolved &&
+            !existingList.some((c) => normColorKey(c) === normColorKey(resolved))
+          ) {
+            existingList.push(resolved);
           }
-          if (existingList.length > 0) lcColorsMap.set(codeKey, existingList);
         }
+        if (existingList.length > 0) lcColorsMap.set(codeKey, existingList);
       }
 
-      // 3. Gom sản phẩm từ kho_thanh_pham, ưu tiên dùng đúng màu của Lệnh Cắt + Kho Vải
       const map = new Map<string, WsProduct>();
-      for (const r of khoTpRes.data) {
-        const code = r.ma_sp ?? "?";
-        const codeKey = String(code).trim().toUpperCase();
-        const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
-        const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [r.hinh_anh] : []);
+
+      // 1. Seed từ Danh mục sản phẩm hiện tại (ưu tiên đồng bộ chuẩn)
+      for (const sp of catalogEnriched) {
+        const code = String(sp.maSP || sp.id || "").trim();
+        if (!code) continue;
+        const codeKey = code.toUpperCase();
+        const media = resolveProductDisplayMedia(sp);
+        const img = sp.dsMau?.[0]?.img || media?.coverImage || sp.hinhAnh || "";
+        const gia = resolveUnitPriceByOrderChannel(sp, "ban-si");
+        const spColors = (sp.dsMau || [])
+          .map((m) => resolveCanonicalColor(String(m.ten || "")))
+          .filter(Boolean);
         const lcColors = lcColorsMap.get(codeKey) || [];
-        if (!map.has(code)) {
-          map.set(code, {
+        const mergedColors = Array.from(new Set([...spColors, ...lcColors]));
+
+        const tonMap =
+          liveTonKho[sp.id] ||
+          (sp.maSP ? liveTonKho[sp.maSP] : undefined) ||
+          liveTonKho[codeKey];
+        let tongTon = 0;
+        if (tonMap) {
+          tongTon = Object.values(tonMap)
+            .flat()
+            .reduce((s, x) => s + (x?.sl || 0), 0);
+        }
+        if (tongTon === 0) {
+          tongTon = (sp.dsMau || []).reduce((s, m) => s + (Number(m.soLuongKho) || 0), 0);
+        }
+
+        map.set(codeKey, {
+          code,
+          name: sp.tenSP || code,
+          img,
+          gia,
+          colors: mergedColors,
+          soLuong: tongTon,
+        });
+      }
+
+      // 2. Bổ sung / cập nhật thêm tồn kho & giá từ kho_thanh_pham nếu có
+      for (const r of khoTpRows) {
+        const code = String(r.ma_sp ?? "?").trim();
+        const codeKey = code.toUpperCase();
+        const gia = Number(r.gia_ban_si ?? r.don_gia ?? 0);
+        const imgs: string[] = Array.isArray(r.hinh_anh) ? r.hinh_anh : (r.hinh_anh ? [String(r.hinh_anh)] : []);
+        const lcColors = lcColorsMap.get(codeKey) || [];
+        const existing = map.get(codeKey);
+        if (!existing) {
+          map.set(codeKey, {
             code,
-            name: r.ten_sp ?? code,
+            name: String(r.ten_sp ?? code),
             img: imgs[0] ?? "",
             gia,
             colors: [...lcColors],
-            soLuong: 0,
+            soLuong: Number(r.so_luong ?? 0),
           });
-        }
-        const p = map.get(code)!;
-        if (gia > 0 && p.gia === 0) p.gia = gia;
-        p.soLuong += Number(r.so_luong ?? 0);
-        // Chỉ lấy thêm màu từ kho_thanh_pham nếu lệnh cắt chưa khai báo màu cho mã này
-        if (lcColors.length === 0) {
-          const color = resolveCanonicalColor(String(r.mau ?? ""));
-          if (color && !p.colors.some((c) => normColorKey(c) === normColorKey(color))) {
-            p.colors.push(color);
+        } else {
+          if (gia > 0 && existing.gia === 0) existing.gia = gia;
+          if (!existing.img && imgs[0]) existing.img = imgs[0];
+          if (existing.soLuong === 0) existing.soLuong += Number(r.so_luong ?? 0);
+          if (existing.colors.length === 0) {
+            const color = resolveCanonicalColor(String(r.mau ?? ""));
+            if (color && !existing.colors.some((c) => normColorKey(c) === normColorKey(color))) {
+              existing.colors.push(color);
+            }
           }
         }
-        if (!p.img && imgs[0]) p.img = imgs[0];
       }
-      setWsProducts([...map.values()].filter((p) => p.gia > 0));
+
+      return [...map.values()];
+    };
+
+    Promise.all([
+      layTonKhoTheoSanPham().catch(() => tonKho),
+      supabase
+        ? supabase
+            .from("kho_thanh_pham")
+            .select("ma_sp, ten_sp, mau, so_luong, gia_ban_si, don_gia, hinh_anh, trang_thai")
+            .eq("trang_thai", "con")
+            .gt("so_luong", 0)
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        ? supabase
+            .from("lenh_cat")
+            .select("ma_sp, ds_mau, updated_at")
+            .order("updated_at", { ascending: false })
+        : Promise.resolve({ data: [], error: null }),
+      supabase
+        ? supabase
+            .from("kho")
+            .select("sku, mau_sac, loai")
+            .ilike("loai", "%vải%")
+        : Promise.resolve({ data: [], error: null }),
+    ]).then(([liveTon, khoTpRes, lcRes, khoVaiRes]) => {
+      if (!mounted) return;
+      if (liveTon) setTonKho(liveTon);
+      const khoRows = !khoTpRes.error && Array.isArray(khoTpRes.data) ? (khoTpRes.data as Array<Record<string, unknown>>) : [];
+      const lcRows = !lcRes.error && Array.isArray(lcRes.data) ? (lcRes.data as Array<Record<string, unknown>>) : [];
+      const vaiRows = !khoVaiRes.error && Array.isArray(khoVaiRes.data) ? (khoVaiRes.data as Array<Record<string, unknown>>) : [];
+      setWsProducts(buildFromCatalogAndKho(khoRows, lcRows, vaiRows, liveTon || tonKho));
       setWsLoading(false);
     });
-  }, [activeTab, wsProducts.length]);
+
+    return () => {
+      mounted = false;
+    };
+  }, [activeTab, rawDanhMucSP, layGia]);
 
   // Wholesale helpers
   const wsAddProduct = (prod: WsProduct) => {
@@ -672,7 +749,173 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
         >
           🛒 Kho Sỉ POLOMIMIN &amp; MAN PJ
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("thu-vien-mau")}
+          className={`px-5 py-3 text-sm font-bold tracking-wide border-b-2 transition-all cursor-pointer flex items-center gap-1.5 ${
+            activeTab === "thu-vien-mau"
+              ? "border-teal-600 text-teal-800 bg-teal-50"
+              : "border-transparent text-slate-500 hover:text-slate-800"
+          }`}
+        >
+          🖼️ Thư viện mẫu
+        </button>
       </div>
+
+      {/* SAMPLE LIBRARY GALLERY TAB (THƯ VIỆN MẪU) */}
+      {activeTab === "thu-vien-mau" && (() => {
+        const enriched = enrichSanPhamListWithBangGia(rawDanhMucSP, layGia);
+        const filteredGallery = enriched.filter((sp) => {
+          const code = String(sp.maSP || sp.id || "").toLowerCase();
+          const name = String(sp.tenSP || "").toLowerCase();
+          const q = gallerySearch.trim().toLowerCase();
+          if (q && !code.includes(q) && !name.includes(q)) return false;
+          if (galleryBrand !== "all") {
+            const isManPj =
+              String(sp.thuongHieu || "").toLowerCase().includes("man") ||
+              code.startsWith("pj") ||
+              code.startsWith("bpj") ||
+              code.startsWith("tpj");
+            if (galleryBrand === "MAN PJ" && !isManPj) return false;
+            if (galleryBrand === "POLOMIMIN" && isManPj) return false;
+          }
+          return true;
+        });
+
+        return (
+          <div className="space-y-5 pb-10">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-black text-slate-900">
+                  🖼️ Thư viện mẫu POLOMIMIN® &amp; MAN PJ® ({filteredGallery.length} mẫu)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Đồng bộ trực tiếp ảnh mẫu &amp; bảng màu thực tế từ Danh mục sản phẩm · Bấm vào ảnh để phóng to rõ nét
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={gallerySearch}
+                  onChange={(e) => setGallerySearch(e.target.value)}
+                  placeholder="Tìm mã hoặc tên mẫu..."
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium outline-none focus:border-[#0A4F3C] focus:bg-white w-44"
+                />
+                {(["all", "POLOMIMIN", "MAN PJ"] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setGalleryBrand(b)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                      galleryBrand === b
+                        ? "bg-[#0A4F3C] text-white border-[#0A4F3C]"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {b === "all" ? "Tất cả" : b}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredGallery.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">
+                Không tìm thấy mẫu phù hợp.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                {filteredGallery.map((sp) => {
+                  const media = resolveProductDisplayMedia(sp);
+                  const cover = sp.dsMau?.[0]?.img || media?.coverImage || sp.hinhAnh || "";
+                  const code = sp.maSP || sp.id;
+                  const isManPj =
+                    String(sp.thuongHieu || "").toLowerCase().includes("man") ||
+                    String(code).toUpperCase().startsWith("PJ") ||
+                    String(code).toUpperCase().startsWith("BPJ") ||
+                    String(code).toUpperCase().startsWith("TPJ");
+                  const colorImgs = (sp.dsMau || []).filter((m) => Boolean(m.img));
+
+                  return (
+                    <div
+                      key={sp.id}
+                      className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-xs hover:shadow-md transition flex flex-col"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => cover && setPreviewImg(cover)}
+                        className="relative aspect-square w-full bg-slate-100 overflow-hidden cursor-zoom-in group"
+                      >
+                        {cover ? (
+                          <img
+                            src={cover}
+                            alt={sp.tenSP}
+                            className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-4xl text-slate-300">
+                            👕
+                          </div>
+                        )}
+                        <span
+                          className={`absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-extrabold shadow-xs ${
+                            isManPj ? "bg-indigo-600 text-white" : "bg-[#0A4F3C] text-white"
+                          }`}
+                        >
+                          {isManPj ? "MAN PJ" : "POLOMIMIN"}
+                        </span>
+                        <span className="absolute top-2 right-2 rounded-full bg-black/65 text-white px-2 py-0.5 text-[10px] font-mono font-bold">
+                          {code}
+                        </span>
+                      </button>
+
+                      <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900 line-clamp-2">
+                            {sp.tenSP}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {(sp.dsMau || []).length} màu mẫu
+                          </div>
+                        </div>
+
+                        {colorImgs.length > 0 && (
+                          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                            {colorImgs.slice(0, 5).map((m, idx) => (
+                              <button
+                                key={`${sp.id}-${idx}`}
+                                type="button"
+                                onClick={() => m.img && setPreviewImg(m.img)}
+                                title={`Xem mẫu màu ${m.ten}`}
+                                className="w-9 h-9 rounded-lg overflow-hidden border border-slate-200 hover:border-[#0A4F3C] shrink-0 cursor-zoom-in"
+                              >
+                                <img
+                                  src={m.img}
+                                  alt={`${sp.tenSP} - ${m.ten}`}
+                                  className="w-full h-full object-cover"
+                                  loading="lazy"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab("dat-hang-si")}
+                          className="w-full py-1.5 rounded-xl bg-emerald-50 hover:bg-[#0A4F3C] text-[#0A4F3C] hover:text-white border border-emerald-200 text-[11px] font-extrabold transition cursor-pointer"
+                        >
+                          🛒 Đặt sỉ theo Ri
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* WHOLESALE ORDER TAB */}
       {activeTab === "dat-hang-si" && (
@@ -775,8 +1018,14 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                           <div className="p-2.5 space-y-1.5">
                             <div className="text-[10px] text-slate-400 font-mono">{prod.code}</div>
                             <div className="text-[11px] font-bold text-slate-700 leading-tight">{prod.name}</div>
-                            <div className="text-xs text-[#0A4F3C] font-black">{fmtVnd(prod.gia)}/cái</div>
-                            <div className="text-[10px] text-slate-400">{fmtVnd(prod.gia * RI_TOTAL_PCS)}/ri</div>
+                            {prod.gia > 0 ? (
+                              <>
+                                <div className="text-xs text-[#0A4F3C] font-black">{fmtVnd(prod.gia)}/cái</div>
+                                <div className="text-[10px] text-slate-400">{fmtVnd(prod.gia * RI_TOTAL_PCS)}/ri</div>
+                              </>
+                            ) : (
+                              <div className="text-[11px] text-amber-700 font-bold">Liên hệ / Chưa niêm yết giá sỉ</div>
+                            )}
                             {prod.colors.length > 0 && (
                               <div className="text-[10px] text-slate-500">{prod.colors.length} màu · {prod.soLuong} cái kho</div>
                             )}
@@ -1376,6 +1625,11 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
                       Cung ứng cho {partner.brands}
                     </span>
+                    {partner.agtekUrl && (
+                      <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-[10px] font-bold text-teal-800">
+                        Hội viên AGTEK TP.HCM
+                      </span>
+                    )}
                   </div>
                   <h3 className="text-sm sm:text-base font-black text-slate-900 pt-1">
                     {partner.name}
@@ -1394,6 +1648,30 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <span>Website chính thức</span>
                     <ExternalLink className="w-3 h-3 opacity-80" />
                   </a>
+                  {partner.facebookUrl && (
+                    <a
+                      href={partner.facebookUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1877F2] hover:bg-[#166FE5] text-white px-3 py-2 text-xs font-bold shadow-xs transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>Fanpage Facebook</span>
+                      <ExternalLink className="w-3 h-3 opacity-80" />
+                    </a>
+                  )}
+                  {partner.agtekUrl && (
+                    <a
+                      href={partner.agtekUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 px-3 py-2 text-xs font-bold transition"
+                    >
+                      <Award className="w-3.5 h-3.5 text-teal-700" />
+                      <span>Tin AGTEK</span>
+                      <ExternalLink className="w-3 h-3 opacity-60" />
+                    </a>
+                  )}
                   <a
                     href={partner.masothueUrl}
                     target="_blank"
@@ -1416,7 +1694,19 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                 </div>
                 <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Đại diện pháp luật</div>
-                  <div className="font-bold text-slate-800 mt-0.5">{partner.representative}</div>
+                  <a
+                    href={partner.representativeSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-flex items-center gap-1"
+                    title="Tra cứu các doanh nghiệp do LƯU MẠNH HÙNG làm người đại diện trên MaSoThue"
+                  >
+                    <span>{partner.representative}</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </a>
+                  <div className="text-[10px] text-slate-500 mt-0.5">
+                    Bấm để xem tất cả DN đại diện trên MaSoThue
+                  </div>
                 </div>
                 <div className="rounded-xl bg-white border border-slate-200/80 px-3 py-2">
                   <div className="text-[10px] font-bold uppercase text-slate-400">Website đối tác</div>
@@ -1424,9 +1714,10 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     href={partner.website}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-block break-all"
+                    className="font-bold text-[#0A4F3C] hover:underline mt-0.5 inline-flex items-center gap-1 break-all"
                   >
-                    {partner.website.replace("https://", "")}
+                    <span>{partner.website.replace(/^https?:\/\//, "").replace(/\/$/, "")}</span>
+                    <ExternalLink className="w-3 h-3 opacity-70 shrink-0" />
                   </a>
                 </div>
               </div>
@@ -1444,6 +1735,39 @@ export function BrandShowcasePublic({ traceCode }: { traceCode?: string }) {
                     <strong className="text-slate-900">Hạng mục cung ứng:</strong> {partner.scope}
                   </span>
                 </div>
+                {(partner.officeAddress || partner.email) && (
+                  <div className="flex items-start gap-2 rounded-xl bg-white border border-slate-200/80 px-3 py-2 text-slate-700 md:col-span-2">
+                    <Building2 className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                    <span className="flex flex-wrap gap-x-4 gap-y-1">
+                      {partner.officeAddress && (
+                        <span>
+                          <strong className="text-slate-900">Văn phòng giao dịch:</strong> {partner.officeAddress}
+                        </span>
+                      )}
+                      {partner.email && (
+                        <span>
+                          <strong className="text-slate-900">Email:</strong>{" "}
+                          <a href={`mailto:${partner.email}`} className="text-[#0A4F3C] font-semibold hover:underline">
+                            {partner.email}
+                          </a>
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )}
+                {partner.highlights && partner.highlights.length > 0 && (
+                  <div className="flex items-start gap-2 rounded-xl bg-emerald-50/70 border border-emerald-200/80 px-3 py-2 text-slate-700 md:col-span-2">
+                    <Award className="w-3.5 h-3.5 text-[#0A4F3C] shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <div className="font-bold text-slate-900">Uy tín Hiệp hội & Hoạt động nổi bật (AGTEK):</div>
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-700">
+                        {partner.highlights.map((h) => (
+                          <li key={h}>{h}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ))}

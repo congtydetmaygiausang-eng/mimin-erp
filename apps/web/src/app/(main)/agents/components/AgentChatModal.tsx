@@ -11,7 +11,9 @@ import {
   ExternalLink,
   ImagePlus,
   CheckCircle2,
+  FileSpreadsheet,
 } from "lucide-react";
+import { fetchFormattedDailyReport } from "@/lib/ai/format-daily-report";
 
 interface VisionParsedAction {
   action_type:
@@ -153,6 +155,29 @@ export function AgentChatModal({
       /* ignore */
     } finally {
       setExecutingIdx(null);
+    }
+  };
+
+  const handleSendDailyReport = async () => {
+    if (sending) return;
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", content: "Gửi bảng báo cáo tổng hợp hôm nay của tất cả bộ phận" },
+    ]);
+    setSending(true);
+    try {
+      const report = await fetchFormattedDailyReport();
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: report.text,
+          meta: "Mavis · Báo cáo tổng hợp 6 bộ phận & Cân đối Thu Chi",
+        },
+      ]);
+      onAfterMessage?.();
+    } finally {
+      setSending(false);
     }
   };
 
@@ -326,13 +351,27 @@ export function AgentChatModal({
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {isMavis && (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void handleSendDailyReport()}
+                className="rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-2.5 py-1.5 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shadow-xs"
+                title="Mavis tổng hợp & gửi bảng báo cáo 6 bộ phận + Thu Chi"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Gửi báo cáo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg bg-white/15 p-1.5 text-white hover:bg-white/25 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Messages */}

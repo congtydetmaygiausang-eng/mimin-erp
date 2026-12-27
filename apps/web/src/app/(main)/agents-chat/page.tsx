@@ -1,18 +1,45 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX, Settings2 } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Send, Bot, User, Sparkles, MessageSquare, ArrowLeft, CheckCircle2, Trash2, Volume2, VolumeX, Settings2, ImagePlus, X, ExternalLink, Loader2, FileSpreadsheet } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AGENT_PERSONAS, AgentPersona, getDefaultAgentIdForRole } from "@/lib/agent-personas";
 import { useSession } from "@/components/session-provider";
 import { AgentCuttingOrderButtons, AgentStagesHeaderBar } from "@/components/AgentCuttingOrderButtons";
+import { CameraCaptureButton } from "@/components/CameraCaptureButton";
+import { fetchFormattedDailyReport } from "@/lib/ai/format-daily-report";
 import { speakWithConfig, loadTtsConfig, saveTtsConfig } from "@/lib/tts-config";
+
+interface VisionParsedAction {
+  action_type:
+    | "nhap_kho_vai"
+    | "xuat_kho_vai"
+    | "ghi_thu_chi"
+    | "tao_lenh_can_tien"
+    | "doc_thong_tin";
+  title: string;
+  summary: string;
+  fields: Record<string, string | number>;
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Không đọc được file ảnh"));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface Message {
   id: string;
   sender: "user" | "agent";
   text: string;
+  imageUrl?: string;
+  visionAction?: VisionParsedAction;
+  visionExecuted?: boolean;
+  visionResultLink?: string;
   timestamp: string;
 }
 
@@ -88,46 +115,28 @@ function markAgentMet(agentId: string) {
 // riêng để không lặp lại đoạn parse SSE của nhánh Gemini (mỗi dòng "data: "
 // là 1 sự kiện nhỏ, không phải 1 khối JSON chat-completion duy nhất).
 async function callOrchestrator(userId: string, content: string, agentId: string): Promise<string> {
-  const res = await fetch("/api/v1/orchestrator/query", {
+  const isMavis = agentId === "mavis";
+  const endpoint = isMavis ? "/api/orchestrator/route/" : "/api/gateway/chat/";
+  const body = isMavis
+    ? { query: content, userId, sessionId: `agents-chat-${agentId}` }
+    : {
+        agentId,
+        userId,
+        sessionId: `agents-chat-${agentId}`,
+        messages: [{ role: "user", content }],
+      };
+
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      user_id: userId,
-      messages: [{ role: "user", content }],
-      agent_id: agentId,
-    }),
+    body: JSON.stringify(body),
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: "Unknown error" }));
-    throw new Error(err.error || `HTTP ${res.status}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${res.status}`);
   }
-
-  const contentType = res.headers.get("content-type") || "";
-  if (contentType.includes("text/plain") || contentType.includes("event-stream")) {
-    const raw = await res.text();
-    const lines = raw.split("\n").filter((l) => l.startsWith("data: "));
-    let streamedText = "";
-    for (const line of lines) {
-      const payload = line.slice(6).trim();
-      if (!payload || payload === "[DONE]") continue;
-      let evt: any;
-      try {
-        evt = JSON.parse(payload);
-      } catch {
-        continue;
-      }
-      if (evt.type === "text-delta" && typeof evt.delta === "string") {
-        streamedText += evt.delta;
-      } else if (evt.type === "error") {
-        throw new Error(evt.errorText || "Lỗi khi Gemini trả lời");
-      }
-    }
-    return streamedText || "Không có phản hồi";
-  }
-
-  const data = await res.json();
-  return data.response || data.error || "Không có phản hồi";
+  return String(data.reply || "Không có phản hồi");
 }
 
 // Lời chào "biết tình hình thật" (tier 3) - agent tự tra dữ liệu qua tool
@@ -314,19 +323,116 @@ export default function AgentsChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, metAgents, hasRealHistory]);
 
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [executingId, setExecutingId] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleImageFile = async (file?: File | null) => {
+    if (!file || !file.type.startsWith("image/")) return;
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      setAttachedImage(dataUrl);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith("image/"));
+    if (imgItem) {
+      e.preventDefault();
+      await handleImageFile(imgItem.getAsFile());
+    }
+  };
+
+  const handleExecuteVisionAction = async (msgId: string, action: VisionParsedAction) => {
+    setExecutingId(msgId);
+    try {
+      const res = await fetch("/api/agents/vision-import/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          agentId: selectedAgent.agent_id,
+          instruction: action.title,
+          confirmExecute: true,
+          parsedAction: action,
+        }),
+      });
+      const json = await res.json();
+      setMessages((prev) => ({
+        ...prev,
+        [selectedAgent.agent_id]: (prev[selectedAgent.agent_id] || []).map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                visionExecuted: Boolean(json.ok),
+                visionResultLink: json.link,
+                text: json.ok
+                  ? `${m.text}\n\n✅ ${json.message}`
+                  : `${m.text}\n\n⚠️ ${json.message || json.error || "Chưa nhập liệu được"}`,
+              }
+            : m
+        ),
+      }));
+    } catch {
+      /* ignore */
+    } finally {
+      setExecutingId(null);
+    }
+  };
+
+  const handleSendDailyReport = async () => {
+    if (loading) return;
+    const now = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+    setMessages((prev) => ({
+      ...prev,
+      [selectedAgent.agent_id]: [
+        ...(prev[selectedAgent.agent_id] || []),
+        {
+          id: Date.now().toString(),
+          sender: "user",
+          text: "Gửi bảng báo cáo tổng hợp hôm nay của tất cả bộ phận",
+          timestamp: now,
+        },
+      ],
+    }));
+    setLoading(true);
+    try {
+      const report = await fetchFormattedDailyReport();
+      setMessages((prev) => ({
+        ...prev,
+        [selectedAgent.agent_id]: [
+          ...(prev[selectedAgent.agent_id] || []),
+          {
+            id: (Date.now() + 1).toString(),
+            sender: "agent",
+            text: report.text,
+            timestamp: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+          },
+        ],
+      }));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSend = async () => {
-    if (!input.trim() || loading) return;
-    const userText = input.trim();
+    if ((!input.trim() && !attachedImage) || loading) return;
+    const userText = input.trim() || "Đọc ảnh này và đề xuất nhập liệu giúp anh";
+    const imgToSend = attachedImage;
     const now = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
 
-    const userMsg: Message = { id: Date.now().toString(), sender: "user", text: userText, timestamp: now };
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      sender: "user",
+      text: userText,
+      ...(imgToSend ? { imageUrl: imgToSend } : {}),
+      timestamp: now,
+    };
 
     setMessages((prev) => {
       const existing = prev[selectedAgent.agent_id] || [];
-      // Chưa có hội thoại thật nào -> lời chào đang hiện (dài/ngắn/tier 3) sẽ
-      // biến mất ngay khi currentMessages chuyển sang đọc messages[] thật.
-      // Giữ nó lại làm tin nhắn đầu tiên của cuộc hội thoại hôm nay, tránh
-      // cảm giác lời chào vừa đọc xong bỗng dưng biến mất khỏi khung chat.
       const greetingMsg: Message[] =
         existing.length === 0 && initGreetingText
           ? [{ id: `greeting-${selectedAgent.agent_id}`, sender: "agent", text: initGreetingText, timestamp: "Vừa xong" }]
@@ -339,9 +445,58 @@ export default function AgentsChatPage() {
     markAgentMet(selectedAgent.agent_id);
     setMetAgents((prev) => (prev.has(selectedAgent.agent_id) ? prev : new Set(prev).add(selectedAgent.agent_id)));
     setInput("");
+    setAttachedImage(null);
     setLoading(true);
 
     try {
+      if (imgToSend) {
+        const res = await fetch("/api/agents/vision-import/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agentId: selectedAgent.agent_id,
+            instruction: userText,
+            imageDataUrl: imgToSend,
+          }),
+        });
+        const json = await res.json();
+        const ts = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+        if (json.ok && json.parsedAction) {
+          const act = json.parsedAction as VisionParsedAction;
+          const fieldLines = Object.entries(act.fields || {})
+            .filter(([, v]) => v !== "" && v !== null && v !== undefined)
+            .map(([k, v]) => `• ${k}: ${v}`)
+            .join("\n");
+          const replyText = `${act.title}\n${act.summary}${fieldLines ? `\n\nDữ liệu trích xuất:\n${fieldLines}` : ""}`;
+          setMessages((prev) => ({
+            ...prev,
+            [selectedAgent.agent_id]: [
+              ...(prev[selectedAgent.agent_id] || []),
+              {
+                id: (Date.now() + 1).toString(),
+                sender: "agent",
+                text: replyText,
+                visionAction: act.action_type !== "doc_thong_tin" ? act : undefined,
+                timestamp: ts,
+              },
+            ],
+          }));
+        } else {
+          setMessages((prev) => ({
+            ...prev,
+            [selectedAgent.agent_id]: [
+              ...(prev[selectedAgent.agent_id] || []),
+              {
+                id: (Date.now() + 1).toString(),
+                sender: "agent",
+                text: `Chưa đọc được ảnh (${json.error || "lỗi kết nối"}). Anh thử gửi ảnh rõ hơn giúp em nhé!`,
+                timestamp: ts,
+              },
+            ],
+          }));
+        }
+        return;
+      }
       // Gọi đúng API route thật (server-side, đọc key bí mật đúng cách) - trước đây
       // trang này gọi callAgentV2() chạy thẳng trong trình duyệt, đọc
       // process.env.DEEPSEEK_API_KEY phía client luôn ra rỗng (Next.js không đưa
@@ -563,7 +718,42 @@ export default function AgentsChatPage() {
                   )}
                 </div>
                 <div className={`max-w-xl rounded-2xl p-4 text-sm ${isUser ? "bg-sky-500 text-white" : "bg-white border border-slate-200 text-slate-800 shadow-sm"}`}>
+                  {msg.imageUrl && (
+                    <img
+                      src={msg.imageUrl}
+                      alt="Ảnh gửi Agent"
+                      className="mb-2 max-h-52 rounded-xl border border-white/20 object-contain bg-black/10"
+                    />
+                  )}
                   <div className="whitespace-pre-wrap leading-relaxed">{msg.text}</div>
+                  {!isUser && msg.visionAction && !msg.visionExecuted && (
+                    <div className="mt-2">
+                      <button
+                        type="button"
+                        disabled={executingId === msg.id}
+                        onClick={() => void handleExecuteVisionAction(msg.id, msg.visionAction!)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-bold shadow-sm cursor-pointer disabled:opacity-60"
+                      >
+                        {executingId === msg.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>Xác nhận nhập liệu vào ERP</span>
+                      </button>
+                    </div>
+                  )}
+                  {!isUser && msg.visionResultLink && (
+                    <div className="mt-1.5">
+                      <Link
+                        href={msg.visionResultLink}
+                        className="inline-flex items-center gap-1 rounded-xl bg-teal-600 hover:bg-teal-700 text-white px-2.5 py-1 text-[11px] font-bold"
+                      >
+                        <span>Mở trang kiểm tra dữ liệu</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    </div>
+                  )}
                   {!isUser && <AgentCuttingOrderButtons text={msg.text} />}
                   <div className={`flex items-center gap-2 mt-1 ${isUser ? "justify-end" : "justify-between"}`}>
                     {!isUser && (
@@ -604,20 +794,78 @@ export default function AgentsChatPage() {
         </div>
 
         {/* Khung nhập liệu */}
-        <div className="p-4 bg-white border-t border-slate-200">
-          <div className="flex gap-2">
+        <div onPaste={handlePaste} className="p-4 bg-white border-t border-slate-200 space-y-2.5">
+          {attachedImage && (
+            <div className="flex items-center gap-3 rounded-xl bg-slate-50 border border-emerald-400 p-2.5">
+              <div className="relative shrink-0">
+                <img
+                  src={attachedImage}
+                  alt="Ảnh chuẩn bị gửi"
+                  className="h-14 w-14 rounded-lg object-cover border border-emerald-400"
+                />
+                <button
+                  type="button"
+                  onClick={() => setAttachedImage(null)}
+                  className="absolute -top-1.5 -right-1.5 rounded-full bg-rose-600 text-white p-0.5 shadow cursor-pointer"
+                  title="Xóa ảnh"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              <div className="text-xs text-slate-600">
+                <div className="font-bold text-slate-800">Đã đính kèm ảnh</div>
+                <div>Gõ câu lệnh (vd: Nhập kho vải theo phiếu này) rồi bấm Gửi</div>
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                void handleImageFile(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              disabled={loading}
+              title="Up ảnh hoặc dán Ctrl+V để Agent đọc & nhập liệu"
+              className="w-11 h-11 rounded-xl border border-slate-300 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-400 flex items-center justify-center shrink-0 transition cursor-pointer disabled:opacity-40"
+            >
+              <ImagePlus className="w-5 h-5 text-emerald-600" />
+            </button>
+            <CameraCaptureButton
+              disabled={loading}
+              onCapture={(dataUrl) => setAttachedImage(dataUrl)}
+            />
+            {selectedAgent.agent_id === "mavis" && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleSendDailyReport()}
+                title="Mavis tổng hợp & gửi bảng báo cáo 6 bộ phận + Thu Chi"
+                className="px-3 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span className="hidden sm:inline">Gửi báo cáo</span>
+              </button>
+            )}
             <input
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleSend()}
-              placeholder={`Hỏi ${selectedAgent.name} về ${selectedAgent.role_title.toLowerCase()}...`}
+              placeholder={`Hỏi ${selectedAgent.name} hoặc dán ảnh Ctrl+V để nhập liệu...`}
               className="flex-1 px-4 py-2.5 border border-slate-300 rounded-xl outline-none focus:border-sky-500 text-sm"
             />
             <button
               onClick={handleSend}
-              disabled={loading || !input.trim()}
-              className="px-5 py-2.5 bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center gap-2 transition"
+              disabled={loading || (!input.trim() && !attachedImage)}
+              className="px-5 py-2.5 bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-white font-semibold text-sm rounded-xl flex items-center gap-2 transition cursor-pointer"
             >
               <Send className="w-4 h-4" /> Gửi
             </button>
