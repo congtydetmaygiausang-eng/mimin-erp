@@ -7,7 +7,7 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText, Factory } from "lucide-react";
+import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText, Factory, MessageCircle } from "lucide-react";
 import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 import { useDanhMucSP, type SanPham, getDeletedDanhMucSPIds, addDeletedDanhMucSPId } from "@/lib/data/danh-muc-sp-store";
 import { useBangGia, enrichSanPhamListWithBangGia } from "@/lib/data/bang-gia-store";
@@ -23,6 +23,7 @@ import { GioHangDrawer } from "@/components/danh-muc-sp/GioHangDrawer";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import OrderFormModal from "@/components/order-detail/OrderFormModal";
 import { WholesaleRiOrderModal } from "./components/WholesaleRiOrderModal";
+import { SendCatalogZaloModal } from "./components/SendCatalogZaloModal";
 import { createEmptyOrder, createOrderItemFromVariant, createEmptyPayment, generateMaDH, calcOrderTotal, calcOrderQty } from "@/components/order-detail/helpers";
 import { generateVariants } from "@/lib/data/product-variants";
 import type { Order, OrderItem } from "@/components/order-detail/types";
@@ -90,6 +91,7 @@ export default function DanhMucSanPhamPage() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [wholesaleSelectMode, setWholesaleSelectMode] = useState(false);
   const [wholesaleRiProducts, setWholesaleRiProducts] = useState<SanPham[] | null>(null);
+  const [showSendZaloCatalog, setShowSendZaloCatalog] = useState(false);
   const [selectedSpIds, setSelectedSpIds] = useState<string[]>([]);
   const toggleSelectSp = (id: string) => {
     setSelectedSpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -1062,6 +1064,17 @@ export default function DanhMucSanPhamPage() {
               </span>
             </button>
 
+            {/* Nút gửi toàn bộ bảng mẫu & số lượng qua Zalo (chọn MAN PJ / POLOMIMIN) */}
+            <button
+              type="button"
+              onClick={() => setShowSendZaloCatalog(true)}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer border border-[#0055D4] bg-gradient-to-r from-[#0068FF] to-[#0A84FF] hover:from-[#0055D4] hover:to-[#0068FF] text-white shrink-0 shadow-sm shadow-blue-500/25"
+              title="Tổng hợp tất cả mẫu hiện có + số lượng tồn và gửi nhanh qua Zalo theo thương hiệu POLOMIMIN hoặc MAN PJ"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>Gửi bảng mẫu Zalo</span>
+            </button>
+
             {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
               <button
                 onClick={() => {
@@ -1627,6 +1640,21 @@ export default function DanhMucSanPhamPage() {
           initialSP={productForLenhCat}
         />
       )}
+
+      <SendCatalogZaloModal
+        open={showSendZaloCatalog}
+        onClose={() => setShowSendZaloCatalog(false)}
+        dsSanPham={dsDongBo}
+        dsMauDangSanXuat={dsMauDangSanXuat}
+        tonKho={tonKho}
+        defaultBrand={
+          filterThuongHieu === "Man PJ"
+            ? "MAN PJ"
+            : filterThuongHieu === "Polomimin"
+              ? "POLOMIMIN"
+              : "ALL"
+        }
+      />
 
       {/* CUSTOMER (B2C) MODALS */}
       {showCustomerAddToCart && (
