@@ -30,6 +30,7 @@ import {
   getMayComponent,
   isInTheuStage,
   isMayStage,
+  resolvePlanSizeRowsForColor,
   type BoComponentTarget,
 } from "./production-stage-order";
 import { buildOutsourceQrUrl, renderQrSvgMarkup } from "./qr-gia-cong";
@@ -180,7 +181,7 @@ function resolveSizeList(lc: PrintLenhCatInput, dsMau: MauVai[]): string[] {
     (m.phanBoSize || []).forEach((p) => {
       if (p.size) sizeSet.add(p.size);
     });
-    (m.phanBoSizeQuan || []).forEach((p) => {
+    resolvePlanSizeRowsForColor(m, true).forEach((p) => {
       if (p.size) sizeSet.add(p.size);
     });
   });
@@ -306,7 +307,7 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
 
     const mauItems = dsMau.map((m, idx) => {
       const useQuanOnly = isBo && componentScope === "quan";
-      const sizeSource = useQuanOnly && m.phanBoSizeQuan?.length ? m.phanBoSizeQuan : m.phanBoSize || [];
+      const sizeSource = resolvePlanSizeRowsForColor(m, useQuanOnly);
       const sizeCells = sizeList.map((sz) => ({
         size: sz,
         sl: sizeSource.find((x) => x.size === sz)?.sl || 0,

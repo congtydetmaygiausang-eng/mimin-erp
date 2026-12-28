@@ -13,6 +13,7 @@
 // =================================================================
 
 import { LOAI_SP_LABELS, type LenhCat, type LoaiSP, type MauVai } from "./data/lenh-cat-store";
+import { resolvePlanSizeRowsForColor } from "./production-stage-order";
 
 export interface PhieuKiemDemPrintOptions {
   tenCongTy?: string;
@@ -162,8 +163,8 @@ export function generatePhieuKiemDemA4HTML(
     (m.phanBoSize || []).forEach((pb) => {
       if (pb.size) sizeSet.add(normalizeSizeName(pb.size));
     });
-    if (isBo && m.phanBoSizeQuan) {
-      m.phanBoSizeQuan.forEach((pb) => {
+    if (isBo) {
+      resolvePlanSizeRowsForColor(m, true).forEach((pb) => {
         if (pb.size) sizeSet.add(normalizeSizeName(pb.size));
       });
     }
@@ -341,7 +342,7 @@ export function generatePhieuKiemDemA4HTML(
     const stt = idx + 1;
     const swatch = getColorSwatch(mau.ten);
     const sizeMapQuan: Record<string, number> = {};
-    const phanBoQuan = mau.phanBoSizeQuan || mau.phanBoSize || [];
+    const phanBoQuan = resolvePlanSizeRowsForColor(mau, true);
     phanBoQuan.forEach((pb) => {
       const sz = normalizeSizeName(pb.size);
       sizeMapQuan[sz] = pb.sl || 0;

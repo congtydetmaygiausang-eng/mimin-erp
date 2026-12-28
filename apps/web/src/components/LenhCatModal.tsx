@@ -62,7 +62,7 @@ import {
   readLocalSanLuongTargets,
   subscribeSanLuongTargetsSync,
 } from "@/app/(main)/to-may-work/san-luong-targets";
-import { getInTheuTarget } from "@/lib/production-stage-order";
+import { getInTheuTarget, resolvePlanSizeRowsForColor } from "@/lib/production-stage-order";
 import { isInTheuStageEntry } from "@/lib/in-theu-display";
 import { AIMockupModal } from "@/components/AIMockupModal";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
@@ -1708,7 +1708,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             size: found.sizes[i] || `Size ${i + 1}`,
             sl: baseQty * r,
           }));
-          return { ...mau, phanBoSize: newPhanBo };
+          return isBoProduct(loaiSP)
+            ? { ...mau, phanBoSize: newPhanBo, phanBoSizeQuan: newPhanBo.map(s => ({ ...s })) }
+            : { ...mau, phanBoSize: newPhanBo };
         });
       });
     }
@@ -1838,14 +1840,26 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         const isSame = mau.phanBoSize && 
           mau.phanBoSize.length === newPhanBo.length && 
           mau.phanBoSize.every((p, idx) => p.sl === newPhanBo[idx].sl && p.size === newPhanBo[idx].size);
-        if (!isSame) changed = true;
+        const isBoOrder = isBoProduct(loaiSP);
+        const quanSum = (mau.phanBoSizeQuan || []).reduce((s, x) => s + (Number(x?.sl) || 0), 0);
+        const keepCustomCutQuan = Boolean(mau.slThucTe && mau.slThucTe > 0 && quanSum === mau.slThucTe);
+        const isQuanSame = !isBoOrder || keepCustomCutQuan || (
+          mau.phanBoSizeQuan &&
+          mau.phanBoSizeQuan.length === newPhanBo.length &&
+          mau.phanBoSizeQuan.every((p, idx) => p.sl === newPhanBo[idx].sl && p.size === newPhanBo[idx].size)
+        );
+        if (!isSame || !isQuanSame) changed = true;
 
-        return { ...mau, phanBoSize: newPhanBo };
+        return {
+          ...mau,
+          phanBoSize: newPhanBo,
+          ...(isBoOrder && !keepCustomCutQuan ? { phanBoSizeQuan: newPhanBo.map(s => ({ ...s })) } : {}),
+        };
       });
       
       return changed ? next : prev;
     });
-  }, [tiLeSize, currentPreset, allRatioPresets, dsMau]);
+  }, [tiLeSize, currentPreset, allRatioPresets, dsMau, loaiSP]);
 
   // ============ Định mức áo/quần tự tính từ sơ đồ (PLT) ============
   // Công thức (a Sang chốt): Định mức (kg/SP) = Chiều dài sơ đồ (cm) ÷ 190 (cm/kg) ÷ Tổng SP trong 1 sơ đồ
@@ -3202,7 +3216,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         donGiaVai: (m.donGiaVai && m.donGiaVai > 0) ? m.donGiaVai : (vAo?.donGia || 0),
         donGiaVaiQuan: (m.donGiaVaiQuan && m.donGiaVaiQuan > 0) ? m.donGiaVaiQuan : (vQuan?.donGia || 0),
         dinhMucQuan: (m.dinhMucQuan && m.dinhMucQuan > 0) ? m.dinhMucQuan : (isBo ? 0.18 : 0),
-        phanBoSizeQuan: (m.phanBoSizeQuan && m.phanBoSizeQuan.length > 0) ? m.phanBoSizeQuan : (isBo ? (m.phanBoSize || []).map(s => ({ ...s })) : undefined),
+        phanBoSizeQuan: isBo ? resolvePlanSizeRowsForColor(m, true).map(s => ({ ...s })) : undefined,
       };
     });
 

@@ -107,6 +107,42 @@ export function getUiComponent(stage?: StageIdentity | null): BoComponentTarget 
   return "bo";
 }
 
+export function resolvePlanSizeRowsForColor(
+  mau: Pick<MauVai, "slDuKien" | "slThucTe" | "phanBoSize" | "phanBoSizeQuan">,
+  isQuan: boolean
+): { size: string; sl: number }[] {
+  const aoSizes = Array.isArray(mau.phanBoSize) ? mau.phanBoSize : [];
+  if (!isQuan) return aoSizes;
+  const quanSizes = Array.isArray(mau.phanBoSizeQuan) ? mau.phanBoSizeQuan : [];
+  if (quanSizes.length === 0) return aoSizes;
+  if (aoSizes.length === 0) return quanSizes;
+
+  const sumSizes = (rows: { size: string; sl: number }[]) =>
+    rows.reduce((sum, row) => sum + (Number(row?.sl) || 0), 0);
+
+  const expectedQty =
+    Number(mau.slThucTe) > 0
+      ? Number(mau.slThucTe)
+      : Number(mau.slDuKien) > 0
+        ? Number(mau.slDuKien)
+        : 0;
+  if (expectedQty <= 0) return quanSizes;
+
+  const aoSum = sumSizes(aoSizes);
+  const quanSum = sumSizes(quanSizes);
+  if (quanSum !== expectedQty && aoSum === expectedQty) {
+    return aoSizes;
+  }
+  if (
+    quanSum !== expectedQty &&
+    aoSum > 0 &&
+    Math.abs(aoSum - expectedQty) < Math.abs(quanSum - expectedQty)
+  ) {
+    return aoSizes;
+  }
+  return quanSizes;
+}
+
 export function productionStageRank(stage: StageIdentity): number {
   // Names also identify assignments whose IDs are generated rather than stage codes.
   if (isCuttingStage(stage)) return 0;

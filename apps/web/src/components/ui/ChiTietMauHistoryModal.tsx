@@ -5,7 +5,7 @@ import { Lock, X, CheckCircle2, AlertTriangle, Save, Clock, ArrowRight } from "l
 import { toast } from "sonner";
 import type { LenhCat, MauVai, CongDoanItem } from "@/lib/data/lenh-cat-store";
 import { TRANG_THAI_CD_LABELS } from "@/lib/data/lenh-cat-store";
-import { isInTheuStage, productionStageRank, previousProductionStages } from "@/lib/production-stage-order";
+import { isInTheuStage, productionStageRank, previousProductionStages, resolvePlanSizeRowsForColor } from "@/lib/production-stage-order";
 import { buildInTheuInitialInputsFromCut, findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 import {
   buildDownstreamInitialInputsFromPrereq,
@@ -104,8 +104,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
 
         const myIdx = sortedPCs.findIndex(p => p.id === pc.id);
         const isQuan = stageRank <= 5 && (pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần"));
-        let template = (isQuan ? mau.phanBoSizeQuan : mau.phanBoSize);
-        if (!template || template.length === 0) template = mau.phanBoSize || [];
+        let template = resolvePlanSizeRowsForColor(mau, isQuan);
         if (template.length === 0 && myIdx > 0) {
           for (let i = myIdx - 1; i >= 0; i--) {
             const pSizes = mau.tyLeSizeChiTiet?.[sortedPCs[i].id];
@@ -950,7 +949,7 @@ export function ChiTietMauHistoryModal({ isOpen, onClose, lc, mau, mauIndex, cur
                               type="button"
                               disabled={saving}
                               onClick={() => {
-                                const planList = (isQuan && mau.phanBoSizeQuan?.length ? mau.phanBoSizeQuan : mau.phanBoSize) || [];
+                                const planList = resolvePlanSizeRowsForColor(mau, isQuan);
                                 const planSum = tongSizes(planList);
                                 if (planSum <= 0) {
                                   toast.warning("Màu này trong Lệnh cắt chưa có số lượng theo size.");
