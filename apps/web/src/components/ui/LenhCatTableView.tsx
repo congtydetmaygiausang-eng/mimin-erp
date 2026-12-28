@@ -860,9 +860,9 @@ export function LenhCatListView({
   );
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full max-w-full">
+    <div className="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden w-full max-w-full">
       {/* ===== MOBILE COMPACT LIST VIEW (< md) ===== */}
-      <div className="block md:hidden divide-y divide-slate-100">
+      <div className="block md:hidden divide-y-2 divide-slate-300">
         {list.length === 0 ? (
           <div className="py-12 text-center text-slate-400 p-4">
             <Package className="w-10 h-10 mx-auto mb-2 opacity-30" />
@@ -900,8 +900,16 @@ export function LenhCatListView({
                 <div
                   key={lc.id}
                   id={`lenh-cat-mobile-${lc.id}`}
-                  className={`p-2.5 sm:p-3 space-y-2 transition-colors ${
-                    highlightedId === lc.id ? "ring-2 ring-teal-500 bg-teal-50/40" : isSelected ? "bg-teal-50/50" : "bg-white"
+                  className={`p-2.5 sm:p-3 space-y-2 transition-colors border-l-4 ${
+                    index % 2 === 1 ? "border-l-indigo-400" : "border-l-teal-500"
+                  } ${
+                    highlightedId === lc.id
+                      ? "ring-2 ring-teal-500 bg-teal-50/40"
+                      : isSelected
+                      ? "bg-teal-50/50"
+                      : index % 2 === 1
+                      ? "bg-slate-100/60"
+                      : "bg-white"
                   }`}
                 >
                   {/* Row 1: Checkbox + STT + Mã LC + Mã SP + Thương hiệu + Trạng thái chuẩn LC */}
@@ -1225,8 +1233,16 @@ export function LenhCatListView({
               <div
                 key={lc.id}
                 id={`lenh-cat-mobile-${lc.id}`}
-                className={`p-3 space-y-2.5 transition-colors ${
-                  highlightedId === lc.id ? "ring-2 ring-teal-500 bg-teal-50/40" : isSelected ? "bg-teal-50/50" : "bg-white"
+                className={`p-3 space-y-2.5 transition-colors border-l-4 ${
+                  index % 2 === 1 ? "border-l-indigo-400" : "border-l-teal-500"
+                } ${
+                  highlightedId === lc.id
+                    ? "ring-2 ring-teal-500 bg-teal-50/40"
+                    : isSelected
+                    ? "bg-teal-50/50"
+                    : index % 2 === 1
+                    ? "bg-slate-100/60"
+                    : "bg-white"
                 }`}
               >
                 {/* Row 1: Checkbox + STT + Mã LC + Cột Mã SP riêng + Loại SP riêng + Trạng Thái */}
@@ -1656,7 +1672,7 @@ export function LenhCatListView({
             ))}
           </colgroup>
           <thead>
-            <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
+            <tr className="bg-slate-100/95 border-b-2 border-slate-300 text-[11px] font-bold uppercase text-slate-600 tracking-wider">
               {selectable && (
                 <th className="py-3 px-2 text-center">
                   <input
@@ -1708,7 +1724,7 @@ export function LenhCatListView({
               )}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody className="bg-white">
             {list.length === 0 ? (
               <tr>
                 <td colSpan={colCount} className="py-16 text-center text-slate-400">
@@ -2104,24 +2120,27 @@ export function LenhCatListView({
                 };
 
                 const isSelected = selectable && selectedIds!.has(lc.id);
+                const isOddOrder = index % 2 === 1;
+                const orderTopBorderClass = index > 0 ? "border-t-2 border-slate-300" : "";
+                const orderAccentBorderClass = `border-l-[3px] ${isOddOrder ? "border-l-indigo-400" : "border-l-teal-500"}`;
+                const orderRowBgClass =
+                  highlightedId === lc.id
+                    ? "bg-teal-50/70 ring-2 ring-inset ring-teal-500"
+                    : isSelected
+                    ? "bg-teal-50/50"
+                    : isExpanded
+                    ? "bg-teal-50/25"
+                    : isOddOrder
+                    ? "bg-slate-100/65"
+                    : "bg-white";
                 return (
                   <React.Fragment key={lc.id}>
                     <tr
                       id={`lenh-cat-row-${lc.id}`}
-                      className={`hover:bg-teal-50/25 transition-colors ${
-                        highlightedId === lc.id
-                          ? "bg-teal-50/60 ring-2 ring-inset ring-teal-500"
-                          : isSelected
-                          ? "bg-teal-50/45"
-                          : isExpanded
-                          ? "bg-teal-50/20"
-                          : boCards
-                          ? "bg-amber-50/20"
-                          : ""
-                      }`}
+                      className={`hover:bg-teal-50/35 transition-colors ${orderTopBorderClass} ${orderRowBgClass}`}
                     >
                       {selectable && (
-                        <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-center align-middle">
+                        <td rowSpan={sharedRowSpan} className={`py-2.5 px-2 text-center align-middle ${orderAccentBorderClass}`}>
                           <input
                             type="checkbox"
                             checked={isSelected}
@@ -2132,7 +2151,7 @@ export function LenhCatListView({
                         </td>
                       )}
                       {/* # STT */}
-                      <td rowSpan={sharedRowSpan} className="py-2.5 px-2 text-center font-bold text-slate-400 text-xs font-mono align-middle">
+                      <td rowSpan={sharedRowSpan} className={`py-2.5 px-2 text-center font-bold text-slate-500 text-xs font-mono align-middle ${!selectable ? orderAccentBorderClass : ""}`}>
                         {index + 1}
                       </td>
 
@@ -2945,12 +2964,10 @@ export function LenhCatListView({
                       )}
                     </tr>
 
-                    {/* HÀNG 2 CHO HÀNG BỘ: Thẻ ÁO tách riêng với Thẻ QUẦN */}
+                    {/* HÀNG 2 CHO HÀNG BỘ: Thẻ ÁO tách riêng với Thẻ QUẦN (cùng nền lệnh, ngăn cách nét đứt bên trong) */}
                     {boCards && (
                       <tr
-                        className={`hover:bg-sky-50/40 transition-colors border-t border-dashed border-slate-200 ${
-                          isSelected ? "bg-teal-50/35" : isExpanded ? "bg-sky-50/30" : "bg-sky-50/20"
-                        }`}
+                        className={`hover:bg-teal-50/35 transition-colors border-t border-dashed border-slate-300 ${orderRowBgClass}`}
                       >
                         {renderBoBranchCells(boCards[1])}
                       </tr>
@@ -2958,7 +2975,7 @@ export function LenhCatListView({
 
                     {/* DÒNG MỞ RỘNG (EXPANDED ROW) */}
                     {isExpanded && (
-                      <tr className="bg-slate-50/70 border-b border-slate-200">
+                      <tr className={`bg-slate-50/90 border-t border-dashed border-slate-300 ${orderAccentBorderClass}`}>
                         <td colSpan={colCount} className="p-4">
                           <div className="space-y-3.5">
                             {!hideExpandedColorSummary && (
@@ -3108,7 +3125,7 @@ export function LenhCatListView({
 
                     {/* KHUNG BÌNH LUẬN & TAG @ NHÂN SỰ (BẤM "BÌNH LUẬN (X)" ĐỂ MỞ GỌN DƯỚI LỆNH) */}
                     {isCommentOpen && (
-                      <tr className="bg-teal-50/25 border-b border-teal-200/70">
+                      <tr className={`bg-teal-50/30 border-t border-dashed border-teal-200 ${orderAccentBorderClass}`}>
                         <td colSpan={colCount} className="px-4 py-3">
                           <div className="sticky left-3 w-full max-w-[min(960px,calc(100vw-250px))]">
                             <LenhCatCommentPanel
