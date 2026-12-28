@@ -255,8 +255,9 @@ export function generatePhieuLenhCatA4HTML(
     .filter((x): x is { ten: string; sdt: string } => Boolean(x))
     .filter((item, index, arr) => arr.findIndex((o) => o.ten === item.ten && o.sdt === item.sdt) === index);
 
-  // Kích thước swatch / ảnh màu lớn (76px cho <=4 màu, 64px cho 5 màu, 52px cho >=6 màu để vừa khít 1 trang A4)
-  const swatchSize = dsMau.length <= 4 ? 76 : (dsMau.length === 5 ? 64 : 52);
+  // Kích thước swatch / ảnh màu lớn tự động co giãn để vừa khít 100% 1 trang A4 (kể cả khi có 6-8 màu)
+  const swatchSize = dsMau.length <= 4 ? 72 : (dsMau.length === 5 ? 60 : (dsMau.length === 6 ? 48 : 40));
+  const photoBoxHeight = dsMau.length <= 4 ? 266 : (dsMau.length === 5 ? 246 : (dsMau.length === 6 ? 216 : 190));
 
   // Tính tổng theo từng cột size
   const totalPerSize: Record<string, number> = {};
@@ -302,37 +303,41 @@ export function generatePhieuLenhCatA4HTML(
 
     return `
       <tr class="${bgRow}">
-        <td class="text-center font-mono font-bold" style="font-size: 12px;">${stt}</td>
-        <td style="padding: 5px 8px;">
-          <div style="display: flex; align-items: center; gap: 10px;">
+        <td class="text-center font-mono font-bold" style="font-size: 11.5px; color: #475569;">${stt}</td>
+        <td style="padding: 4.5px 7px;">
+          <div style="display: flex; align-items: center; gap: 9px;">
             ${hasRealImg ? `
-              <img src="${m.img}" style="width: ${swatchSize}px; height: ${swatchSize}px; object-fit: cover; object-position: center 18%; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #ffffff; flex-shrink: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08);" alt="${tenMauChinh}" />
+              <div style="width: ${swatchSize}px; height: ${swatchSize}px; border-radius: 7px; border: 1.5px solid #cbd5e1; background: #ffffff; padding: 1.5px; flex-shrink: 0; box-shadow: 0 1px 3px rgba(15,23,42,0.1); overflow: hidden;">
+                <img src="${m.img}" style="width: 100%; height: 100%; object-fit: cover; object-position: center 16%; border-radius: 5px; display: block;" alt="${tenMauChinh}" />
+              </div>
             ` : `
-              <div style="width: ${swatchSize}px; height: ${swatchSize}px; border-radius: 6px; border: 2px solid ${swatch.border}; background: ${swatch.hex}; box-shadow: inset 0 0 10px rgba(0,0,0,0.32), 0 2px 4px rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 900; color: ${swatch.text}; flex-shrink: 0; letter-spacing: 0.3px; text-transform: uppercase;">
+              <div style="width: ${swatchSize}px; height: ${swatchSize}px; border-radius: 7px; border: 2px solid ${swatch.border}; background: ${swatch.hex}; box-shadow: inset 0 0 10px rgba(0,0,0,0.28), 0 1px 3px rgba(15,23,42,0.12); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: ${swatch.text}; flex-shrink: 0; letter-spacing: 0.3px; text-transform: uppercase;">
                 ${swatch.short}
               </div>
             `}
             <div style="min-width: 0;">
-              <div class="font-bold text-slate-900" style="font-size: 13.5px; line-height: 1.25;">${tenMauChinh}</div>
-              ${m.maSKU ? `<div style="font-size: 11px; color: #475569; font-family: monospace; font-weight: 700; margin-top: 2px;">${m.maSKU}</div>` : ""}
+              <div class="font-bold text-slate-900" style="font-size: 13px; line-height: 1.25;">${tenMauChinh}</div>
+              ${m.maSKU ? `<div style="display: inline-block; font-size: 10px; color: #334155; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, monospace; font-weight: 700; margin-top: 3px;">${m.maSKU}</div>` : ""}
             </div>
           </div>
         </td>
-        <td style="padding: 5px 8px;">
+        <td style="padding: 4.5px 7px;">
           <div style="display: flex; align-items: center; gap: 6px;">
             ${m.imgQuan && !m.imgQuan.includes("Phieu_Giao_Nhan") ? `
-              <img src="${m.imgQuan}" style="width: 44px; height: 44px; object-fit: cover; object-position: center 18%; border-radius: 4px; border: 1.5px solid #cbd5e1; background: #ffffff; flex-shrink: 0;" alt="Quần" />
+              <div style="width: 44px; height: 44px; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #ffffff; padding: 1.5px; flex-shrink: 0; overflow: hidden; box-shadow: 0 1px 2px rgba(15,23,42,0.08);">
+                <img src="${m.imgQuan}" style="width: 100%; height: 100%; object-fit: cover; object-position: center 16%; border-radius: 4px; display: block;" alt="Quần" />
+              </div>
             ` : ""}
-            <span class="text-slate-800 font-bold" style="font-size: 12px;">${mauQuan}</span>
+            <span class="text-slate-800 font-bold" style="font-size: 11.5px;">${mauQuan}</span>
           </div>
         </td>
-        <td class="text-slate-800 font-semibold" style="font-size: 11.5px;">${boDay}</td>
-        <td class="text-center font-mono font-bold" style="font-size: 12.5px;">${soLopUocTinh || ""}</td>
+        <td class="text-slate-800 font-semibold" style="font-size: 11px;">${boDay}</td>
+        <td class="text-center font-mono font-bold" style="font-size: 12px; color: #0f172a;">${soLopUocTinh || ""}</td>
         ${sizeCells}
-        <td class="text-center font-black bg-amber-50 text-slate-900" style="font-size: 14px;">${rowActual}</td>
-        <td class="text-center font-mono font-semibold" style="font-size: 11.5px;">${soMetUocTinh || ""}</td>
-        <td class="text-center font-mono font-semibold" style="font-size: 11.5px;">${soCayUocTinh || ""}</td>
-        <td class="text-center font-bold text-slate-800" style="font-size: 12.5px;">${m.slDuKien || rowActual}</td>
+        <td class="text-center font-black bg-amber-50 text-slate-900" style="font-size: 13.5px; color: #92400e;">${rowActual}</td>
+        <td class="text-center font-mono font-semibold" style="font-size: 11px; color: #334155;">${soMetUocTinh || ""}</td>
+        <td class="text-center font-mono font-semibold" style="font-size: 11px; color: #334155;">${soCayUocTinh || ""}</td>
+        <td class="text-center font-bold text-slate-800" style="font-size: 12px;">${m.slDuKien || rowActual}</td>
       </tr>
     `;
   }).join("");
@@ -366,11 +371,11 @@ export function generatePhieuLenhCatA4HTML(
     html, body {
       margin: 0;
       padding: 0;
-      font-family: Arial, "Helvetica Neue", Helvetica, "Segoe UI", Roboto, sans-serif;
+      font-family: "Segoe UI", Roboto, Arial, "Helvetica Neue", Helvetica, sans-serif;
       font-size: 11px;
       line-height: 1.25;
       color: #0f172a;
-      background: #f1f5f9;
+      background: #e2e8f0;
       height: 100%;
     }
 
@@ -382,8 +387,9 @@ export function generatePhieuLenhCatA4HTML(
       margin: 8px auto;
       background: #ffffff;
       padding: 0;
-      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
-      border: 1.5px solid #0f172a;
+      box-shadow: 0 10px 30px rgba(6, 46, 34, 0.18);
+      border: 1.5px solid #062e22;
+      border-radius: 4px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -399,38 +405,41 @@ export function generatePhieuLenhCatA4HTML(
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      background: #0f172a;
+      background: linear-gradient(135deg, #062e22 0%, #0a4f3c 100%);
       color: #ffffff;
-      padding: 7px 16px;
-      border-radius: 8px;
+      padding: 8px 16px;
+      border-radius: 10px;
       margin: 6px auto;
       max-width: 198mm;
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 6px 18px rgba(6, 46, 34, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.14);
     }
     .btn-print {
-      background: #2563eb;
-      color: #ffffff;
+      background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+      color: #062e22;
       border: none;
       padding: 7px 16px;
-      border-radius: 6px;
-      font-weight: bold;
-      font-size: 13px;
+      border-radius: 7px;
+      font-weight: 800;
+      font-size: 12.5px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
     }
-    .btn-print:hover { background: #1d4ed8; }
+    .btn-print:hover { filter: brightness(1.06); }
     .btn-close {
-      background: #475569;
+      background: rgba(255, 255, 255, 0.14);
       color: #ffffff;
-      border: none;
+      border: 1px solid rgba(255, 255, 255, 0.22);
       padding: 7px 14px;
-      border-radius: 6px;
-      font-size: 13px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
       cursor: pointer;
     }
-    .btn-close:hover { background: #334155; }
+    .btn-close:hover { background: rgba(255, 255, 255, 0.22); }
 
     /* ================= CÁC PHẦN TỬ BẢNG & LƯỚI ================= */
     .a4-main-content {
@@ -440,69 +449,178 @@ export function generatePhieuLenhCatA4HTML(
       justify-content: space-between;
     }
 
+    .top-header-wrap {
+      display: flex;
+      align-items: stretch;
+      border-bottom: 2.5px solid #d97706;
+      background: #ffffff;
+    }
+    .top-header-left {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
     .banner-header {
-      background: #102a45;
+      background: linear-gradient(135deg, #062e22 0%, #0a4f3c 65%, #0d5c46 100%);
       color: #ffffff;
-      text-align: center;
-      padding: 6px 10px;
+      padding: 7px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .banner-brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .banner-logo-wrap {
+      width: 36px;
+      height: 36px;
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 3px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+    }
+    .banner-logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .banner-title {
       font-size: 16px;
       font-weight: 900;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.6px;
       text-transform: uppercase;
-      border-bottom: 2px solid #0a1b2d;
+      line-height: 1.15;
+      color: #ffffff;
+    }
+    .banner-brand-pill {
+      display: inline-block;
+      margin-top: 2px;
+      font-size: 9.5px;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      color: #fde68a;
+    }
+    .banner-code-badge {
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(253, 230, 138, 0.45);
+      border-radius: 6px;
+      padding: 4px 9px;
+      text-align: right;
+      flex-shrink: 0;
+    }
+    .banner-code-label {
+      font-size: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #a7f3d0;
+      font-weight: 700;
+    }
+    .banner-code-val {
+      font-size: 12.5px;
+      font-weight: 900;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: #fef3c7;
+      line-height: 1.2;
     }
 
     /* Phần thông tin công ty lớn hơn, bố cục xuống dòng rõ ràng */
     .company-banner {
       background: #f8fafc;
-      border-bottom: 2px solid #102a45;
-      padding: 6px 12px;
-      text-align: center;
+      padding: 5px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
     }
     .company-name {
-      font-size: 15px;
+      font-size: 13.5px;
       font-weight: 900;
-      color: #102a45;
-      letter-spacing: 0.6px;
+      color: #062e22;
+      letter-spacing: 0.4px;
       text-transform: uppercase;
-      margin-bottom: 3px;
+      margin-bottom: 2px;
     }
     .company-sub {
-      font-size: 11.5px;
+      font-size: 10.5px;
       color: #334155;
       display: flex;
       align-items: center;
-      justify-content: center;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 6px;
     }
     .company-sep {
-      color: #94a3b8;
+      color: #cbd5e1;
       font-weight: bold;
     }
 
+    .qr-header-box {
+      flex: 0 0 92px;
+      width: 92px;
+      background: #ffffff;
+      border-left: 1.5px solid #cbd5e1;
+      padding: 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .qr-header-label {
+      font-size: 7.5px;
+      font-weight: 900;
+      color: #062e22;
+      letter-spacing: 0.3px;
+      margin-top: 2px;
+      font-family: ui-monospace, monospace;
+      text-align: center;
+      line-height: 1.1;
+    }
+
     .section-title {
-      background: #1b365d;
+      background: linear-gradient(90deg, #064e3b 0%, #0a5c46 100%);
       color: #ffffff;
-      padding: 3.5px 10px;
-      font-size: 11.5px;
+      padding: 4px 10px;
+      font-size: 11px;
       font-weight: 800;
       text-transform: uppercase;
-      letter-spacing: 0.4px;
+      letter-spacing: 0.45px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sec-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: #f59e0b;
+      color: #062e22;
+      font-weight: 900;
+      font-size: 9.5px;
+      border-radius: 3px;
+      padding: 1px 5px;
+      line-height: 1.1;
     }
 
     .section-title-sub {
-      background: #fef3c7;
-      border: 1px solid #64748b;
-      border-top: none;
-      border-bottom: none;
-      padding: 3.5px 10px;
+      background: linear-gradient(90deg, #fef3c7 0%, #fffbeb 100%);
+      border-top: 1.5px solid #d97706;
+      border-bottom: 1px solid #cbd5e1;
+      padding: 4px 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 800;
-      color: #1e293b;
+      color: #062e22;
     }
 
     table.excel-table {
@@ -511,24 +629,25 @@ export function generatePhieuLenhCatA4HTML(
       table-layout: auto;
     }
     table.excel-table th, table.excel-table td {
-      border: 1px solid #64748b;
+      border: 1px solid #cbd5e1;
       padding: 3.5px 6px;
       vertical-align: middle;
       font-size: 11px;
       line-height: 1.25;
     }
     table.excel-table th {
-      background: #1b365d;
+      background: #064e3b;
       color: #ffffff;
       font-weight: 800;
       text-align: center;
+      border-color: #0a5c46;
     }
     table.excel-table td.label-cell {
       background: #f1f5f9;
       font-weight: 800;
-      color: #1e293b;
+      color: #334155;
       width: 105px;
-      font-size: 11px;
+      font-size: 10.5px;
     }
 
     .text-center { text-align: center; }
@@ -538,123 +657,185 @@ export function generatePhieuLenhCatA4HTML(
     .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
     .bg-white { background: #ffffff; }
     .bg-slate-50 { background: #f8fafc; }
-    .bg-amber-50 { background: #fefce8; }
+    .bg-amber-50 { background: #fffbeb; }
     .bg-emerald-50 { background: #ecfdf5; }
     .text-emerald-700 { color: #047857; }
 
-    /* Khối Section 2: Bảng quy trình gia công + HÌNH ẢNH MẪU SẢN PHẨM FULL Ô */
+    /* Khối Section 2: Bảng quy trình gia công + HÌNH ẢNH MẪU SẢN PHẨM STUDIO SẮC NÉT */
     .section-two-container {
       display: flex;
       align-items: stretch;
       width: 100%;
-      border-bottom: 1.5px solid #64748b;
+      border-bottom: 1.5px solid #cbd5e1;
     }
     .section-two-left {
-      flex: 0 0 ${pantsImg ? 50 : 60}%;
-      width: ${pantsImg ? 50 : 60}%;
-      border-right: 1.5px solid #64748b;
+      flex: 0 0 ${pantsImg ? 50 : 58}%;
+      width: ${pantsImg ? 50 : 58}%;
+      border-right: 1.5px solid #cbd5e1;
       display: flex;
       flex-direction: column;
     }
     .section-two-right {
-      flex: 0 0 ${pantsImg ? 50 : 40}%;
-      width: ${pantsImg ? 50 : 40}%;
+      flex: 0 0 ${pantsImg ? 50 : 42}%;
+      width: ${pantsImg ? 50 : 42}%;
       display: flex;
       flex-direction: column;
-      background: #ffffff;
+      background: #f8fafc;
     }
 
+    .photo-header-bar {
+      background: #062e22;
+      color: #fef3c7;
+      text-align: center;
+      font-weight: 800;
+      font-size: 10.5px;
+      padding: 4px 8px;
+      letter-spacing: 0.4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
     .product-img-box {
       flex: 1 1 auto;
       display: flex;
       align-items: stretch;
       justify-content: stretch;
-      padding: 0;
-      background: #ffffff;
+      padding: 6px;
+      gap: 6px;
+      background: #f1f5f9;
       overflow: hidden;
       width: 100%;
-      height: ${dsMau.length <= 5 ? 274 : 238}px;
-      min-height: ${dsMau.length <= 5 ? 255 : 225}px;
-      max-height: ${dsMau.length <= 5 ? 274 : 238}px;
+      height: ${photoBoxHeight}px;
+      min-height: ${Math.max(175, photoBoxHeight - 16)}px;
+      max-height: ${photoBoxHeight}px;
     }
-    .product-img {
+    .product-photo-card {
       flex: 1 1 0;
       min-width: 0;
+      height: 100%;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+    }
+    .product-img {
       width: 100%;
       height: 100%;
       max-width: 100%;
-      max-height: ${dsMau.length <= 5 ? 274 : 238}px;
-      object-fit: cover;
-      object-position: center 15%;
-      border-radius: 0;
+      max-height: 100%;
+      object-fit: contain;
+      object-position: center center;
+      border-radius: 5px;
       background: #ffffff;
       display: block;
+    }
+    .photo-caption-pill {
+      position: absolute;
+      left: 6px;
+      bottom: 6px;
+      background: rgba(6, 46, 34, 0.86);
+      color: #ffffff;
+      font-size: 8.5px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
     }
 
     /* Khối Ghi chú & Xác nhận bàn giao ngay trên chữ ký */
     .notes-box {
-      border-top: 1.5px solid #64748b;
+      border-top: 1.5px solid #cbd5e1;
       background: #fffbeb;
-      padding: 6px 10px 7px 10px;
-      font-size: 11px;
-      line-height: 1.4;
+      padding: 5px 10px 6px 10px;
+      font-size: 10.5px;
+      line-height: 1.38;
       color: #1e293b;
     }
     .notes-box-title {
       font-weight: 800;
       text-transform: uppercase;
-      color: #0f172a;
-      font-size: 10.5px;
-      letter-spacing: 0.3px;
-      margin-bottom: 3px;
+      color: #92400e;
+      font-size: 10px;
+      letter-spacing: 0.35px;
+      margin-bottom: 2px;
     }
     .notes-hand-line {
-      border-bottom: 1px dashed #94a3b8;
-      height: 16px;
+      border-bottom: 1px dashed #cbd5e1;
+      height: 15px;
       margin-top: 2px;
+    }
+
+    .contacts-strip {
+      padding: 4px 10px;
+      border-top: 1px solid #cbd5e1;
+      background: #f8fafc;
+      font-size: 10.5px;
+      line-height: 1.4;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+    }
+    .contact-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
     }
 
     /* Footer chữ ký 4 bên ghim sát đáy */
     .sign-table {
       width: 100%;
       border-collapse: collapse;
-      border-top: 2px solid #0f172a;
+      border-top: 2px solid #062e22;
       margin-top: auto;
     }
     .sign-table td {
-      border: 1px solid #94a3b8;
+      border: 1px solid #cbd5e1;
       width: 25%;
       text-align: center;
-      padding: 6px 6px 10px 6px;
-      font-size: 11px;
+      padding: 6px 6px 9px 6px;
+      font-size: 10.5px;
       font-weight: bold;
       vertical-align: top;
       background: #ffffff;
     }
     .sign-table td .sign-title {
       text-transform: uppercase;
-      color: #0f172a;
+      color: #062e22;
       margin-bottom: 2px;
-      font-size: 10.5px;
+      font-size: 10px;
+      letter-spacing: 0.3px;
     }
     .sign-table td .sign-sub {
       font-weight: normal;
       font-style: italic;
       color: #64748b;
-      font-size: 9.5px;
+      font-size: 9px;
     }
     .sign-table td .sign-name {
-      margin-top: 32px;
-      font-weight: bold;
-      color: #1e293b;
-      font-size: 11.5px;
+      margin-top: 30px;
+      font-weight: 800;
+      color: #0f172a;
+      font-size: 11px;
     }
     .sign-table td .sign-blank {
-      margin-top: 34px;
+      margin-top: 32px;
       color: #94a3b8;
       font-weight: normal;
       letter-spacing: 1px;
-      font-size: 10px;
+      font-size: 9.5px;
     }
 
     /* ================= PRINT MEDIA ================= */
@@ -675,7 +856,8 @@ export function generatePhieuLenhCatA4HTML(
         height: 286mm !important;
         max-height: 286mm !important;
         box-shadow: none !important;
-        border: 1.5px solid #0f172a !important;
+        border: 1.5px solid #062e22 !important;
+        border-radius: 0 !important;
         margin: 0 !important;
         padding: 0 !important;
         overflow: hidden !important;
@@ -706,13 +888,25 @@ export function generatePhieuLenhCatA4HTML(
   <!-- Trang giấy A4 Chuẩn Vừa Vặn 100% Đầy Khổ Giấy Không Tràn Trang -->
   <div class="a4-sheet">
     <div class="a4-main-content">
-      <!-- 1 & 2. Header Banner + QR định danh Lệnh Cắt -->
-      <div style="display:flex;align-items:stretch;border-bottom:2px solid #102a45;">
-        <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;">
-          <div class="banner-header" style="flex:1 1 auto;display:flex;align-items:center;justify-content:center;">
-            LỆNH CẮT SẢN XUẤT - ${opts.thuongHieu}
+      <!-- 1 & 2. Header Banner POLOMIMIN + QR định danh Lệnh Cắt -->
+      <div class="top-header-wrap">
+        <div class="top-header-left">
+          <div class="banner-header">
+            <div class="banner-brand-left">
+              <div class="banner-logo-wrap">
+                <img src="/logos/polomimin.png" alt="POLOMIMIN" onerror="this.style.display='none'" />
+              </div>
+              <div>
+                <div class="banner-title">PHIẾU LỆNH CẮT SẢN XUẤT</div>
+                <div class="banner-brand-pill">${opts.thuongHieu}</div>
+              </div>
+            </div>
+            <div class="banner-code-badge">
+              <div class="banner-code-label">Mã lệnh sản xuất</div>
+              <div class="banner-code-val">${maLenh}</div>
+            </div>
           </div>
-          <div class="company-banner" style="border-bottom:none;">
+          <div class="company-banner">
             <div class="company-name">${opts.tenCongTy}</div>
             <div class="company-sub">
               <span>Địa chỉ: <b>${opts.diaChi}</b></span>
@@ -723,72 +917,74 @@ export function generatePhieuLenhCatA4HTML(
             </div>
           </div>
         </div>
-        <div style="flex:0 0 88px;width:88px;background:#ffffff;border-left:2px solid #102a45;padding:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+        <div class="qr-header-box">
           ${lenhQrSvg}
-          <div style="font-size:7.5px;font-weight:900;color:#0f172a;letter-spacing:0.2px;margin-top:2px;font-family:monospace;text-align:center;line-height:1;">QUÉT QR LỆNH</div>
+          <div class="qr-header-label">QUÉT QR LỆNH</div>
         </div>
       </div>
 
       <!-- 3. Section 1: Thông tin chung & Kế hoạch (Dựa 100% từ Lệnh Cắt) -->
-      <div class="section-title">1. THÔNG TIN CHUNG & KẾ HOẠCH CẮT SẢN XUẤT</div>
+      <div class="section-title"><span class="sec-num">01</span><span>THÔNG TIN CHUNG &amp; KẾ HOẠCH CẮT SẢN XUẤT</span></div>
       <table class="excel-table">
         <tr>
           <td class="label-cell">Mã Lệnh Cắt</td>
-          <td class="font-bold font-mono" style="font-size: 13.5px; color: #b45309; background: #fefce8; width: 140px;">${maLenh}</td>
+          <td class="font-bold font-mono" style="font-size: 13px; color: #b45309; background: #fffbeb; width: 140px;">${maLenh}</td>
           <td class="label-cell" style="width: 80px;">Loại lệnh</td>
-          <td class="font-bold" style="font-size: 11.5px; width: 110px;">${loaiLenhText}</td>
+          <td class="font-bold" style="font-size: 11.5px; width: 110px;">
+            <span style="display: inline-block; padding: 1.5px 7px; border-radius: 4px; font-size: 10.5px; ${isHangDat ? "background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;" : "background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0;"}">${loaiLenhText}</span>
+          </td>
           <td class="label-cell" style="width: 85px;">Khách hàng</td>
           <td class="font-bold text-slate-900" style="font-size: 11.5px;">${khachHangText}</td>
         </tr>
         <tr>
           <td class="label-cell">Mã sản phẩm</td>
-          <td class="font-bold font-mono" style="font-size: 14px; color: #1e3a8a; background: #eff6ff;">${lc.maSP || "—"}</td>
+          <td class="font-bold font-mono" style="font-size: 13.5px; color: #064e3b; background: #ecfdf5;">${lc.maSP || "—"}</td>
           <td class="label-cell">Tên sản phẩm</td>
           <td colspan="3" class="font-bold" style="font-size: 13px; color: #0f172a;">${lc.tenSP || "—"}</td>
         </tr>
         <tr>
           <td class="label-cell">Loại SP</td>
-          <td class="font-bold" style="font-size: 12px;">${loaiSPText}</td>
+          <td class="font-bold" style="font-size: 11.5px;">${loaiSPText}</td>
           <td class="label-cell">Tổng SL dự kiến</td>
           <td class="font-black" style="font-size: 15px; color: #047857; background: #ecfdf5;">
-            ${tongSL} <span style="font-size: 11px; font-weight: normal;">${donViTinh}</span>
+            ${tongSL} <span style="font-size: 10.5px; font-weight: 700;">${donViTinh}</span>
           </td>
           <td class="label-cell">Tỉ lệ size</td>
-          <td class="font-bold font-mono" style="font-size: 13px; color: #4338ca; background: #eef2ff;">${tiLeDisplay}</td>
+          <td class="font-bold font-mono" style="font-size: 12.5px; color: #3730a3; background: #eef2ff;">${tiLeDisplay}</td>
         </tr>
         <tr>
           <td class="label-cell">Ngày bắt đầu</td>
           <td class="font-bold font-mono" style="font-size: 11.5px;">${ngayBatDauText}</td>
           <td class="label-cell">Hạn hoàn thành</td>
-          <td class="font-bold font-mono" style="font-size: 11.5px; color: #b91c1c;">${hanHoanThanhText}</td>
+          <td class="font-bold font-mono" style="font-size: 11.5px; color: #b91c1c; background: #fef2f2;">${hanHoanThanhText}</td>
           <td class="label-cell">Cơ cấu</td>
-          <td class="font-bold text-slate-800" style="font-size: 11.5px;">${coCauText}</td>
+          <td class="font-bold text-slate-800" style="font-size: 11px;">${coCauText}</td>
         </tr>
       </table>
 
       <!-- 4. Section 2: Quy trình gia công (Trái) & HÌNH ẢNH MẪU SẢN PHẨM LỚN (Phải) -->
       <!-- ĐÃ BỎ HOÀN TOÀN CỘT ĐƠN GIÁ THEO YÊU CẦU -->
-      <div class="section-title">2. QUY TRÌNH GIA CÔNG SẢN XUẤT & HÌNH ẢNH MẪU SẢN PHẨM</div>
+      <div class="section-title"><span class="sec-num">02</span><span>QUY TRÌNH GIA CÔNG SẢN XUẤT &amp; HÌNH ẢNH MẪU SẢN PHẨM</span></div>
       <div class="section-two-container">
         <!-- Cột Trái: Bảng quy trình gia công từ Lệnh Cắt (KHÔNG CÓ ĐƠN GIÁ) -->
         <div class="section-two-left">
           <table class="excel-table" style="border: none; height: 100%;">
             <thead>
               <tr>
-                <th style="width: 32px; font-size: 10.5px; padding: 4px 2px;">STT</th>
-                <th style="font-size: 10.5px; padding: 4px 6px;">CÔNG ĐOẠN</th>
-                <th style="font-size: 10.5px; padding: 4px 6px;">ĐƠN VỊ PHỤ TRÁCH / GIA CÔNG</th>
-                <th style="width: 95px; font-size: 10.5px; padding: 4px 2px;">HÌNH THỨC</th>
+                <th style="width: 30px; font-size: 10px; padding: 4px 2px;">STT</th>
+                <th style="font-size: 10px; padding: 4px 6px;">CÔNG ĐOẠN</th>
+                <th style="font-size: 10px; padding: 4px 6px;">ĐƠN VỊ PHỤ TRÁCH / GIA CÔNG</th>
+                <th style="width: 92px; font-size: 10px; padding: 4px 2px;">HÌNH THỨC</th>
               </tr>
             </thead>
             <tbody>
-              ${congDoanList.map(cd => `
-                <tr>
-                  <td class="text-center font-mono font-bold" style="font-size: 11px; padding: 4.5px 2px;">${cd.stt}</td>
-                  <td class="font-bold text-slate-900" style="font-size: 11px; padding: 4.5px 6px;">${cd.tenCongDoan}</td>
-                  <td class="text-slate-800 font-semibold" style="font-size: 11px; padding: 4.5px 6px;">${cd.nguoiTen}</td>
-                  <td class="text-center" style="font-size: 10px; padding: 4.5px 2px;">
-                    <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-weight: bold; font-size: 10px; ${cd.hinhThuc === "Gia công ngoài" ? "background: #fdf2f8; color: #be185d;" : "background: #eff6ff; color: #1d4ed8;"}">
+              ${congDoanList.map((cd, i) => `
+                <tr class="${i % 2 === 0 ? "bg-white" : "bg-slate-50"}">
+                  <td class="text-center font-mono font-bold" style="font-size: 10.5px; padding: 4px 2px; color: #475569;">${cd.stt}</td>
+                  <td class="font-bold text-slate-900" style="font-size: 11px; padding: 4px 6px;">${cd.tenCongDoan}</td>
+                  <td class="text-slate-800 font-semibold" style="font-size: 11px; padding: 4px 6px;">${cd.nguoiTen}</td>
+                  <td class="text-center" style="font-size: 10px; padding: 4px 2px;">
+                    <span style="display: inline-block; padding: 1.5px 6px; border-radius: 4px; font-weight: 800; font-size: 9.5px; ${cd.hinhThuc === "Gia công ngoài" ? "background: #fdf2f8; color: #be185d; border: 1px solid #fbcfe8;" : "background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;"}">
                       ${cd.hinhThuc}
                     </span>
                   </td>
@@ -798,20 +994,27 @@ export function generatePhieuLenhCatA4HTML(
           </table>
         </div>
 
-        <!-- Cột Phải: HÌNH ẢNH MẪU SẢN PHẨM LỚN RÕ NÉT -->
+        <!-- Cột Phải: HÌNH ẢNH MẪU SẢN PHẨM LỚN RÕ NÉT (KHUNG STUDIO, KHÔNG CẮT XÉN ÁO/QUẦN) -->
         <div class="section-two-right">
-          <div style="background: #1b365d; color: #ffffff; text-align: center; font-weight: 800; font-size: 11px; padding: 3.5px 6px; letter-spacing: 0.3px;">
-            HÌNH ẢNH MẪU SẢN PHẨM ${lc.maSP ? `[${lc.maSP}]` : ""}
+          <div class="photo-header-bar">
+            <span>HÌNH ẢNH MẪU SẢN PHẨM</span>
+            ${lc.maSP ? `<span style="background: rgba(255,255,255,0.16); padding: 1px 6px; border-radius: 4px; font-family: ui-monospace, monospace; color: #ffffff;">${lc.maSP}</span>` : ""}
           </div>
           <div class="product-img-box">
             ${productImg ? `
-              <div style="display: flex; gap: 2px; align-items: stretch; justify-content: stretch; height: 100%; width: 100%;">
+              <div class="product-photo-card">
                 <img src="${productImg}" class="product-img" ${fallbackImg && fallbackImg !== productImg ? `onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallbackImg}';}"` : ""} alt="${lc.tenSP || "Mẫu sản phẩm"}" />
-                ${pantsImg ? `<img src="${pantsImg}" class="product-img" alt="Mẫu quần" />` : ""}
+                <span class="photo-caption-pill">${pantsImg ? "Mẫu Áo / Bộ" : "Ảnh Mẫu Chính"}</span>
               </div>
+              ${pantsImg ? `
+                <div class="product-photo-card">
+                  <img src="${pantsImg}" class="product-img" alt="Mẫu quần" />
+                  <span class="photo-caption-pill">Mẫu Quần</span>
+                </div>
+              ` : ""}
             ` : `
-              <div style="text-align: center; color: #94a3b8; font-size: 13px; padding: 30px 0;">
-                <div style="font-size: 42px; margin-bottom: 6px;">👕</div>
+              <div class="product-photo-card" style="flex-direction: column; color: #94a3b8; font-size: 12px;">
+                <div style="font-size: 38px; margin-bottom: 6px;">👕</div>
                 <i>Chưa có ảnh mẫu sản phẩm</i>
               </div>
             `}
@@ -819,54 +1022,55 @@ export function generatePhieuLenhCatA4HTML(
         </div>
       </div>
 
-      <!-- 5. Section 3: Bảng Tỉ Lệ Size & Phân bổ chi tiết màu (ẢNH / SWATCH MÀU CHÍNH TO RÕ 58PX) -->
+      <!-- 5. Section 3: Bảng Tỉ Lệ Size & Phân bổ chi tiết màu -->
       <div class="section-title-sub">
-        <span>3. BẢNG TỈ LỆ SIZE & CHI TIẾT CẮT THEO MÀU (${soMau} MÀU)</span>
-        <span class="font-mono" style="color: #b45309; font-size: 11.5px;">Tỉ lệ size: ${sizeList.map(s => `${s}: 1`).join(" | ")} (${tiLeDisplay})</span>
+        <span style="display: inline-flex; align-items: center; gap: 6px;">
+          <span class="sec-num">03</span>
+          <span>BẢNG TỈ LỆ SIZE &amp; CHI TIẾT CẮT THEO MÀU (${soMau} MÀU)</span>
+        </span>
+        <span class="font-mono" style="color: #92400e; background: #ffffff; border: 1px solid #fcd34d; padding: 1.5px 8px; border-radius: 4px; font-size: 11px;">Tỉ lệ size: ${sizeList.map(s => `${s}: 1`).join(" | ")} (${tiLeDisplay})</span>
       </div>
 
       <table class="excel-table">
         <thead>
           <tr>
-            <th style="width: 28px; font-size: 10.5px; padding: 5px 2px;">STT</th>
-            <th style="min-width: 175px; font-size: 11px; padding: 5px 6px;">MÀU VẢI CHÍNH (ẢNH / SWATCH)</th>
-            <th style="width: 115px; font-size: 10.5px; padding: 5px 4px;">${isBo ? "MÀU QUẦN" : "MÀU PHỐI"}</th>
-            <th style="width: 75px; font-size: 10.5px; padding: 5px 4px;">BO / DÂY</th>
-            <th style="width: 44px; font-size: 10.5px; padding: 5px 2px;">SỐ LỚP</th>
-            ${sizeList.map(s => `<th style="width: 36px; font-size: 11.5px; padding: 5px 2px;">${s}</th>`).join("")}
-            <th style="width: 65px; background: #b45309; font-size: 11.5px; padding: 5px 2px;">TỔNG ${donViTinh}</th>
-            <th style="width: 46px; font-size: 10px; padding: 5px 2px;">SỐ MÉT</th>
-            <th style="width: 42px; font-size: 10px; padding: 5px 2px;">SỐ CÂY</th>
-            <th style="width: 58px; font-size: 10.5px; padding: 5px 2px;">SL DỰ KIẾN</th>
+            <th style="width: 28px; font-size: 10px; padding: 5px 2px;">STT</th>
+            <th style="min-width: 175px; font-size: 10.5px; padding: 5px 6px;">MÀU VẢI CHÍNH (ẢNH / SWATCH)</th>
+            <th style="width: 115px; font-size: 10px; padding: 5px 4px;">${isBo ? "MÀU QUẦN" : "MÀU PHỐI"}</th>
+            <th style="width: 75px; font-size: 10px; padding: 5px 4px;">BO / DÂY</th>
+            <th style="width: 44px; font-size: 10px; padding: 5px 2px;">SỐ LỚP</th>
+            ${sizeList.map(s => `<th style="width: 36px; font-size: 11px; padding: 5px 2px;">${s}</th>`).join("")}
+            <th style="width: 65px; background: #b45309; border-color: #92400e; font-size: 11px; padding: 5px 2px;">TỔNG ${donViTinh}</th>
+            <th style="width: 46px; font-size: 9.5px; padding: 5px 2px;">SỐ MÉT</th>
+            <th style="width: 42px; font-size: 9.5px; padding: 5px 2px;">SỐ CÂY</th>
+            <th style="width: 58px; font-size: 10px; padding: 5px 2px;">SL DỰ KIẾN</th>
           </tr>
         </thead>
         <tbody>
           ${mauTableRows}
           <!-- Hàng tổng cộng -->
-          <tr style="background: #ecfdf5; font-weight: bold; border-top: 2px solid #0f172a;">
-            <td colspan="4" class="text-center font-black" style="font-size: 12.5px; color: #064e3b; padding: 6px 4px;">TỔNG CỘNG</td>
+          <tr style="background: #ecfdf5; font-weight: bold; border-top: 2px solid #062e22;">
+            <td colspan="4" class="text-center font-black" style="font-size: 12px; color: #064e3b; padding: 6px 4px; letter-spacing: 0.4px;">TỔNG CỘNG (${soMau} MÀU)</td>
             <td class="text-center font-mono font-bold" style="font-size: 11px;">—</td>
             ${totalSizeFooterCells}
-            <td class="text-center font-black bg-emerald-200 text-emerald-950" style="font-size: 15px; padding: 6px 2px;">${grandTotalQty}</td>
-            <td class="text-center font-mono font-bold" style="font-size: 12px;">${grandTotalMet > 0 ? grandTotalMet : "—"}</td>
-            <td class="text-center font-mono font-bold" style="font-size: 12px;">${grandTotalMet > 0 ? (grandTotalMet / 40).toFixed(1) : "—"}</td>
-            <td class="text-center font-black text-emerald-900" style="font-size: 13px;">${grandTotalDuKien || grandTotalQty}</td>
+            <td class="text-center font-black" style="background: #a7f3d0; color: #064e3b; font-size: 14.5px; padding: 6px 2px;">${grandTotalQty}</td>
+            <td class="text-center font-mono font-bold" style="font-size: 11.5px;">${grandTotalMet > 0 ? grandTotalMet : "—"}</td>
+            <td class="text-center font-mono font-bold" style="font-size: 11.5px;">${grandTotalMet > 0 ? (grandTotalMet / 40).toFixed(1) : "—"}</td>
+            <td class="text-center font-black" style="color: #065f46; font-size: 12.5px;">${grandTotalDuKien || grandTotalQty}</td>
           </tr>
         </tbody>
       </table>
       <!-- 6. Ghi chú & Lưu ý giao nhận -->
       <div class="notes-box">
-        <div class="notes-box-title">4. GHI CHÚ &amp; XÁC NHẬN GIAO NHẬN:</div>
+        <div class="notes-box-title">04. GHI CHÚ &amp; XÁC NHẬN GIAO NHẬN:</div>
         ${ghiChuTongHop ? `<div style="font-weight: 600; color: #0f172a; margin-bottom: 2px;">${ghiChuTongHop}</div>` : ""}
         <div class="notes-hand-line"></div>
         ${!ghiChuTongHop ? `<div class="notes-hand-line"></div>` : ""}
       </div>
       ${lienHePhuTrachList.length > 0 ? `
-      <div style="margin-top: 6px; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 4px; background: #f8fafc; font-size: 11px; line-height: 1.5;">
-        <div style="font-weight: 800; color: #1b365d; margin-bottom: 2px; font-size: 10.5px;">LIÊN HỆ PHỤ TRÁCH / GIA CÔNG:</div>
-        <div style="display: flex; flex-wrap: wrap; gap: 4px 16px;">
-          ${lienHePhuTrachList.map((lh) => `<span><b>${escapeHtml(lh.ten)}</b> — <span style="font-family: monospace; font-weight: 700;">${escapeHtml(lh.sdt)}</span></span>`).join("")}
-        </div>
+      <div class="contacts-strip">
+        <span style="font-weight: 800; color: #064e3b; font-size: 10px; text-transform: uppercase;">Liên hệ phụ trách / GC:</span>
+        ${lienHePhuTrachList.map((lh) => `<span class="contact-pill"><b>${escapeHtml(lh.ten)}</b> <span style="color:#94a3b8;">·</span> <span style="font-family: ui-monospace, monospace; font-weight: 700; color: #064e3b;">${escapeHtml(lh.sdt)}</span></span>`).join("")}
       </div>
       ` : ""}
     </div>
