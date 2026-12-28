@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Camera, CheckCircle2, ClipboardPaste, ImagePlus, Loader2, QrCode, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
@@ -222,13 +223,13 @@ export function QrScannerModal({
     return () => window.removeEventListener("paste", onPaste);
   }, [open, processUploadedBlob]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
-    <div className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-3xl shadow-2xl w-full max-w-lg overflow-hidden animate-fade-in">
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-t-3xl sm:rounded-3xl shadow-2xl w-full sm:max-w-lg max-h-[92dvh] flex flex-col overflow-hidden animate-fade-in">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-200 dark:border-white/10 bg-gradient-to-r from-teal-600/10 via-sky-500/5 to-transparent">
+        <div className="shrink-0 flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-slate-200 dark:border-white/10 bg-gradient-to-r from-teal-600/10 via-sky-500/5 to-transparent">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-teal-600 text-white flex items-center justify-center shrink-0 shadow-sm">
               <QrCode className="w-5 h-5" />
@@ -278,7 +279,7 @@ export function QrScannerModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4">
+        <div className="p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain flex-1 min-h-0 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {mode === "camera" ? (
             <div className="space-y-3">
               <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-300 dark:border-white/15 flex items-center justify-center">
@@ -422,7 +423,8 @@ export function QrScannerModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 

@@ -2,7 +2,8 @@ import QRCode from "qrcode";
 import type { AppUser } from "@/components/session-provider";
 import { can } from "./permissions";
 import { isOutsourcePartnerUser, isStageAssignedToUser } from "./stage-user-filter";
-import { congDoanKeTiep, congDoanTienQuyet } from "./data/cong-doan-helper";
+import { congDoanKeTiep, congDoanTienQuyet, sanSangChoCongDoan } from "./data/cong-doan-helper";
+import { isCuttingStage } from "./production-stage-order";
 import type { CongDoanItem, LenhCat, TrangThaiCongDoan } from "./data/lenh-cat-store";
 import { applyStageColorEntries, type StageColorEntry } from "./stage-color-input";
 import { prepareStageTransfer } from "./stage-transition";
@@ -44,6 +45,7 @@ export interface QrScanResolution {
   actorKind: QrScanActorKind;
   action: QrScanActionType;
   allowed: boolean;
+  allowDirectComplete?: boolean;
   reason?: string;
   nextStatus?: TrangThaiCongDoan;
   stageLabel: string;
@@ -83,18 +85,29 @@ export function verifyOutsourceQrSignature(payload: Pick<OutsourceQrPayload, "lc
   return sig === computeQrSignature(payload.lc, payload.st, payload.gc);
 }
 
-export type QrStageScope = "all" | "may" | "in_theu";
+export type QrStageScope =
+  | "all"
+  | "cat"
+  | "in_theu"
+  | "may"
+  | "qc"
+  | "khuy_nut"
+  | "ui"
+  | "dong_goi";
 
 /**
- * Xác định đường dẫn tab công đoạn đích cho mã QR (không tạo module quét riêng).
+ * Xác định đường dẫn tab công đoạn đích cho mã QR theo đúng quy trình 10 bước (không tạo module quét riêng).
  */
 export function resolveQrTargetRoute(stageId?: string): string {
   const s = String(stageId || "").trim().toLowerCase();
   if (!s) return "/kiem-dem-gia-cong/";
-  if (s === "cat") return "/to-cat-work/";
+  if (s === "cat" || s.includes("to_cat")) return "/to-cat-work/";
   if (s.includes("in") || s.includes("theu") || s.includes("dap")) return "/ui-intd/";
   if (s.includes("may")) return "/to-may-work/";
   if (s.includes("qc")) return "/to-qc-work/";
+  if (s.includes("khuy") || s.includes("nut")) return "/ui-khuy-nut/";
+  if (s.includes("dong") || s.includes("goi")) return "/ui-dong-goi/";
+  if (s === "ui" || s.startsWith("ui_") || s.includes("ui_")) return "/ui-ui/";
   return "/kiem-dem-gia-cong/";
 }
 
@@ -107,12 +120,18 @@ export function doesStageMatchScope(
   stageLabel?: string
 ): boolean {
   if (scope === "all") return true;
-  const s = `${String(stageId || "")} ${String(stageLabel || "")}`.toLowerCase();
+  const rawId = String(stageId || "").trim().toLowerCase();
+  const s = `${rawId} ${String(stageLabel || "").toLowerCase()}`;
   if (!s.trim()) return true;
-  if (scope === "may") return s.includes("may");
+  if (scope === "cat") return rawId === "cat" || s.includes("cắt");
   if (scope === "in_theu") {
     return s.includes("in") || s.includes("theu") || s.includes("thêu") || s.includes("dap") || s.includes("dập");
   }
+  if (scope === "may") return s.includes("may");
+  if (scope === "qc") return s.includes("qc") || s.includes("kiểm tra");
+  if (scope === "khuy_nut") return s.includes("khuy") || s.includes("nút") || s.includes("nut");
+  if (scope === "ui") return rawId === "ui" || rawId.startsWith("ui_") || s.includes("ủi");
+  if (scope === "dong_goi") return s.includes("dong") || s.includes("đóng gói") || s.includes("nhập kho");
   return true;
 }
 
@@ -226,20 +245,43 @@ export function renderQrSvgMarkup(
 }
 
 /**
- * Xác định vai trò quét QR: Gia công ngoài vs Kho/Kiểm đếm/Quản lý vs Chỉ xem.
+ * Xác định vai trò quét QR: Gia công ngoài vs Kho/Kiểm đếm/Nhân sự sản xuất vs Chỉ xem.
  */
 export function detectScanActorRole(user: AppUser | null | undefined): QrScanActorKind {
   if (!user) return "viewer";
   if (isOutsourcePartnerUser(user)) return "partner";
   const role = String(user.role || "").trim().toLowerCase();
+  const stageStaffRoles = new Set([
+    "admin",
+    "admin_restricted",
+    "warehouse",
+    "outsource_checker",
+    "planner",
+    "qc",
+    "cutting",
+    "cutting_staff",
+    "printing",
+    "sewing",
+    "buttoning",
+    "buttoning_staff",
+    "ironing",
+    "ironing_staff",
+    "packaging",
+    "packaging_staff",
+    "folding_staff",
+    "finishing",
+  ]);
   if (
-    role === "admin" ||
-    role === "warehouse" ||
-    role === "outsource_checker" ||
-    role === "planner" ||
-    role === "qc" ||
+    stageStaffRoles.has(role) ||
     can(user.role, "kiem-dem-gia-cong", "create", user) ||
-    can(user.role, "lenh-cat", "edit", user)
+    can(user.role, "lenh-cat", "edit", user) ||
+    can(user.role, "to-cat", "edit", user) ||
+    can(user.role, "to-may", "edit", user) ||
+    can(user.role, "to-in-theu", "edit", user) ||
+    can(user.role, "kiem-tra-chat-luong", "edit", user) ||
+    can(user.role, "to-khuy-nut", "edit", user) ||
+    can(user.role, "to-ui", "edit", user) ||
+    can(user.role, "to-dong-goi", "edit", user)
   ) {
     return "warehouse";
   }
@@ -386,6 +428,22 @@ export function resolveQrScanPlan(args: {
     };
   }
 
+  // Tuân thủ quy trình 10 bước: khâu tiền quyết phải xong trước khi hoàn tất / chuyển khâu
+  if (!sanSangChoCongDoan(lc, pc)) {
+    const missingPre = congDoanTienQuyet(lc, pc)
+      .filter((pre) => pre.trangThaiCD !== "hoan_thanh")
+      .map((pre) => pre.tenCongDoan);
+    return {
+      ...base,
+      action: "khong_co_quyen",
+      allowed: false,
+      reason:
+        missingPre.length > 0
+          ? `Chưa mở khóa theo quy trình 10 bước: Khâu trước (${missingPre.join(", ")}) chưa hoàn thành.`
+          : `Khâu ${pc.tenCongDoan} chưa đủ điều kiện thực hiện từ khâu trước.`,
+    };
+  }
+
   if (actorKind === "partner") {
     if (!isPartnerAllowedToScanStage(user, pc, qrGcCode)) {
       return {
@@ -401,33 +459,27 @@ export function resolveQrScanPlan(args: {
         ...base,
         action: "nhan_viec",
         allowed: true,
+        allowDirectComplete: true,
         nextStatus: "dang_lam",
       };
     }
 
-    if (status === "cho_qc") {
-      return {
-        ...base,
-        action: "da_bao_giao_cho_kho",
-        allowed: false,
-        reason: "Xưởng đã quét báo giao hàng xong. Đang chờ Kho / Kiểm đếm quét xác nhận nhập kho.",
-      };
-    }
-
-    // dang_lam hoặc co_loi
+    // Gia công trả hàng về công ty (dang_lam / co_loi / cho_qc):
+    // Quét QR tự động hoàn tất khâu này -> chuyển sang khâu tiếp theo trong quy trình 10 bước!
     return {
       ...base,
-      action: "bao_giao_hang",
+      action: "xac_nhan_nhan_hang",
       allowed: true,
-      nextStatus: "cho_qc",
+      nextStatus: "hoan_thanh",
     };
   }
 
-  // actorKind === "warehouse" (Kho / Kiểm đếm / Admin / Quản lý)
+  // actorKind === "warehouse" (Kho / Kiểm đếm / Tổ nội bộ / Quản lý)
   return {
     ...base,
     action: "xac_nhan_nhan_hang",
     allowed: true,
+    allowDirectComplete: true,
     nextStatus: "hoan_thanh",
   };
 }
@@ -453,6 +505,7 @@ export function buildQrStagePatchAndRecord(args: {
     soLuongHoanThanh?: number;
     soLuongDatCuoi?: number;
     soLuongLoi?: number;
+    tongSLThucTe?: number;
     chiTietMau?: NonNullable<CongDoanItem["chiTietMau"]>;
     thanhTien?: number;
     conLai?: number;
@@ -583,6 +636,7 @@ export function buildQrStagePatchAndRecord(args: {
       soLuongHoanThanh: transferPlan.patchData.soLuongHoanThanh,
       soLuongDatCuoi: action === "xac_nhan_nhan_hang" ? transferPlan.patchData.soLuongDatCuoi : undefined,
       soLuongLoi: transferPlan.patchData.soLuongLoi,
+      ...(isCuttingStage(pc) && action === "xac_nhan_nhan_hang" ? { tongSLThucTe: totalDat } : {}),
       chiTietMau: transferPlan.patchData.chiTietMau,
       ...(action === "xac_nhan_nhan_hang"
         ? {
