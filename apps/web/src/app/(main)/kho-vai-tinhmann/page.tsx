@@ -1296,16 +1296,16 @@ export default function KhoVaiPage() {
                   <table className="w-full text-left text-xs sm:text-sm border-collapse">
                     <thead className="bg-slate-50/90 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider">
                       <tr>
-                        <th className="py-3 px-2.5 text-center w-9 whitespace-nowrap">#</th>
-                        <th className="py-3 px-3 whitespace-nowrap">Mã Vải</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">Hình ảnh & Màu Sắc</th>
-                        <th className="py-3 px-3.5 whitespace-nowrap">Tên Loại Vải</th>
-                        <th className="py-3 px-2.5 text-center whitespace-nowrap">Phân Loại</th>
-                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Tồn Kho & Quy Đổi</th>
-                        <th className="py-3 px-3 text-right whitespace-nowrap">Đơn Giá (/kg)</th>
-                        <th className="py-3 px-3.5 text-right whitespace-nowrap">Thành Tiền</th>
-                        <th className="py-3 px-2.5 text-center whitespace-nowrap">Tình Trạng</th>
-                        <th className="py-3 px-3 text-center whitespace-nowrap sticky right-0 bg-slate-100 dark:bg-slate-800 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[248px] w-[248px]">
+                        <th className="py-3 px-2 text-center w-9 whitespace-nowrap">#</th>
+                        <th className="py-3 px-2.5 whitespace-nowrap">Mã Vải</th>
+                        <th className="py-3 px-2.5 whitespace-nowrap">Hình ảnh & Màu Sắc</th>
+                        <th className="py-3 px-2.5 whitespace-nowrap">Tên Loại Vải</th>
+                        <th className="py-3 px-2 text-center whitespace-nowrap">Phân Loại</th>
+                        <th className="py-3 px-2.5 text-right whitespace-nowrap">Tồn Kho & Quy Đổi</th>
+                        <th className="py-3 px-2.5 text-right whitespace-nowrap">Đơn Giá (/kg)</th>
+                        <th className="py-3 px-2.5 text-right whitespace-nowrap">Thành Tiền</th>
+                        <th className="py-3 px-2 text-center whitespace-nowrap">Tình Trạng</th>
+                        <th className="py-3 px-2.5 text-center whitespace-nowrap sticky right-0 bg-slate-100 dark:bg-slate-800 z-20 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.08)] min-w-[296px] w-[296px]">
                           Thao Tác
                         </th>
                       </tr>
@@ -1331,19 +1331,19 @@ export default function KhoVaiPage() {
                               className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition group"
                             >
                               {/* STT */}
-                              <td className="py-3 px-2.5 text-center text-xs font-bold text-slate-400 whitespace-nowrap">
+                              <td className="py-3 px-2 text-center text-xs font-bold text-slate-400 whitespace-nowrap">
                                 {index + 1}
                               </td>
 
                               {/* Mã Vải */}
-                              <td className="py-3 px-3 whitespace-nowrap">
+                              <td className="py-3 px-2.5 whitespace-nowrap">
                                 <span className="font-mono font-bold text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 whitespace-nowrap inline-block">
                                   {v.maVT}
                                 </span>
                               </td>
 
                               {/* Hình ảnh & Màu Sắc */}
-                              <td className="py-3 px-3.5 whitespace-nowrap">
+                              <td className="py-3 px-2.5 whitespace-nowrap">
                                 <div className="flex items-center gap-3">
                                   <div
                                     className="w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden shrink-0 cursor-pointer relative group/img bg-slate-100 dark:bg-slate-800 flex items-center justify-center shadow-xs"
@@ -1399,14 +1399,14 @@ export default function KhoVaiPage() {
                               </td>
 
                               {/* Tên loại vải */}
-                              <td className="py-3 px-3.5 whitespace-nowrap">
+                              <td className="py-3 px-2.5 whitespace-nowrap">
                                 <span className="font-bold text-slate-800 dark:text-slate-100 text-sm">
                                   {v.tenVT}
                                 </span>
                               </td>
 
                               {/* Phân loại thương hiệu */}
-                              <td className="py-3 px-2.5 text-center whitespace-nowrap">
+                              <td className="py-3 px-2 text-center whitespace-nowrap">
                                 <button
                                   type="button"
                                   onClick={(e) => handleToggleThuongHieu(v, e)}
@@ -1422,7 +1422,7 @@ export default function KhoVaiPage() {
                               </td>
 
                               {/* Tồn kho (kg) & Quy đổi hợp nhất */}
-                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <td className="py-3 px-2.5 text-right whitespace-nowrap">
                                 <div className="inline-flex flex-col items-end gap-0.5">
                                   <div className="inline-flex items-baseline gap-1">
                                     <span className={`font-mono font-black text-sm md:text-base ${getTonKhoColor(v.tonKho)}`}>
@@ -1447,7 +1447,7 @@ export default function KhoVaiPage() {
                               </td>
 
                               {/* Đơn giá */}
-                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                              <td className="py-3 px-2.5 text-right whitespace-nowrap">
                                 <div className="inline-flex items-baseline gap-1">
                                   <span className="font-mono font-bold text-xs text-slate-700 dark:text-slate-300">
                                     {formatVND(validDonGia)}
@@ -1457,63 +1457,63 @@ export default function KhoVaiPage() {
                               </td>
 
                               {/* Thành tiền */}
-                              <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                              <td className="py-3 px-2.5 text-right whitespace-nowrap">
                                 <span className="font-mono font-bold text-xs text-teal-700 dark:text-teal-400">
                                   {formatVND(thanhTien)}
                                 </span>
                               </td>
 
                               {/* Tình trạng */}
-                              <td className="py-3 px-2.5 text-center whitespace-nowrap">
+                              <td className="py-3 px-2 text-center whitespace-nowrap">
                                 {getTonKhoBadge(v.tonKho)}
                               </td>
 
-                              {/* Thao tác (CỐ ĐỊNH PHẢI - HÀNG 1 THẲNG HÀNG MỌI DÒNG · HÀNG 2 TRẢ LẠI NẾU CÓ ỨNG TRƯỚC) */}
-                              <td className="py-2.5 px-2.5 text-center whitespace-nowrap sticky right-0 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] w-[248px] min-w-[248px]">
-                                <div className="w-[228px] mx-auto space-y-1.5">
-                                  <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5 whitespace-nowrap">
-                                    <button
-                                      type="button"
-                                      onClick={() => openNhapTruocModal("nhap", v)}
-                                      className="px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                                      title="Nhập trước số lượng vải khi chưa có lô nhuộm (tạo phiếu theo dõi riêng)"
-                                    >
-                                      <ArrowDownToLine className="w-3.5 h-3.5 stroke-[2.2] shrink-0" />
-                                      <span>Nhập trước</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => handleNhapKho(v.maVT)}
-                                      className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white font-bold text-xs flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                                      title="Nhập thêm số lượng tồn kho vải (đơn giá chốt ở tab Danh mục vải)"
-                                    >
-                                      <ArrowDownToLine className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-                                      <span>+ Nhập</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => setDeletingVai(v)}
-                                      className="px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                                      title={`Xóa mã vải ${v.maVT} trên hệ thống & Supabase`}
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Xóa</span>
-                                    </button>
-                                  </div>
-
-                                  {effectiveNhapTruocMap[v.maVT]?.kg > 0 && (
+                              {/* Thao tác (CỐ ĐỊNH 4 Ô ĐỒNG NHẤT 1 HÀNG NGANG — KHÔNG XÔ LỆCH, KHÔNG CẮT MÉP PHẢI) */}
+                              <td className="py-2.5 px-2.5 text-right whitespace-nowrap sticky right-0 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800 z-10 shadow-[-4px_0_6px_-2px_rgba(0,0,0,0.06)] w-[296px] min-w-[296px]">
+                                <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                                  {effectiveNhapTruocMap[v.maVT]?.kg > 0 ? (
                                     <button
                                       type="button"
                                       onClick={() => openNhapTruocModal("tra", v)}
-                                      className="w-full px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white font-bold text-[11px] flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap"
-                                      title={`Đang nhập trước ${effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg — bấm để trả lại hoặc chọn từng phiếu`}
+                                      className="w-[72px] h-[30px] rounded-lg bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                                      title={`Đang ứng trước ${effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg — bấm để trả lại hoặc chọn từng phiếu`}
                                     >
                                       <RotateCcw className="w-3 h-3 stroke-[2.5] shrink-0" />
-                                      <span>Trả lại ứng trước ({effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg)</span>
+                                      <span>Trả lại</span>
                                     </button>
+                                  ) : (
+                                    <span className="w-[72px] shrink-0" aria-hidden="true" />
                                   )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => openNhapTruocModal("nhap", v)}
+                                    className="w-[90px] h-[30px] rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] inline-flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                                    title="Nhập trước số lượng vải khi chưa có lô nhuộm (tạo phiếu theo dõi riêng)"
+                                  >
+                                    <ArrowDownToLine className="w-3 h-3 stroke-[2.2] shrink-0" />
+                                    <span>Nhập trước</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleNhapKho(v.maVT)}
+                                    className="w-[66px] h-[30px] rounded-lg bg-teal-600 hover:bg-teal-700 active:bg-teal-800 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                                    title="Nhập thêm số lượng tồn kho vải (đơn giá chốt ở tab Danh mục vải)"
+                                  >
+                                    <ArrowDownToLine className="w-3 h-3 stroke-[2.5] shrink-0" />
+                                    <span>+ Nhập</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeletingVai(v)}
+                                    aria-label={`Xóa mã vải ${v.maVT}`}
+                                    className="w-[30px] h-[30px] rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold inline-flex items-center justify-center shadow-2xs transition cursor-pointer shrink-0"
+                                    title={`Xóa mã vải ${v.maVT} trên hệ thống & Supabase`}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1682,44 +1682,47 @@ export default function KhoVaiPage() {
                         </div>
                       </div>
 
-                      {/* Footer Actions — cố định 3 nút chính thẳng hàng, nút Trả lại đặt riêng gọn bên dưới */}
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                        <div className="grid grid-cols-[1fr_auto_auto] items-center gap-1.5">
+                      {/* Footer Actions — đồng nhất 1 hàng gọn trên mọi thẻ */}
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
+                        <div className="shrink-0">
+                          {effectiveNhapTruocMap[v.maVT]?.kg > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => openNhapTruocModal("tra", v)}
+                              className="px-2 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
+                              title={`Trả lại ${effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg đã nhập trước`}
+                            >
+                              <RotateCcw className="w-3 h-3 shrink-0" /> Trả ({effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg)
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => openNhapTruocModal("nhap", v)}
-                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] inline-flex items-center gap-1 transition cursor-pointer whitespace-nowrap"
                             title="Nhập trước khi lô nhuộm chưa về"
                           >
-                            <ArrowDownToLine className="w-3 h-3" /> Nhập trước
+                            <ArrowDownToLine className="w-3 h-3 shrink-0" /> Nhập trước
                           </button>
                           <button
                             type="button"
                             onClick={() => handleNhapKho(v.maVT)}
-                            className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs flex items-center justify-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
+                            className="px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold text-[11px] inline-flex items-center gap-1 shadow-xs transition cursor-pointer whitespace-nowrap"
                             title="Nhập thêm số lượng tồn kho vải"
                           >
-                            <ArrowDownToLine className="w-3 h-3" /> + Nhập
+                            <ArrowDownToLine className="w-3 h-3 shrink-0" /> + Nhập
                           </button>
                           <button
                             type="button"
                             onClick={() => setDeletingVai(v)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-xs flex items-center justify-center gap-1 transition cursor-pointer whitespace-nowrap"
+                            aria-label={`Xóa mã vải ${v.maVT}`}
+                            className="w-[30px] h-[30px] rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold inline-flex items-center justify-center transition cursor-pointer shrink-0"
                             title={`Xóa mã vải ${v.maVT} trên hệ thống & Supabase`}
                           >
-                            <Trash2 className="w-3 h-3" /> Xóa
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        {effectiveNhapTruocMap[v.maVT]?.kg > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openNhapTruocModal("tra", v)}
-                            className="w-full px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer"
-                            title="Trả lại số lượng đã nhập trước"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Trả lại ứng trước ({effectiveNhapTruocMap[v.maVT].kg.toLocaleString("vi-VN")}kg)
-                          </button>
-                        )}
                       </div>
                     </div>
                   );
