@@ -342,7 +342,7 @@ export default function DanhMucSanPhamPage() {
     return enrichSanPhamListWithBangGia(result, layGia);
   }, [dsSanPham, danhMucKho, layGia]);
 
-  // === MẪU ĐANG SẢN XUẤT: Đồng bộ nguyên bộ hình ảnh từ TẤT CẢ lệnh cắt từ ngày 01 tháng hiện tại ===
+  // === MẪU ĐANG SẢN XUẤT: Hiển thị ĐỦ 1 dòng / 1 lệnh cắt (từ ngày 01 tháng hiện tại), mã SP có thể trùng nhưng mỗi lệnh cắt hiện riêng kèm nguyên bộ ảnh ===
   const dsMauDangSanXuat = useMemo<SanPham[]>(() => {
     const now = new Date();
     const monthStartIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
@@ -358,54 +358,39 @@ export default function DanhMucSanPhamPage() {
         const d = String(lc.ngayTao || "").slice(0, 10);
         return d >= monthStartIso;
       })
-      .sort((a, b) => String(b.ngayTao || "").localeCompare(String(a.ngayTao || "")));
+      .sort((a, b) => {
+        const cmpDate = String(b.ngayTao || "").localeCompare(String(a.ngayTao || ""));
+        if (cmpDate !== 0) return cmpDate;
+        return String(b.id || "").localeCompare(String(a.id || ""));
+      });
 
-    const byModel = new Map<string, SanPham>();
+    const list: SanPham[] = [];
 
     for (const lc of fromDay1) {
       const rawCode = String(lc.maSP || lc.id || "").trim();
       if (!rawCode) continue;
       const codeKey = rawCode.toUpperCase();
       const existingSP = existingByCode.get(codeKey);
-      const prevBuilt = byModel.get(codeKey);
 
-      const mergedMauMap = new Map<string, SanPham["dsMau"][number]>();
-      for (const m of prevBuilt?.dsMau || []) {
-        const mk = `${m.ten}|${m.img}`.toLowerCase();
-        mergedMauMap.set(mk, { ...m });
-      }
-
-      for (const m of lc.dsMau || []) {
+      const dsMau: SanPham["dsMau"] = (lc.dsMau || []).map((m) => {
         const rec = m as unknown as Record<string, unknown>;
         const ten = String(m.ten || rec.mau || "Mặc định").trim();
         const imgAo = String(m.img || "").trim();
         const imgQuan = String(rec.imgQuan || "").trim();
         const extraImgs = [imgAo, imgQuan].filter(Boolean);
         const primaryImg = imgAo || imgQuan || "";
-        const sl = Number(m.slDuKien || 0);
-        const mk = `${ten}|${primaryImg}`.toLowerCase();
+        return {
+          ten,
+          maSKU: String(m.maSKU || m.maVai || ten),
+          dinhMuc: Number(m.dinhMuc || 0),
+          img: primaryImg,
+          hinhAnhChiTiet: extraImgs.length > 0 ? extraImgs : undefined,
+          soLuongKho: Number(m.slDuKien || 0),
+        };
+      });
 
-        const cur = mergedMauMap.get(mk);
-        if (cur) {
-          cur.soLuongKho = (cur.soLuongKho || 0) + sl;
-          const allExtra = Array.from(new Set([...(cur.hinhAnhChiTiet || []), ...extraImgs]));
-          cur.hinhAnhChiTiet = allExtra;
-        } else {
-          mergedMauMap.set(mk, {
-            ten,
-            maSKU: String(m.maSKU || m.maVai || ten),
-            dinhMuc: Number(m.dinhMuc || 0),
-            img: primaryImg,
-            hinhAnhChiTiet: extraImgs.length > 0 ? extraImgs : undefined,
-            soLuongKho: sl,
-          });
-        }
-      }
-
-      const dsMau = Array.from(mergedMauMap.values());
       const coverImg =
         dsMau.find((x) => Boolean(x.img))?.img ||
-        prevBuilt?.hinhAnh ||
         existingSP?.hinhAnh ||
         "";
 
@@ -422,9 +407,10 @@ export default function DanhMucSanPhamPage() {
 
       const lcNote = `Lệnh ${lc.id} (${lc.ngayTao || ""}) · SL: ${(Number(lc.tongSL) || 0).toLocaleString("vi-VN")} SP`;
 
-      byModel.set(codeKey, {
+      list.push({
         ...(existingSP || {}),
-        id: existingSP?.id || rawCode,
+        // Dùng lc.id làm khóa duy nhất để 2 lệnh cắt cùng mã SP (VD: TINA 09) vẫn hiển thị đủ cả 2
+        id: lc.id,
         maSP: rawCode,
         tenSP: lc.tenSP || existingSP?.tenSP || rawCode,
         loaiSP: getStrictPhanLoaiKey(lc.loaiSP || existingSP?.loaiSP || ""),
@@ -446,12 +432,12 @@ export default function DanhMucSanPhamPage() {
         hinhAnh: coverImg,
         thuongHieu: existingSP?.thuongHieu || (isManPj ? "Man PJ" : "Polomimin"),
         trangThai: "sap-ve",
-        ghiChu: prevBuilt?.ghiChu ? `${prevBuilt.ghiChu} · ${lcNote}` : lcNote,
-        ngayTao: prevBuilt?.ngayTao || lc.ngayTao || monthStartIso,
+        ghiChu: lcNote,
+        ngayTao: lc.ngayTao || monthStartIso,
       });
     }
 
-    return enrichSanPhamListWithBangGia(Array.from(byModel.values()), layGia);
+    return enrichSanPhamListWithBangGia(list, layGia);
   }, [dsLenhCat, dsDongBo, layGia]);
 
   const filtered = useMemo(() => {
@@ -475,14 +461,15 @@ export default function DanhMucSanPhamPage() {
 
         result = result.filter((sp) => {
           const id = (sp.id || "").toLowerCase();
+          const maSp = (sp.maSP || "").toLowerCase();
           const tenNoAccent = (sp.tenSP || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
           const loai = LOAI_SP_LABELS[sp.loaiSP as LoaiSP] || "";
           const loaiNoAccent = loai.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
-          if (id.startsWith(rawSearchNoAccent)) return true;
-          if (id.includes(rawSearchNoAccent) || tenNoAccent.includes(rawSearchNoAccent) || loaiNoAccent.includes(rawSearchNoAccent)) return true;
+          if (id.startsWith(rawSearchNoAccent) || maSp.startsWith(rawSearchNoAccent)) return true;
+          if (id.includes(rawSearchNoAccent) || maSp.includes(rawSearchNoAccent) || tenNoAccent.includes(rawSearchNoAccent) || loaiNoAccent.includes(rawSearchNoAccent)) return true;
 
-          return qTokensNoAccent.every(token => id.includes(token) || tenNoAccent.includes(token) || loaiNoAccent.includes(token));
+          return qTokensNoAccent.every(token => id.includes(token) || maSp.includes(token) || tenNoAccent.includes(token) || loaiNoAccent.includes(token));
         });
       }
     }
@@ -1335,7 +1322,16 @@ export default function DanhMucSanPhamPage() {
                         </div>
                       </td>
                       <td className="py-2.5 px-3 font-mono font-extrabold text-[#1B4046] whitespace-nowrap">
-                        {sp.id}
+                        {filterTonKho === "dang-san-xuat" ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span>{sp.maSP || sp.id}</span>
+                            <span className="inline-block w-fit rounded-md bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 text-[10px] font-bold">
+                              {sp.id}
+                            </span>
+                          </div>
+                        ) : (
+                          sp.id
+                        )}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="font-extrabold text-slate-900 text-sm">{sp.tenSP}</div>
