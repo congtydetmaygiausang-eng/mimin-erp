@@ -351,11 +351,15 @@ export async function loadZaloSlipQueueServer(): Promise<{ items: ZaloSlipQueueI
 
   const fb = await supabaseAdmin
     .from("dieu_phoi_khsx")
-    .select("data")
-    .eq("id", FALLBACK_DOC_ID)
+    .select("xac_nhan_vat_tu")
+    .eq("lenh_cat_id", FALLBACK_DOC_ID)
     .maybeSingle();
 
-  const rawItems = (fb.data?.data as { items?: unknown } | undefined)?.items;
+  if (fb.error) {
+    console.warn("[zalo-slip-server] Lỗi đọc fallback dieu_phoi_khsx:", fb.error.message);
+  }
+
+  const rawItems = (fb.data?.xac_nhan_vat_tu as { items?: unknown } | undefined)?.items;
   if (Array.isArray(rawItems)) {
     return {
       items: rawItems.map((r) => normalizeQueueRowFromDb(r as Record<string, any>)),
@@ -364,6 +368,13 @@ export async function loadZaloSlipQueueServer(): Promise<{ items: ZaloSlipQueueI
   }
 
   return { items: [], storageMode: "fallback" };
+}
+
+function trimHeavyImageForFallback(item: ZaloSlipQueueItem): ZaloSlipQueueItem {
+  if (item.imageUrl && item.imageUrl.startsWith("data:") && item.imageUrl.length > 220_000) {
+    return { ...item, imageUrl: undefined };
+  }
+  return item;
 }
 
 export async function saveZaloSlipQueueItemServer(item: ZaloSlipQueueItem): Promise<{ ok: boolean; duplicate?: boolean }> {
@@ -398,20 +409,28 @@ export async function saveZaloSlipQueueItemServer(item: ZaloSlipQueueItem): Prom
     created_at: item.createdAt,
   };
 
-  if (existing.storageMode === "table") {
-    const { error } = await supabaseAdmin.from(QUEUE_TABLE).upsert(dbRow);
-    if (!error) return { ok: true };
-  } else {
-    const { error } = await supabaseAdmin.from(QUEUE_TABLE).upsert(dbRow);
-    if (!error) return { ok: true };
+  const { error: tblErr } = await supabaseAdmin.from(QUEUE_TABLE).upsert(dbRow);
+  if (!tblErr) return { ok: true };
+  if (!isMissingQueueTableError(tblErr)) {
+    console.warn("[zalo-slip-server] Lỗi ghi bảng queue:", tblErr.message);
   }
 
-  const merged = [item, ...existing.items].slice(0, MAX_QUEUE_ITEMS);
-  const { error: fbErr } = await supabaseAdmin.from("dieu_phoi_khsx").upsert({
-    id: FALLBACK_DOC_ID,
-    data: { items: merged, updatedAt: new Date().toISOString() },
-    updated_at: new Date().toISOString(),
-  });
+  const merged = [trimHeavyImageForFallback(item), ...existing.items].slice(0, MAX_QUEUE_ITEMS);
+  const nowIso = new Date().toISOString();
+  const { error: fbErr } = await supabaseAdmin.from("dieu_phoi_khsx").upsert(
+    {
+      lenh_cat_id: FALLBACK_DOC_ID,
+      buoc_hien_tai: "zalo_queue_sync",
+      xac_nhan_vat_tu: { items: merged, updatedAt: nowIso },
+      nguoi_cap_nhat: item.zaloSenderName || "Zalo OA",
+      cap_nhat_luc: nowIso,
+      updated_at: nowIso,
+    },
+    { onConflict: "lenh_cat_id" }
+  );
+  if (fbErr) {
+    console.error("[zalo-slip-server] Lỗi lưu fallback dieu_phoi_khsx:", fbErr.message);
+  }
   return { ok: !fbErr };
 }
 
@@ -448,11 +467,20 @@ export async function updateZaloSlipQueueStatusServer(args: {
         }
       : it
   );
-  const { error: fbErr } = await supabaseAdmin.from("dieu_phoi_khsx").upsert({
-    id: FALLBACK_DOC_ID,
-    data: { items: next, updatedAt: nowIso },
-    updated_at: nowIso,
-  });
+  const { error: fbErr } = await supabaseAdmin.from("dieu_phoi_khsx").upsert(
+    {
+      lenh_cat_id: FALLBACK_DOC_ID,
+      buoc_hien_tai: "zalo_queue_sync",
+      xac_nhan_vat_tu: { items: next, updatedAt: nowIso },
+      nguoi_cap_nhat: args.reviewedBy || "Quản lý",
+      cap_nhat_luc: nowIso,
+      updated_at: nowIso,
+    },
+    { onConflict: "lenh_cat_id" }
+  );
+  if (fbErr) {
+    console.error("[zalo-slip-server] Lỗi cập nhật fallback dieu_phoi_khsx:", fbErr.message);
+  }
   return { ok: !fbErr };
 }
 
