@@ -115,7 +115,7 @@ const BLUEPRINT_ZONES: BlueprintZone[] = [
   },
   {
     id: "thiet-ke-so-do",
-    agentId: "mimin_help",
+    agentId: "mimin-help",
     title: "PHÒNG THIẾT KẾ ĐI SƠ ĐỒ",
     areaM2: 80,
     x: 24,

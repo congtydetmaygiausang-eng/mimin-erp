@@ -8,6 +8,7 @@ import { SessionProvider } from "@/components/session-provider";
 import { PhanCongProvider } from "@/lib/data/cong-no-store";
 import { KhoProvider } from "@/lib/data/kho-store";
 import { PWAInstallPrompt } from "@/components/PWAInstallPrompt";
+import { LegalConsentGate } from "@/components/legal/LegalConsentGate";
 import { NotificationProvider } from "@/lib/notification-store";
 import { GiaCongProvider } from "@/lib/data/gia-cong-store";
 import { KHSXProvider } from "@/lib/data/khsx-store";
@@ -85,6 +86,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
                                               <NotificationProvider>
                                                 <ErrorBoundary>
                                                   {children}
+                                                  <LegalConsentGate />
                                                   <PWAInstallPrompt />
                                                   <Toaster
                                                     position="top-right"

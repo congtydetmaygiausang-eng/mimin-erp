@@ -496,11 +496,14 @@ export default function AgentsDashboardPage() {
 
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
             {WORKFLOW_STEPS.map((ws) => {
-              const agentStyle = V6_STYLE[ws.agent] || { color: "from-slate-500 to-slate-600", icon: "🤖", accentText: "text-slate-700" };
+              const targetPersona = AGENT_PERSONAS[ws.agent];
               return (
-                <div
+                <button
                   key={ws.step}
-                  className="rounded-2xl p-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-indigo-300 dark:hover:border-indigo-700 transition flex flex-col justify-between"
+                  type="button"
+                  onClick={() => targetPersona && setActiveChatAgent(targetPersona)}
+                  className="text-left rounded-2xl p-3 border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 hover:border-indigo-400 dark:hover:border-indigo-500 hover:bg-indigo-50/40 transition flex flex-col justify-between cursor-pointer"
+                  title={`Bấm để chat trực tiếp với ${ws.agentName} về bước ${ws.step}: ${ws.label}`}
                 >
                   <div className="flex items-center justify-between mb-1.5">
                     <span className="w-6 h-6 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center">
@@ -514,7 +517,7 @@ export default function AgentsDashboardPage() {
                     <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 leading-tight">{ws.label}</h4>
                     <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">{ws.desc}</p>
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -818,7 +821,7 @@ function EnhancedAgentCard({
         <div className="grid grid-cols-2 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
           <button
             onClick={onOpenDetail}
-            className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center justify-center gap-1.5"
+            className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Shield className="w-3.5 h-3.5 text-slate-500" /> Năng lực & Tool
           </button>
@@ -832,150 +835,6 @@ function EnhancedAgentCard({
             <span>Vào Chat</span>
             <ChevronRight className="w-3 h-3 group-hover/btn:translate-x-0.5 transition-transform" />
           </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// =========================================================
-// AGENT DETAIL MODAL COMPONENT
-// =========================================================
-function AgentDetailModal({
-  persona,
-  onClose,
-}: {
-  persona: AgentPersona;
-  onClose: () => void;
-}) {
-  const style = V6_STYLE[persona.agent_id] || {
-    color: "from-slate-500 to-slate-600",
-    icon: "🤖",
-    badge: "bg-slate-100 text-slate-700",
-    accentBorder: "border-slate-200",
-    accentText: "text-slate-700",
-    lightBg: "bg-slate-50",
-  };
-  const cardBg = AGENT_CARD_BG[persona.agent_id] || "bg-gradient-to-b from-slate-100 to-slate-200";
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 md:p-6 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
-      <div className="bg-white dark:bg-slate-900 rounded-3xl max-w-2xl w-full max-h-[90vh] overflow-y-auto border border-slate-200 dark:border-slate-800 shadow-2xl space-y-5 p-5 md:p-6">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-4">
-          <div className="flex items-center gap-3">
-            <div className={`w-14 h-14 rounded-2xl ${cardBg} overflow-hidden shrink-0 border border-slate-200 relative`}>
-              {persona.avatar.startsWith("/avatars/") ? (
-                <img src={persona.avatar} alt={persona.name} className="w-full h-full object-cover object-top" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-2xl">{style.icon}</div>
-              )}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-xl font-extrabold text-slate-900 dark:text-slate-100">{persona.name}</h3>
-                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${style.badge}`}>
-                  {persona.agent_id}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{persona.role_title}</p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Model & Architecture */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <div className="text-[10px] text-slate-400">AI Provider</div>
-            <div className="font-bold text-slate-800 dark:text-slate-200 uppercase">{persona.provider}</div>
-          </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <div className="text-[10px] text-slate-400">Mã Mô Hình</div>
-            <div className="font-bold text-slate-800 dark:text-slate-200 font-mono text-[11px] truncate">{persona.model}</div>
-          </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <div className="text-[10px] text-slate-400">Kiểm soát truy cập</div>
-            <div className="font-bold text-emerald-600 dark:text-emerald-400">RBAC Enforced</div>
-          </div>
-          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-            <div className="text-[10px] text-slate-400">Cơ chế phản hồi</div>
-            <div className="font-bold text-indigo-600 dark:text-indigo-400">SSE Streaming</div>
-          </div>
-        </div>
-
-        {/* Lời chào chuẩn (Do sếp Sang viết) */}
-        <div className="p-3.5 rounded-2xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 text-xs space-y-1">
-          <div className="font-bold text-indigo-900 dark:text-indigo-300 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-indigo-600" /> Lời chào tự giới thiệu:
-          </div>
-          <p className="text-slate-700 dark:text-slate-300 italic leading-relaxed">&ldquo;{persona.greeting}&rdquo;</p>
-        </div>
-
-        {/* Năng lực cốt lõi */}
-        <div className="space-y-2">
-          <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <Zap className="w-3.5 h-3.5 text-amber-500" /> Năng lực cốt lõi được đào tạo
-          </h4>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {persona.capabilities.map((cap, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-200"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span>{cap}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Vùng dữ liệu được phép đọc/ghi (RBAC Domains) */}
-        <div className="space-y-2">
-          <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5 text-indigo-500" /> Vùng dữ liệu ERP được phép truy cập (RBAC)
-          </h4>
-          <div className="flex flex-wrap gap-1.5">
-            {persona.allowed_domains.map((dom) => (
-              <span
-                key={dom}
-                className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-mono text-[11px] border border-slate-200 dark:border-slate-700"
-              >
-                {dom}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        {/* System Prompt Tóm tắt */}
-        <div className="space-y-1.5">
-          <h4 className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5 text-slate-400" /> System Prompt & Nguyên tắc ứng xử
-          </h4>
-          <div className="p-3 rounded-2xl bg-slate-900 text-slate-200 font-mono text-[11px] leading-relaxed max-h-36 overflow-y-auto">
-            {persona.system_prompt}
-          </div>
-        </div>
-
-        {/* Footer Actions */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs hover:bg-slate-200 transition"
-          >
-            Đóng
-          </button>
-          <Link
-            href={`/agents-chat?agent=${persona.agent_id}`}
-            className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-md transition flex items-center gap-1.5"
-          >
-            <MessageSquare className="w-3.5 h-3.5" /> Bắt đầu trò chuyện với {persona.name}
-          </Link>
         </div>
       </div>
     </div>

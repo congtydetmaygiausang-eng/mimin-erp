@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Compass,
   RotateCcw,
@@ -18,7 +19,20 @@ import {
   Loader2,
   Users,
   Bot,
+  Scissors,
+  ExternalLink,
+  FileSpreadsheet,
 } from "lucide-react";
+import { fetchFormattedDailyReport } from "@/lib/ai/format-daily-report";
+
+function extractZoneLenhCatCodes(text: string): string[] {
+  const matches = text.match(/\bLC-\d{4}-\d+\b/gi) || [];
+  return Array.from(new Set(matches.map((m) => m.toUpperCase())));
+}
+
+function cleanChatText(text: string): string {
+  return text.replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|\s)\*([^*\n]+)\*/g, "$1$2");
+}
 import type { Agent3DNode } from "./Agent3DStage";
 import { useNhanSu } from "@/lib/data/nhan-su-store";
 import { USERS } from "@/lib/users";
@@ -133,7 +147,7 @@ const VR_ZONES_1000M2: VrZoneSpec[] = [
   },
   {
     id: "thiet-ke-so-do",
-    agentId: "mimin_help",
+    agentId: "mimin-help",
     zoneCode: "KHU 04",
     title: "Phòng Thiết Kế Đi Sơ Đồ",
     shortLabel: "Phòng thiết kế đi sơ đồ",
@@ -449,32 +463,42 @@ export function VirtualOffice1000m2({
     if (!textOverride) setChatInput("");
     setChatLoading(true);
     try {
-      const apiMessages = nextList.slice(-8).map((msg, idx) =>
-        idx === nextList.slice(-8).length - 1 && msg.role === "user"
-          ? {
-              role: "user" as const,
-              content: `[Đang hỏi trực tiếp tại ${zone.title} (${zone.areaM2}m²)]: ${msg.content}`,
-            }
-          : msg
-      );
-      const res = await fetch("/api/gateway/chat/", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agentId: zone.agentId,
-          sessionId: `vr-zone-${zone.id}`,
-          messages: apiMessages,
-        }),
-      });
-      const json = await res.json();
-      const reply =
-        json?.reply ||
-        json?.content ||
-        json?.error ||
-        "Không nhận được phản hồi từ Agent.";
+      let reply = "Không nhận được phản hồi từ Agent.";
+      if (zone.agentId === "mavis") {
+        const res = await fetch("/api/orchestrator/route/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: text,
+            sessionId: `vr-zone-${zone.id}`,
+          }),
+        });
+        const json = await res.json();
+        reply = json?.reply || json?.error || reply;
+      } else {
+        const apiMessages = nextList.slice(-8).map((msg, idx) =>
+          idx === nextList.slice(-8).length - 1 && msg.role === "user"
+            ? {
+                role: "user" as const,
+                content: `[Đang hỏi trực tiếp tại ${zone.title} (${zone.areaM2}m²)]: ${msg.content}`,
+              }
+            : msg
+        );
+        const res = await fetch("/api/gateway/chat/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            agentId: zone.agentId,
+            sessionId: `vr-zone-${zone.id}`,
+            messages: apiMessages,
+          }),
+        });
+        const json = await res.json();
+        reply = json?.reply || json?.content || json?.error || reply;
+      }
       setZoneMessages((m) => ({
         ...m,
-        [zone.id]: [...nextList, { role: "assistant", content: String(reply) }],
+        [zone.id]: [...nextList, { role: "assistant", content: cleanChatText(String(reply)) }],
       }));
     } catch {
       setZoneMessages((m) => ({
@@ -482,6 +506,35 @@ export function VirtualOffice1000m2({
         [zone.id]: [
           ...nextList,
           { role: "assistant", content: "Lỗi kết nối tới Gateway AI của khâu này." },
+        ],
+      }));
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  const sendZoneDailyReport = async () => {
+    if (chatLoading) return;
+    const zone = VR_ZONES_1000M2.find((z) => z.id === activeZoneId) || VR_ZONES_1000M2[0];
+    const prevList = zoneMessages[zone.id] || [];
+    const nextList: Array<{ role: "user" | "assistant"; content: string }> = [
+      ...prevList,
+      { role: "user", content: "Gửi bảng báo cáo tổng hợp hôm nay của 6 bộ phận" },
+    ];
+    setZoneMessages((m) => ({ ...m, [zone.id]: nextList }));
+    setChatLoading(true);
+    try {
+      const report = await fetchFormattedDailyReport();
+      setZoneMessages((m) => ({
+        ...m,
+        [zone.id]: [...nextList, { role: "assistant", content: cleanChatText(report.text) }],
+      }));
+    } catch {
+      setZoneMessages((m) => ({
+        ...m,
+        [zone.id]: [
+          ...nextList,
+          { role: "assistant", content: "Chưa tải được báo cáo tổng hợp. Anh thử lại giúp em nhé." },
         ],
       }));
     } finally {
@@ -822,6 +875,16 @@ export function VirtualOffice1000m2({
 
                   {/* Gợi ý hỏi nhanh theo đúng khâu */}
                   <div className="flex flex-wrap gap-1">
+                    {activeZone.agentId === "mavis" && (
+                      <button
+                        type="button"
+                        disabled={chatLoading}
+                        onClick={() => void sendZoneDailyReport()}
+                        className="rounded-full bg-amber-400/20 hover:bg-amber-400/35 border border-amber-300/50 px-2 py-0.5 text-[10px] font-bold text-amber-200 inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <FileSpreadsheet className="w-3 h-3" /> Báo cáo tổng hợp 6 bộ phận
+                      </button>
+                    )}
                     {activeZone.quickPrompts.map((qp) => (
                       <button
                         key={qp}
@@ -843,22 +906,40 @@ export function VirtualOffice1000m2({
                         <strong className="text-amber-200">{activeZone.title}</strong>. Anh cứ nhắn hoặc bấm câu hỏi nhanh ở trên để em trích xuất số liệu Supabase thời gian thực cho khâu này ạ.
                       </div>
                     ) : (
-                      currentZoneChat.map((m, idx) => (
-                        <div
-                          key={idx}
-                          className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                        >
+                      currentZoneChat.map((m, idx) => {
+                        const lcCodes = m.role === "assistant" ? extractZoneLenhCatCodes(m.content) : [];
+                        return (
                           <div
-                            className={`max-w-[90%] rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap ${
-                              m.role === "user"
-                                ? "bg-emerald-500 text-slate-950 font-semibold"
-                                : "bg-white/10 text-slate-100 border border-white/10"
-                            }`}
+                            key={idx}
+                            className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                           >
-                            {m.content}
+                            <div
+                              className={`max-w-[90%] rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed whitespace-pre-wrap ${
+                                m.role === "user"
+                                  ? "bg-emerald-500 text-slate-950 font-semibold"
+                                  : "bg-white/10 text-slate-100 border border-white/10"
+                              }`}
+                            >
+                              {m.content}
+                              {lcCodes.length > 0 && (
+                                <div className="mt-1.5 pt-1.5 border-t border-white/15 flex flex-wrap gap-1">
+                                  {lcCodes.slice(0, 4).map((code) => (
+                                    <Link
+                                      key={code}
+                                      href={`/lenh-cat/?ma=${encodeURIComponent(code)}`}
+                                      className="inline-flex items-center gap-1 rounded-md bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/40 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200"
+                                    >
+                                      <Scissors className="w-2.5 h-2.5" />
+                                      {code}
+                                      <ExternalLink className="w-2.5 h-2.5" />
+                                    </Link>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                     {chatLoading && (
                       <div className="flex items-center gap-1.5 text-[11px] text-emerald-300">

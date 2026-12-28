@@ -21,8 +21,8 @@ const QUICK_AGENTS = [
   },
   {
     id: "minh",
-    name: "Min",
-    role: "Cắt → Nhập kho TP",
+    name: "Minh",
+    role: "Sản xuất & QC (Cắt → Ủi)",
     avatar: "/avatars/minh.png",
     bgFrom: "#0EA5E9",
     bgTo: "#0284C7",
@@ -30,12 +30,12 @@ const QUICK_AGENTS = [
       "Lệnh cắt nào đang trễ hạn giao?",
       "Thống kê SP lỗi QC hôm nay",
     ],
-    roles: ["admin", "truong_chay", "cat"],
+    roles: null,
   },
   {
     id: "lan",
     name: "Lan",
-    role: "Kho & Bán hàng",
+    role: "Kho Vải, NPL & Thành Phẩm",
     avatar: "/avatars/lan.png",
     bgFrom: "#10B981",
     bgTo: "#059669",
@@ -43,20 +43,46 @@ const QUICK_AGENTS = [
       "Vải nào dưới tồn an toàn cần nhập gấp?",
       "Xuất nhập kho vải tuần này",
     ],
-    roles: ["admin", "kho", "ke_toan"],
+    roles: null,
   },
   {
     id: "ha",
     name: "Hà",
-    role: "Tài chính · Kế toán",
+    role: "Tài chính · Công nợ · Thu Chi",
     avatar: "/avatars/ha.png",
     bgFrom: "#F59E0B",
     bgTo: "#D97706",
     prompts: [
       "Công nợ khách hàng quá hạn?",
-      "Dư quỹ tiền mặt và chi hôm nay",
+      "Cân đối thu chi & quỹ tiền mặt hôm nay",
     ],
-    roles: ["admin", "ke_toan"],
+    roles: ["admin", "super_admin", "director", "manager", "ke_toan"],
+  },
+  {
+    id: "vy",
+    name: "Vy",
+    role: "CSKH & Đơn hàng sỉ",
+    avatar: "/avatars/vy.png",
+    bgFrom: "#EC4899",
+    bgTo: "#E11D48",
+    prompts: [
+      "Đơn hàng sỉ nào đang xử lý?",
+      "Tư vấn bảng giá sỉ POLOMIMIN & MAN PJ",
+    ],
+    roles: null,
+  },
+  {
+    id: "mimin-help",
+    name: "MIMIN Help",
+    role: "Phân tích BI & Định mức sơ đồ",
+    avatar: "/avatars/mimin-help.png",
+    bgFrom: "#6366F1",
+    bgTo: "#2563EB",
+    prompts: [
+      "Phân tích tỷ lệ hao hụt từ Cắt đến Đóng gói",
+      "Hướng dẫn quy trình chuẩn 10 bước MIMIN ERP",
+    ],
+    roles: null,
   },
 ];
 
@@ -86,7 +112,7 @@ export function AgentSidePanel({ user }: { user: AppUser }) {
   const goChat = (agentId: string, prompt?: string) => {
     setOpen(false);
     const url = prompt
-      ? `/agents-chat/?agent=${agentId}&q=${encodeURIComponent(prompt)}`
+      ? `/agents-chat/?agent=${agentId}&prompt=${encodeURIComponent(prompt)}`
       : `/agents-chat/?agent=${agentId}`;
     router.push(url);
   };
@@ -185,9 +211,9 @@ export function AgentSidePanel({ user }: { user: AppUser }) {
           <button
             type="button"
             onClick={() => { setOpen(false); router.push("/agents/"); }}
-            className="w-full rounded-xl border border-white/15 py-2.5 text-white/50 hover:text-white hover:border-white/30 text-xs font-bold cursor-pointer transition mt-2"
+            className="w-full rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 py-2.5 text-emerald-200 hover:text-white text-xs font-extrabold cursor-pointer transition mt-2"
           >
-            Xem tất cả AI Agent →
+            🏭 Mở Xưởng 3D &amp; Báo Cáo Ngày →
           </button>
         </div>
 
