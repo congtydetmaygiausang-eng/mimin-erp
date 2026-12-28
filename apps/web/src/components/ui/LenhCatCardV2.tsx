@@ -85,10 +85,10 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
   const ptPhone = ptInfo?.sdt;
 
   return (
-    <div className="bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden flex flex-col transition-all hover:shadow-md">
+    <div className="bg-white rounded-3xl border-2 border-slate-300 shadow-sm overflow-hidden flex flex-col transition-all hover:border-teal-400 hover:shadow-md">
 
       {/* PHẦN ĐẦU CARD: BỐ CỤC HIỂN THỊ RÕ ẢNH BÌA SẢN PHẨM & THÔNG TIN CHUNG */}
-      <div className="p-4 sm:p-5 bg-white border-b border-slate-100 flex flex-col md:flex-row gap-4 sm:gap-5 items-start">
+      <div className="p-4 sm:p-5 bg-white border-b border-slate-200 flex flex-col md:flex-row gap-4 sm:gap-5 items-start">
 
         {/* ẢNH BÌA SẢN PHẨM (Khung chữ nhật đứng 3:4 vừa vặn, không chiếm hết trang) */}
         <div
