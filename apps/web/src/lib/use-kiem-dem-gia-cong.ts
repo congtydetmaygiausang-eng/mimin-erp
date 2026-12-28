@@ -226,8 +226,9 @@ export function useKiemDemGiaCong() {
 
   useEffect(() => {
     if (!isSupabaseEnabled || !supabase) return;
+    const channelName = `kiem-dem-fallback-sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const channel = supabase
-      .channel("kiem-dem-fallback-sync")
+      .channel(channelName)
       .on(
         "postgres_changes",
         {
