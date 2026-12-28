@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeZaloOaWebhookBody } from "@/lib/zalo-slip-intake";
 import { processIncomingSlipServer } from "@/lib/server/zalo-slip-server";
-import { sendZaloOaTextMessage, verifyZaloOaWebhookSignature } from "@/lib/zalo/oa-client";
+import { isZaloWebhookSecretConfigured, sendZaloOaTextMessage, verifyZaloOaWebhookSignature } from "@/lib/zalo/oa-client";
 
 export const dynamic = "force-dynamic";
 
@@ -21,15 +21,18 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const rawBody = await req.text();
+    if (!rawBody.trim()) {
+      return NextResponse.json({ ok: true, ping: true });
+    }
     let bodyObj: Record<string, unknown> = {};
     try {
       bodyObj = JSON.parse(rawBody) as Record<string, unknown>;
     } catch {
-      return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
+      return NextResponse.json({ ok: true, ping: true });
     }
 
     const sigHeader = req.headers.get("x-zevent-signature") || req.headers.get("X-ZEvent-Signature");
-    if (sigHeader) {
+    if (sigHeader && isZaloWebhookSecretConfigured()) {
       const valid = verifyZaloOaWebhookSignature({
         rawBody,
         signatureHeader: sigHeader,

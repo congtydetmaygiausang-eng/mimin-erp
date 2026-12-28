@@ -410,24 +410,34 @@ export async function fetchZaloOAProfile(): Promise<{ ok: boolean; data?: unknow
 
 /**
  * Xác thực chữ ký Webhook `X-ZEvent-Signature: mac=<hex>` từ Zalo Developers.
- * Công thức Zalo OA: sha256(appId + rawBody + timestamp + oaSecretKey).
+ * Chỉ kích hoạt chặn 401 bắt buộc khi đã cấu hình `ZALO_OA_SECRET_KEY` (OA Secret Key trên mục Webhook);
+ * nếu chưa set `ZALO_OA_SECRET_KEY`, không dùng nhầm `ZALO_APP_SECRET` để tránh chặn nút "Kiểm tra" từ Zalo.
  */
+export function isZaloWebhookSecretConfigured(): boolean {
+  return Boolean((process.env.ZALO_OA_SECRET_KEY || "").trim());
+}
+
 export function verifyZaloOaWebhookSignature(args: {
   rawBody: string;
   signatureHeader?: string | null;
   appId?: string;
   timestamp?: string | number;
 }): boolean {
-  const secret = (process.env.ZALO_OA_SECRET_KEY || ZALO_APP_SECRET || "").trim();
+  const oaSecret = (process.env.ZALO_OA_SECRET_KEY || "").trim();
   const sig = String(args.signatureHeader || "").trim();
-  if (!secret || !sig) return false;
+  if (!oaSecret) return true; // Chưa bật khóa OA Secret Key -> cho qua bước setup/ping từ Zalo
+  if (!sig) return false;
   const providedMac = sig.replace(/^mac=/i, "").trim().toLowerCase();
   const appId = String(args.appId || ZALO_APP_ID || "").trim();
   const ts = args.timestamp !== undefined ? String(args.timestamp) : "";
-  const candidates = [
-    crypto.createHash("sha256").update(`${appId}${args.rawBody}${ts}${secret}`).digest("hex"),
-    crypto.createHmac("sha256", secret).update(args.rawBody).digest("hex"),
-  ];
+  const secrets = Array.from(new Set([oaSecret, ZALO_APP_SECRET].filter(Boolean)));
+  const candidates: string[] = [];
+  for (const secret of secrets) {
+    candidates.push(
+      crypto.createHash("sha256").update(`${appId}${args.rawBody}${ts}${secret}`).digest("hex"),
+      crypto.createHmac("sha256", secret).update(args.rawBody).digest("hex")
+    );
+  }
   return candidates.some((expected) => {
     try {
       const a = Buffer.from(providedMac, "hex");
