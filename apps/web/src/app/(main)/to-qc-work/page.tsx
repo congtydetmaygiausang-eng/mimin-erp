@@ -16,6 +16,7 @@ import { normalizeBoUiPhanCong } from "@/lib/bo-delivery-status";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { applyStageColorEntries, type StageColorEntry } from "@/lib/stage-color-input";
 import { useSession } from "@/components/session-provider";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { findColorEntryByIdxOrName } from "@/lib/in-theu-logic";
 
@@ -851,13 +852,16 @@ export default function UiQCPage() {
     <div className="space-y-5 animate-fade-in">
       {/* Header */}
       <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 space-y-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-            <ShieldCheck className="w-7 h-7 text-emerald-600" /> QC – Kiểm tra chất lượng
-          </h1>
-          <p className="text-sm font-bold text-slate-600 mt-1">
-            {lcPendingQC.length} lô chờ kiểm · {tongSPChoKiem.toLocaleString()} SP
-          </p>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
+              <ShieldCheck className="w-7 h-7 text-emerald-600" /> QC – Kiểm tra chất lượng
+            </h1>
+            <p className="text-sm font-bold text-slate-600 mt-1">
+              {lcPendingQC.length} lô chờ kiểm · {tongSPChoKiem.toLocaleString()} SP
+            </p>
+          </div>
+          <StageQrScanButton scope="qc" label="Quét QR QC" />
         </div>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
           {[

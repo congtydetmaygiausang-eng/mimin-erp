@@ -26,6 +26,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { useSession } from "@/components/session-provider";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { LOCAL_ACCOUNT_MODE } from "@/lib/local-account-mode";
 import { localActiveAccount } from "@/lib/local-account-store";
@@ -430,22 +431,25 @@ export default function CongViecCatPage() {
               {lcCoCat.length} lệnh cắt · {tongSLChuaCat.toLocaleString()} SP chưa cắt
             </p>
           </div>
-          {(() => {
-            const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc), "active_cutting"));
-            if (resettable.length === 0) return null;
-            return (
-              <button
-                type="button"
-                disabled={resetUnreceivedLoading}
-                onClick={() => setConfirmBatchResetOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60"
-                title="Đưa tất cả các lệnh đang cắt / có lỗi về trạng thái Chưa nhận việc để cập nhật lại từng mã"
-              >
-                <RotateCcw className="w-4 h-4" />
-                <span>Đưa tất cả về Chưa nhận việc ({resettable.length})</span>
-              </button>
-            );
-          })()}
+          <div className="flex items-center gap-2 flex-wrap">
+            <StageQrScanButton scope="cat" label="Quét QR Tổ Cắt" />
+            {(() => {
+              const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc), "active_cutting"));
+              if (resettable.length === 0) return null;
+              return (
+                <button
+                  type="button"
+                  disabled={resetUnreceivedLoading}
+                  onClick={() => setConfirmBatchResetOpen(true)}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60"
+                  title="Đưa tất cả các lệnh đang cắt / có lỗi về trạng thái Chưa nhận việc để cập nhật lại từng mã"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Đưa tất cả về Chưa nhận việc ({resettable.length})</span>
+                </button>
+              );
+            })()}
+          </div>
         </div>
 
         {/* KPIs */}

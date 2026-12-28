@@ -154,23 +154,29 @@ test("Partner scanning respects Partner Lock and follows cho_giao -> dang_lam ->
   const inTheuWorking = { ...inTheu, trangThaiCD: "dang_lam" as const };
   const step2 = resolveQrScanPlan({ lc, pc: inTheuWorking, user: partnerVui, qrGcCode: "GC-IN-006" });
   assert.equal(step2.allowed, true);
-  assert.equal(step2.action, "bao_giao_hang");
-  assert.equal(step2.nextStatus, "cho_qc");
+  assert.equal(step2.action, "xac_nhan_nhan_hang");
+  assert.equal(step2.nextStatus, "hoan_thanh");
   assert.equal(step2.totalTran, 320);
 
   const built = buildQrStagePatchAndRecord({
     lc,
     pc: inTheuWorking,
     user: partnerVui,
-    action: "bao_giao_hang",
+    action: "xac_nhan_nhan_hang",
     colors: buildDefaultStageReceiveItems(lc, inTheuWorking),
     nowIso: "2026-12-28T14:20:00",
   });
   assert.equal(built.ok, true);
-  assert.equal(built.nextStatus, "cho_qc");
+  assert.equal(built.nextStatus, "hoan_thanh");
   assert.equal(built.patchData.soLuongHoanThanh, 320);
-  assert.equal(built.kiemDemRecord?.chotHoanTat, false);
+  assert.equal(built.patchData.soLuongDatCuoi, 320);
+  assert.equal(built.kiemDemRecord?.chotHoanTat, true);
   assert.equal(built.kiemDemRecord?.congDoan, "in_theu");
+
+  // Khâu sau (May) bị chặn nếu In/Thêu chưa hoàn thành theo quy trình 10 bước
+  const blockedMay = resolveQrScanPlan({ lc, pc: lc.phanCong[2], user: khoUser });
+  assert.equal(blockedMay.allowed, false);
+  assert.ok(blockedMay.reason?.includes("10 bước"));
 });
 
 test("Warehouse/Checker can approve cho_qc or receive directly to hoan_thanh, and locks duplicate scans", () => {

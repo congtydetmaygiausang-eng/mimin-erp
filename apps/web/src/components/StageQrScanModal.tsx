@@ -1,9 +1,11 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowRight,
   Camera,
   CheckCircle2,
   Clock,
@@ -13,7 +15,6 @@ import {
   QrCode,
   ShieldAlert,
   ShieldCheck,
-  Truck,
   Upload,
   X,
 } from "lucide-react";
@@ -44,6 +45,17 @@ interface ActiveQrTarget {
   fromUrl?: boolean;
 }
 
+const SCOPE_LABELS: Record<QrStageScope, string> = {
+  all: "Phiếu Cắt / Gia Công",
+  cat: "Tổ Cắt",
+  in_theu: "In / Thêu",
+  may: "Tổ May",
+  qc: "QC — Kiểm tra chất lượng",
+  khuy_nut: "Khuy Nút",
+  ui: "Tổ Ủi",
+  dong_goi: "Đóng Gói Nhập Kho",
+};
+
 function StageQrScanControllerInner({
   scope = "all",
   label = "Quét QR Phiếu",
@@ -60,6 +72,7 @@ function StageQrScanControllerInner({
   const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
   const { addRecord } = useKiemDemGiaCong();
 
+  const [mounted, setMounted] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [target, setTarget] = useState<ActiveQrTarget | null>(null);
   const [manualStageId, setManualStageId] = useState("");
@@ -67,8 +80,12 @@ function StageQrScanControllerInner({
   const [editQtyMode, setEditQtyMode] = useState(false);
   const [note, setNote] = useState("");
   const [evidencePhoto, setEvidencePhoto] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingAction, setSubmittingAction] = useState<string | null>(null);
   const [completedBanner, setCompletedBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Tự mở modal xử lý ngay tại tab khi người dùng quét QR bằng Camera ĐT từ link ?qr_lc=...
   const urlLc = (searchParams.get("qr_lc") || "").trim();
@@ -183,93 +200,369 @@ function StageQrScanControllerInner({
     );
   };
 
-  const handleExecuteAction = useCallback(async () => {
-    if (!lc || !selectedPc || !user || !scanPlan || !scanPlan.allowed || submitting) return;
-    if (sigState.invalid) {
-      toast.error("Mã QR có chữ ký không hợp lệ, không thể cập nhật.");
-      return;
-    }
-    const action = scanPlan.action;
-    if (action !== "nhan_viec" && action !== "bao_giao_hang" && action !== "xac_nhan_nhan_hang") {
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const built = buildQrStagePatchAndRecord({
-        lc,
-        pc: selectedPc,
-        user,
-        action,
-        colors: colorItems.length > 0 ? colorItems : scanPlan.defaultColors,
-        ghiChu: note,
-        bangChungUrl: evidencePhoto || undefined,
-      });
-
-      if (!built.ok) {
-        toast.error(built.error || "Không thể cập nhật khâu từ QR.");
+  const handleExecuteAction = useCallback(
+    async (chosenAction: "nhan_viec" | "xac_nhan_nhan_hang") => {
+      if (!lc || !selectedPc || !user || !scanPlan || !scanPlan.allowed || submittingAction) return;
+      if (sigState.invalid) {
+        toast.error("Mã QR có chữ ký không hợp lệ, không thể cập nhật.");
         return;
       }
 
-      const ok = await capNhatCongDoan(lc.id, selectedPc.id, built.patchData);
-      if (!ok) return;
+      setSubmittingAction(chosenAction);
+      try {
+        const built = buildQrStagePatchAndRecord({
+          lc,
+          pc: selectedPc,
+          user,
+          action: chosenAction,
+          colors: colorItems.length > 0 ? colorItems : scanPlan.defaultColors,
+          ghiChu: note,
+          bangChungUrl: evidencePhoto || undefined,
+        });
 
-      if (built.nextDsMau && action !== "nhan_viec") {
-        await suaLenhCat(lc.id, { dsMau: built.nextDsMau }, user);
+        if (!built.ok) {
+          toast.error(built.error || "Không thể cập nhật khâu từ QR.");
+          return;
+        }
+
+        const ok = await capNhatCongDoan(lc.id, selectedPc.id, built.patchData);
+        if (!ok) return;
+
+        if (built.nextDsMau && chosenAction !== "nhan_viec") {
+          await suaLenhCat(lc.id, { dsMau: built.nextDsMau }, user);
+        }
+
+        if (built.kiemDemRecord) {
+          await addRecord(built.kiemDemRecord);
+        }
+
+        logWorkflow(
+          user,
+          "update",
+          chosenAction === "nhan_viec"
+            ? `Quét QR nhận việc ${lc.id} · ${selectedPc.tenCongDoan}`
+            : `Quét QR hoàn thành & chuyển khâu ${lc.id} · ${selectedPc.tenCongDoan} (${totalDat} SP${totalLoi > 0 ? `, lỗi ${totalLoi}` : ""}) → ${scanPlan.nextStageLabel}`,
+          lc.id,
+          { module: actorKind === "partner" ? "gia-cong-ngoai" : "lenh-cat" }
+        ).catch(() => {});
+
+        const msg =
+          chosenAction === "nhan_viec"
+            ? `Đã nhận việc khâu ${selectedPc.tenCongDoan} (${lc.id})`
+            : `Đã hoàn tất ${selectedPc.tenCongDoan} (${totalDat.toLocaleString("vi-VN")} SP) → Mở khóa ${scanPlan.nextStageLabel}`;
+
+        setCompletedBanner(msg);
+        toast.success(msg);
+      } finally {
+        setSubmittingAction(null);
       }
+    },
+    [
+      lc,
+      selectedPc,
+      user,
+      scanPlan,
+      submittingAction,
+      sigState.invalid,
+      colorItems,
+      note,
+      evidencePhoto,
+      capNhatCongDoan,
+      suaLenhCat,
+      addRecord,
+      actorKind,
+      totalDat,
+      totalLoi,
+    ]
+  );
 
-      if (built.kiemDemRecord) {
-        await addRecord(built.kiemDemRecord);
-      }
+  const scannerTitle = `Quét Mã QR — ${SCOPE_LABELS[scope] || "Gia Công"}`;
 
-      logWorkflow(
-        user,
-        "update",
-        action === "nhan_viec"
-          ? `Quét QR nhận việc ${lc.id} · ${selectedPc.tenCongDoan}`
-          : action === "bao_giao_hang"
-            ? `Gia công quét QR báo giao ${lc.id} · ${selectedPc.tenCongDoan} (${totalDat} SP${totalLoi > 0 ? `, lỗi ${totalLoi}` : ""})`
-            : `Kho quét QR xác nhận nhận ${lc.id} · ${selectedPc.tenCongDoan} (${totalDat} SP${totalLoi > 0 ? `, lỗi ${totalLoi}` : ""})`,
-        lc.id,
-        { module: actorKind === "partner" ? "gia-cong-ngoai" : "lenh-cat" }
-      ).catch(() => {});
+  const actionModalPortal =
+    mounted && target && typeof document !== "undefined"
+      ? createPortal(
+          <div className="fixed inset-0 z-[9999] bg-slate-950/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-t-3xl sm:rounded-3xl shadow-2xl w-full sm:max-w-xl h-[90dvh] sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden animate-fade-in">
+              {/* Top Banner (Cố định) */}
+              <div className="shrink-0 p-4 sm:p-5 bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 text-white flex items-start justify-between gap-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                    <span className="text-[11px] uppercase tracking-wider text-teal-300 font-bold">
+                      {actorKind === "partner"
+                        ? "🏭 Gia Công · Chuyển khâu QR"
+                        : actorKind === "warehouse"
+                          ? "📦 Xác nhận 10 công đoạn QR"
+                          : "👀 Chế độ Xem"}
+                    </span>
+                    {!sigState.invalid && !sigState.missing ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                        <ShieldCheck className="w-3 h-3" /> QR Hợp lệ
+                      </span>
+                    ) : sigState.missing ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold">
+                        <Clock className="w-3 h-3" /> Nhập mã
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/30 border border-rose-400 text-rose-100 text-[10px] font-bold">
+                        <ShieldAlert className="w-3 h-3" /> Sai chữ ký QR
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-black font-mono break-all leading-tight">
+                    {lc?.id || target.lc}
+                  </h2>
+                  {lc && (
+                    <p className="text-xs sm:text-sm font-semibold text-slate-200 mt-0.5 line-clamp-2">
+                      [{lc.maSP}] {lc.tenSP}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={closeActionModal}
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white shrink-0"
+                  aria-label="Đóng"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
-      const msg =
-        action === "nhan_viec"
-          ? `Đã nhận việc khâu ${selectedPc.tenCongDoan} (${lc.id})`
-          : action === "bao_giao_hang"
-            ? `Đã báo giao ${totalDat.toLocaleString("vi-VN")} SP (${selectedPc.tenCongDoan}) → Chờ Kho xác nhận`
-            : `Hoàn thành ${selectedPc.tenCongDoan} (${totalDat.toLocaleString("vi-VN")} SP) · Đã chuyển ${scanPlan.nextStageLabel}`;
+              {/* Body (Cuộn độc lập, không bao giờ che nút dưới) */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-3.5">
+                {!lc && (
+                  <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 text-rose-700 dark:text-rose-300 text-sm flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 shrink-0" />
+                    Không tìm thấy Lệnh Cắt {target.lc} trên hệ thống.
+                  </div>
+                )}
 
-      setCompletedBanner(msg);
-      toast.success(msg);
-    } finally {
-      setSubmitting(false);
-    }
-  }, [
-    lc,
-    selectedPc,
-    user,
-    scanPlan,
-    submitting,
-    sigState.invalid,
-    colorItems,
-    note,
-    evidencePhoto,
-    capNhatCongDoan,
-    suaLenhCat,
-    addRecord,
-    actorKind,
-    totalDat,
-    totalLoi,
-  ]);
+                {lc && stageScopeMismatch && (
+                  <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 text-amber-800 dark:text-amber-200 text-sm flex items-center gap-2">
+                    <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
+                    Phiếu này thuộc khâu ({target.st}), không nằm trong tab {SCOPE_LABELS[scope]} đang mở.
+                  </div>
+                )}
 
-  const scannerTitle =
-    scope === "may"
-      ? "Quét Mã QR — Tổ May"
-      : scope === "in_theu"
-        ? "Quét Mã QR — In / Thêu"
-        : "Quét Mã QR Phiếu Cắt / Gia Công";
+                {lc && !stageScopeMismatch && candidateStages.length > 1 && (
+                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/10">
+                    <div className="text-[11px] font-bold uppercase text-slate-500 mb-2">
+                      Chọn công đoạn trong khâu ({candidateStages.length}):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {candidateStages.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setManualStageId(p.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
+                            selectedPc?.id === p.id
+                              ? "bg-teal-600 text-white border-teal-600"
+                              : "bg-white dark:bg-white/5 border-slate-200 dark:border-white/15"
+                          }`}
+                        >
+                          {p.tenCongDoan} · {TRANG_THAI_CD_LABELS[p.trangThaiCD || "cho_giao"] || "Chờ giao"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {lc && !stageScopeMismatch && selectedPc && scanPlan && (
+                  <>
+                    <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <div className="text-[11px] font-bold text-slate-400 uppercase">Công đoạn &amp; Xưởng</div>
+                        <div className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5 mt-0.5">
+                          <Factory className="w-4 h-4 text-teal-600 shrink-0" />
+                          <span>{scanPlan.stageLabel}</span>
+                        </div>
+                        <div className="text-xs font-semibold text-blue-700 dark:text-blue-300 mt-0.5">
+                          {scanPlan.xuongMa ? `${scanPlan.xuongMa} — ` : ""}
+                          {scanPlan.xuongTen}
+                        </div>
+                      </div>
+                      <div className="sm:text-right">
+                        <div className="text-[11px] font-bold text-slate-400 uppercase">Luồng 10 bước</div>
+                        <div className="text-xs sm:text-sm font-black text-amber-700 dark:text-amber-300 mt-0.5 flex sm:justify-end items-center gap-1 flex-wrap">
+                          <span>{TRANG_THAI_CD_LABELS[selectedPc.trangThaiCD || "cho_giao"] || "Chờ giao"}</span>
+                          <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                          <span className="text-emerald-700 dark:text-emerald-300">{scanPlan.nextStageLabel}</span>
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          Định mức: <b>{scanPlan.totalTran.toLocaleString("vi-VN")}</b> SP
+                          {actorKind === "warehouse" && Number(selectedPc.donGia) > 0
+                            ? ` · ${formatVND(totalDat * Number(selectedPc.donGia))}`
+                            : ""}
+                        </div>
+                      </div>
+                    </div>
+
+                    {completedBanner && (
+                      <div className="rounded-2xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 text-emerald-800 dark:text-emerald-200 flex items-center gap-2 text-sm font-bold">
+                        <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
+                        {completedBanner}
+                      </div>
+                    )}
+
+                    {!scanPlan.allowed && (
+                      <div
+                        className={`rounded-2xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm ${
+                          scanPlan.action === "da_hoan_thanh"
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                            : "border-rose-300 bg-rose-50 text-rose-800"
+                        }`}
+                      >
+                        <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
+                        <div>
+                          <div className="font-black">
+                            {scanPlan.action === "da_hoan_thanh"
+                              ? "Khâu này đã Hoàn thành"
+                              : "Chưa thể chuyển khâu"}
+                          </div>
+                          <p>{scanPlan.reason}</p>
+                        </div>
+                      </div>
+                    )}
+
+                    {scanPlan.allowed && !sigState.invalid && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-black uppercase text-slate-600 dark:text-slate-300">
+                            Số lượng ({colorItems.length} màu · {totalDat} Đạt{totalLoi > 0 ? ` / ${totalLoi} Lỗi` : ""})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditQtyMode((v) => !v)}
+                            className="text-xs font-bold text-teal-700 dark:text-teal-300 underline shrink-0"
+                          >
+                            {editQtyMode ? "Thu gọn" : "Thiếu / lỗi? Sửa SL"}
+                          </button>
+                        </div>
+
+                        <div className="divide-y divide-slate-200 dark:divide-white/10 rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden">
+                          {colorItems.map((c) => (
+                            <div key={c.mauIdx} className="px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm">
+                              <div className="min-w-0">
+                                <div className="font-bold text-slate-900 dark:text-white truncate">{c.mau}</div>
+                                <div className="text-[11px] text-slate-500">
+                                  Định mức: {c.tranSL}
+                                  {c.slLoi > 0 && <span className="ml-2 text-rose-600 font-bold">· Lỗi: {c.slLoi}</span>}
+                                </div>
+                              </div>
+                              {editQtyMode ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={c.tranSL || 99999}
+                                  value={c.slDat}
+                                  onChange={(e) => handleUpdateColorDat(c.mauIdx, Number(e.target.value))}
+                                  className="w-20 px-2 py-1 text-xs font-bold text-right rounded-xl border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800"
+                                />
+                              ) : (
+                                <span className="font-black text-emerald-700 dark:text-emerald-300 shrink-0">{c.slDat} SP</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <label className="cursor-pointer flex items-center gap-2 p-2.5 rounded-2xl border border-dashed border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.02]">
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                const r = new FileReader();
+                                r.onload = () => typeof r.result === "string" && setEvidencePhoto(r.result);
+                                r.readAsDataURL(f);
+                                e.target.value = "";
+                              }}
+                            />
+                            {evidencePhoto ? (
+                              <img src={evidencePhoto} alt="Ảnh phiếu" className="w-9 h-9 rounded-lg object-cover border shrink-0" />
+                            ) : (
+                              <Camera className="w-5 h-5 text-teal-600 shrink-0" />
+                            )}
+                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 truncate">
+                              <Upload className="w-3.5 h-3.5 shrink-0" />
+                              {evidencePhoto ? "Đã đính kèm ảnh" : "Chụp ảnh phiếu"}
+                            </span>
+                          </label>
+                          <input
+                            type="text"
+                            value={note}
+                            onChange={(e) => setNote(e.target.value)}
+                            placeholder="Ghi chú giao nhận..."
+                            className="px-3 py-2 text-xs rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/5"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Sticky Action Footer (Luôn ghim dính ở đáy màn hình PWA mobile, không bao giờ bị cắt!) */}
+              {lc && !stageScopeMismatch && selectedPc && scanPlan && scanPlan.allowed && !sigState.invalid && (
+                <div className="shrink-0 border-t border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900 p-3.5 sm:p-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] space-y-2">
+                  {scanPlan.action === "nhan_viec" ? (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(submittingAction)}
+                        onClick={() => void handleExecuteAction("nhan_viec")}
+                        className="flex-1 py-3 px-4 rounded-2xl font-black text-sm text-white bg-blue-600 hover:bg-blue-700 shadow-md flex items-center justify-center gap-2 disabled:opacity-60"
+                      >
+                        {submittingAction === "nhan_viec" ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <PackageCheck className="w-4 h-4" />
+                        )}
+                        Nhận Hàng Bắt Đầu Làm
+                      </button>
+                      {scanPlan.allowDirectComplete && (
+                        <button
+                          type="button"
+                          disabled={Boolean(submittingAction)}
+                          onClick={() => void handleExecuteAction("xac_nhan_nhan_hang")}
+                          className="flex-1 py-3 px-4 rounded-2xl font-black text-sm text-white bg-emerald-600 hover:bg-emerald-700 shadow-md flex items-center justify-center gap-1.5 disabled:opacity-60"
+                        >
+                          {submittingAction === "xac_nhan_nhan_hang" ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>Xong &amp; Chuyển → {scanPlan.nextStageLabel}</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={Boolean(submittingAction)}
+                      onClick={() => void handleExecuteAction("xac_nhan_nhan_hang")}
+                      className="w-full py-3.5 px-4 rounded-2xl font-black text-sm sm:text-base text-white bg-emerald-600 hover:bg-emerald-700 shadow-lg flex items-center justify-center gap-2 disabled:opacity-60"
+                    >
+                      {submittingAction === "xac_nhan_nhan_hang" ? (
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                      )}
+                      <span>
+                        Hoàn Tất ({totalDat} SP) &amp; Chuyển → {scanPlan.nextStageLabel}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <>
@@ -292,9 +585,7 @@ function StageQrScanControllerInner({
         onDetected={(res) => {
           if (!doesStageMatchScope(res.st, scope)) {
             toast.warning(
-              scope === "may"
-                ? `Phiếu ${res.lc} đang quét thuộc khâu khác (${res.st}), không phải Tổ May.`
-                : `Phiếu ${res.lc} đang quét thuộc khâu khác (${res.st}), không phải In/Thêu.`
+              `Phiếu ${res.lc} đang quét thuộc khâu khác (${res.st}), không phải ${SCOPE_LABELS[scope]}.`
             );
             return;
           }
@@ -312,272 +603,13 @@ function StageQrScanControllerInner({
         }}
       />
 
-      {/* Modal cập nhật QR ngay tại chỗ trong tab hiện tại */}
-      {target && (
-        <div className="fixed inset-0 z-[125] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/15 rounded-3xl shadow-2xl w-full max-w-xl overflow-hidden my-auto animate-fade-in">
-            {/* Top Banner */}
-            <div className="p-4 sm:p-5 bg-gradient-to-br from-slate-900 via-slate-800 to-teal-900 text-white flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="text-[11px] uppercase tracking-wider text-teal-300 font-bold">
-                  {actorKind === "partner"
-                    ? "🏭 Gia Công cập nhật tại khâu"
-                    : actorKind === "warehouse"
-                      ? "📦 Kho / Kiểm Đếm xác nhận"
-                      : "👀 Chế độ Xem"}
-                </div>
-                <h2 className="text-xl font-black font-mono mt-0.5 truncate">{lc?.id || target.lc}</h2>
-                {lc && (
-                  <p className="text-xs sm:text-sm font-semibold text-slate-200 truncate">
-                    [{lc.maSP}] {lc.tenSP}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                {!sigState.invalid && !sigState.missing ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold">
-                    <ShieldCheck className="w-3 h-3" /> QR Hợp lệ
-                  </span>
-                ) : sigState.missing ? (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
-                    <Clock className="w-3 h-3" /> Nhập mã
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/30 border border-rose-400 text-rose-100 text-[11px] font-bold">
-                    <ShieldAlert className="w-3 h-3" /> Sai chữ ký QR
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={closeActionModal}
-                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white"
-                  aria-label="Đóng"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-5 space-y-4 max-h-[78vh] overflow-y-auto">
-              {!lc && (
-                <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 text-rose-700 dark:text-rose-300 text-sm flex items-center gap-2">
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
-                  Không tìm thấy Lệnh Cắt {target.lc} trên hệ thống.
-                </div>
-              )}
-
-              {lc && stageScopeMismatch && (
-                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 text-amber-800 dark:text-amber-200 text-sm flex items-center gap-2">
-                  <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600" />
-                  Phiếu này thuộc khâu ({target.st}), không nằm trong tab hiện tại.
-                </div>
-              )}
-
-              {lc && !stageScopeMismatch && candidateStages.length > 1 && (
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/10">
-                  <div className="text-[11px] font-bold uppercase text-slate-500 mb-2">
-                    Chọn công đoạn trong khâu ({candidateStages.length}):
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {candidateStages.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setManualStageId(p.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border ${
-                          selectedPc?.id === p.id
-                            ? "bg-teal-600 text-white border-teal-600"
-                            : "bg-white dark:bg-white/5 border-slate-200 dark:border-white/15"
-                        }`}
-                      >
-                        {p.tenCongDoan} · {TRANG_THAI_CD_LABELS[p.trangThaiCD || "cho_giao"] || "Chờ giao"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {lc && !stageScopeMismatch && selectedPc && scanPlan && (
-                <>
-                  <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <div className="text-[11px] font-bold text-slate-400 uppercase">Công đoạn &amp; Xưởng</div>
-                      <div className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-1.5 mt-0.5">
-                        <Factory className="w-4 h-4 text-teal-600" />
-                        {scanPlan.stageLabel}
-                      </div>
-                      <div className="text-xs font-semibold text-blue-700 dark:text-blue-300 mt-0.5">
-                        {scanPlan.xuongMa ? `${scanPlan.xuongMa} — ` : ""}
-                        {scanPlan.xuongTen}
-                      </div>
-                    </div>
-                    <div className="sm:text-right">
-                      <div className="text-[11px] font-bold text-slate-400 uppercase">Trạng thái</div>
-                      <div className="text-sm font-black text-amber-700 dark:text-amber-300 mt-0.5">
-                        {TRANG_THAI_CD_LABELS[selectedPc.trangThaiCD || "cho_giao"] || "Chờ giao"}
-                      </div>
-                      <div className="text-xs text-slate-500 mt-0.5">
-                        Định mức: <b>{scanPlan.totalTran.toLocaleString("vi-VN")}</b> SP
-                        {actorKind === "warehouse" && Number(selectedPc.donGia) > 0
-                          ? ` · ${formatVND(totalDat * Number(selectedPc.donGia))}`
-                          : ""}
-                      </div>
-                    </div>
-                  </div>
-
-                  {completedBanner && (
-                    <div className="rounded-2xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 p-3.5 text-emerald-800 dark:text-emerald-200 flex items-center gap-2 text-sm font-bold">
-                      <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-                      {completedBanner}
-                    </div>
-                  )}
-
-                  {!scanPlan.allowed && (
-                    <div
-                      className={`rounded-2xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm ${
-                        scanPlan.action === "da_hoan_thanh"
-                          ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                          : scanPlan.action === "da_bao_giao_cho_kho"
-                            ? "border-sky-300 bg-sky-50 text-sky-800"
-                            : "border-rose-300 bg-rose-50 text-rose-800"
-                      }`}
-                    >
-                      <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
-                      <div>
-                        <div className="font-black">
-                          {scanPlan.action === "da_hoan_thanh"
-                            ? "Khâu này đã Hoàn thành"
-                            : scanPlan.action === "da_bao_giao_cho_kho"
-                              ? "Đang chờ Kho kiểm nhận"
-                              : "Không thể cập nhật"}
-                        </div>
-                        <p>{scanPlan.reason}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  {scanPlan.allowed && !sigState.invalid && (
-                    <>
-                      {scanPlan.action !== "nhan_viec" && (
-                        <div className="space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-black uppercase text-slate-600 dark:text-slate-300">
-                              Số lượng ({colorItems.length} màu · {totalDat} Đạt{totalLoi > 0 ? ` / ${totalLoi} Lỗi` : ""})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setEditQtyMode((v) => !v)}
-                              className="text-xs font-bold text-teal-700 underline"
-                            >
-                              {editQtyMode ? "Thu gọn" : "Thiếu / lỗi? Sửa SL"}
-                            </button>
-                          </div>
-
-                          <div className="divide-y divide-slate-200 dark:divide-white/10 rounded-2xl border border-slate-200 dark:border-white/10 overflow-hidden">
-                            {colorItems.map((c) => (
-                              <div key={c.mauIdx} className="px-3 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm">
-                                <div className="min-w-0">
-                                  <div className="font-bold text-slate-900 dark:text-white truncate">{c.mau}</div>
-                                  <div className="text-[11px] text-slate-500">
-                                    Định mức: {c.tranSL}
-                                    {c.slLoi > 0 && <span className="ml-2 text-rose-600 font-bold">· Lỗi: {c.slLoi}</span>}
-                                  </div>
-                                </div>
-                                {editQtyMode ? (
-                                  <input
-                                    type="number"
-                                    min={0}
-                                    max={c.tranSL || 99999}
-                                    value={c.slDat}
-                                    onChange={(e) => handleUpdateColorDat(c.mauIdx, Number(e.target.value))}
-                                    className="w-20 px-2 py-1 text-xs font-bold text-right rounded-xl border border-slate-300 dark:border-white/20 bg-white dark:bg-slate-800"
-                                  />
-                                ) : (
-                                  <span className="font-black text-emerald-700">{c.slDat} SP</span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                            <label className="cursor-pointer flex items-center gap-2 p-2.5 rounded-2xl border border-dashed border-slate-300 dark:border-white/20 bg-slate-50 dark:bg-white/[0.02]">
-                              <input
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                className="hidden"
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  if (!f) return;
-                                  const r = new FileReader();
-                                  r.onload = () => typeof r.result === "string" && setEvidencePhoto(r.result);
-                                  r.readAsDataURL(f);
-                                  e.target.value = "";
-                                }}
-                              />
-                              {evidencePhoto ? (
-                                <img src={evidencePhoto} alt="Ảnh phiếu" className="w-9 h-9 rounded-lg object-cover border shrink-0" />
-                              ) : (
-                                <Camera className="w-5 h-5 text-teal-600 shrink-0" />
-                              )}
-                              <span className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1 truncate">
-                                <Upload className="w-3.5 h-3.5 shrink-0" />
-                                {evidencePhoto ? "Đã đính kèm ảnh" : "Chụp ảnh phiếu"}
-                              </span>
-                            </label>
-                            <input
-                              type="text"
-                              value={note}
-                              onChange={(e) => setNote(e.target.value)}
-                              placeholder="Ghi chú giao nhận..."
-                              className="px-3 py-2 text-xs rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-white/5"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => void handleExecuteAction()}
-                        className={`w-full py-3 px-4 rounded-2xl font-black text-sm text-white shadow-md flex items-center justify-center gap-2 disabled:opacity-60 ${
-                          scanPlan.action === "nhan_viec"
-                            ? "bg-blue-600 hover:bg-blue-700"
-                            : scanPlan.action === "bao_giao_hang"
-                              ? "bg-violet-600 hover:bg-violet-700"
-                              : "bg-emerald-600 hover:bg-emerald-700"
-                        }`}
-                      >
-                        {submitting ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : scanPlan.action === "nhan_viec" ? (
-                          <>
-                            <PackageCheck className="w-4 h-4" /> Xác Nhận Nhận Hàng &amp; Bắt Đầu Làm
-                          </>
-                        ) : scanPlan.action === "bao_giao_hang" ? (
-                          <>
-                            <Truck className="w-4 h-4" /> Báo Đã Xong &amp; Giao {totalDat} SP Về Kho
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 className="w-4 h-4" /> Kho Xác Nhận Nhận {totalDat} SP → Hoàn Thành
-                          </>
-                        )}
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {actionModalPortal}
     </>
   );
 }
 
 /**
- * Nút quét QR & hộp xử lý tại chỗ trong đúng tab của từng khâu (Tổ May, In/Thêu, Trang chủ Gia công, Kiểm đếm).
+ * Nút quét QR & hộp xử lý tại chỗ trong đúng tab của từng khâu (Tổ Cắt, In/Thêu, Tổ May, QC, Khuy Nút, Ủi, Đóng Gói, Kiểm Đếm).
  */
 export function StageQrScanButton({
   scope = "all",
