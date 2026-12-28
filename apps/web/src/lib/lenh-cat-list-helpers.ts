@@ -3,8 +3,15 @@ import type {
   LenhCat,
   TrangThaiLenhCat,
 } from "./data/lenh-cat-store";
-import { sortPhanCongTheoQuyTrinh } from "./data/cong-doan-helper";
 import {
+  sanSangChoCongDoan,
+  soLuongDatCuaCongDoan,
+  sortPhanCongTheoQuyTrinh,
+} from "./data/cong-doan-helper";
+import {
+  getInTheuTarget,
+  getMayComponent,
+  getUiComponent,
   isCuttingStage,
   isDongGoiStage,
   isInTheuStage,
@@ -33,6 +40,34 @@ export type LenhCatWorkflowProgressSummary = {
   currentStageName: string;
   statusKind: LenhCatWorkflowStatusKind;
 };
+
+export type LenhCatTimelineSegmentStatus =
+  | "hoan_thanh"
+  | "dang_lam"
+  | "cho_qc"
+  | "co_loi"
+  | "cho_giao"
+  | "chua_toi";
+
+export interface LenhCatTimelineSegment {
+  id: string;
+  code: string;
+  fullName: string;
+  status: LenhCatTimelineSegmentStatus;
+  ownerName: string;
+  qtyDone: number;
+  qtyLoi: number;
+  qtyPlan: number;
+}
+
+export interface LenhCatStageTimelineSummary {
+  doneCount: number;
+  totalCount: number;
+  percent: number;
+  summaryText: string;
+  summaryTone: "emerald" | "rose" | "sky" | "amber" | "indigo" | "slate";
+  segments: LenhCatTimelineSegment[];
+}
 
 const roundTo3Decimals = (value: number): number =>
   Math.round((Number(value) || 0) * 1000) / 1000;
@@ -108,6 +143,187 @@ export function formatShortStageLabel(stage: Pick<CongDoanItem, "id" | "tenCongD
   if (isUiStage(stage)) return "Ủi";
   if (isDongGoiStage(stage)) return "Đóng gói";
   return (stage.tenCongDoan || stage.id || "Khác").trim();
+}
+
+export function formatTimelineStageCode(
+  stage: Pick<CongDoanItem, "id" | "tenCongDoan">
+): string {
+  if (isCuttingStage(stage)) return "Cắt";
+  if (isInTheuStage(stage)) {
+    const raw = (stage.tenCongDoan || "").toLowerCase();
+    const target = getInTheuTarget(stage);
+    const kind = raw.includes("dập") || raw.includes("dap")
+      ? "Dập"
+      : raw.includes("thêu") || raw.includes("theu")
+      ? "Thêu"
+      : "In";
+    if (target === "ao") return `${kind} Áo`;
+    if (target === "quan") return `${kind} Quần`;
+    return kind === "In" && (raw.includes("thêu") || !raw.trim()) ? "In/Thêu" : kind;
+  }
+  if (isMayStage(stage)) {
+    const comp = getMayComponent(stage);
+    if (comp === "ao") return "May Áo";
+    if (comp === "quan") return "May Quần";
+    return "May";
+  }
+  if (isQCStage(stage)) return "QC";
+  if (isKhuyNutStage(stage)) return "Khuy";
+  if (isUiStage(stage)) {
+    const comp = getUiComponent(stage);
+    if (comp === "ao") return "Ủi Áo";
+    if (comp === "quan") return "Ủi Quần";
+    return "Ủi";
+  }
+  if (isDongGoiStage(stage)) return "ĐG";
+  return (stage.tenCongDoan || stage.id || "Khác").trim();
+}
+
+function summarizeSegmentCodes(prefix: string, items: LenhCatTimelineSegment[]): string {
+  const codes = Array.from(new Set(items.map((item) => item.code)));
+  const head = codes.slice(0, 2).join(", ");
+  return codes.length > 2 ? `${prefix}: ${head} +${codes.length - 2}` : `${prefix}: ${head}`;
+}
+
+/**
+ * Tạo dữ liệu thanh tiến trình đa đoạn (live từng công đoạn trong `lc.phanCong`),
+ * phân biệt chính xác khâu đã xong, đang chạy song song, chờ QC, đang mở chờ nhận việc
+ * và khâu còn khóa chưa tới lượt.
+ */
+export function summarizeLenhCatStageTimeline(
+  lc: Pick<LenhCat, "trangThai" | "phanCong" | "tongSL" | "tongSLThucTe" | "dsMau">,
+  resolveOwnerName?: (rawName?: string) => string
+): LenhCatStageTimelineSummary {
+  const stages = sortPhanCongTheoQuyTrinh(
+    (lc.phanCong || []).filter((pc) => !isNhapKhoStage(pc))
+  );
+  const totalCount = stages.length;
+  const effectiveStatus = resolveConsistentLenhCatStatus(lc);
+  const isOrderDone = effectiveStatus === "HoanThanh";
+  const isDraftOrder = effectiveStatus === "Nhap" || effectiveStatus === "DaTao";
+
+  const segments: LenhCatTimelineSegment[] = stages.map((pc) => {
+    let status: LenhCatTimelineSegmentStatus;
+    const rawTT = pc.trangThaiCD;
+    if (isOrderDone || rawTT === "hoan_thanh") {
+      status = "hoan_thanh";
+    } else if (rawTT === "co_loi") {
+      status = "co_loi";
+    } else if (rawTT === "cho_qc") {
+      status = "cho_qc";
+    } else if (rawTT === "dang_lam") {
+      status = "dang_lam";
+    } else if (!isDraftOrder && sanSangChoCongDoan(lc as LenhCat, pc)) {
+      status = "cho_giao";
+    } else {
+      status = "chua_toi";
+    }
+
+    const declaredQty = soLuongDatCuaCongDoan(lc as LenhCat, pc);
+    const qtyDone = declaredQty ?? (Number(pc.soLuongHoanThanh) || 0);
+    const qtyLoi = Number(pc.soLuongLoi) || 0;
+    const qtyPlan = Number(pc.soLuong) || Number(lc.tongSLThucTe) || Number(lc.tongSL) || 0;
+    const rawOwner = pc.nguoiTen?.trim() || "Chưa phân công";
+    const ownerName = resolveOwnerName ? resolveOwnerName(rawOwner) : rawOwner;
+
+    return {
+      id: pc.id,
+      code: formatTimelineStageCode(pc),
+      fullName: (pc.tenCongDoan || pc.id || "Công đoạn").trim(),
+      status,
+      ownerName,
+      qtyDone,
+      qtyLoi,
+      qtyPlan,
+    };
+  });
+
+  const doneCount = segments.filter((s) => s.status === "hoan_thanh").length;
+  const percent =
+    totalCount === 0
+      ? 0
+      : isOrderDone || doneCount === totalCount
+      ? 100
+      : Math.round((doneCount / totalCount) * 100);
+
+  if (totalCount === 0) {
+    return {
+      doneCount: 0,
+      totalCount: 0,
+      percent: isOrderDone ? 100 : 0,
+      summaryText: isOrderDone ? "Hoàn tất toàn bộ" : "Chưa phân công",
+      summaryTone: isOrderDone ? "emerald" : "slate",
+      segments: [],
+    };
+  }
+
+  if (isOrderDone || doneCount === totalCount) {
+    return {
+      doneCount: totalCount,
+      totalCount,
+      percent: 100,
+      summaryText: "Hoàn tất toàn bộ",
+      summaryTone: "emerald",
+      segments,
+    };
+  }
+
+  const errorSegments = segments.filter((s) => s.status === "co_loi");
+  if (errorSegments.length > 0) {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      summaryText: summarizeSegmentCodes("Lỗi", errorSegments),
+      summaryTone: "rose",
+      segments,
+    };
+  }
+
+  const runningSegments = segments.filter((s) => s.status === "dang_lam");
+  if (runningSegments.length > 0) {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      summaryText: summarizeSegmentCodes("Đang", runningSegments),
+      summaryTone: "amber",
+      segments,
+    };
+  }
+
+  const qcSegments = segments.filter((s) => s.status === "cho_qc");
+  if (qcSegments.length > 0) {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      summaryText: summarizeSegmentCodes("Chờ QC", qcSegments),
+      summaryTone: "sky",
+      segments,
+    };
+  }
+
+  const waitingSegments = segments.filter((s) => s.status === "cho_giao");
+  if (waitingSegments.length > 0) {
+    return {
+      doneCount,
+      totalCount,
+      percent,
+      summaryText: summarizeSegmentCodes("Chờ nhận", waitingSegments),
+      summaryTone: "indigo",
+      segments,
+    };
+  }
+
+  return {
+    doneCount,
+    totalCount,
+    percent,
+    summaryText: "Chờ triển khai",
+    summaryTone: "slate",
+    segments,
+  };
 }
 
 /**

@@ -2,7 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   NGUON_VAI_TON_KHO_VALUE,
+  PRE_IMPORT_RETURN_SOURCE,
+  PRE_IMPORT_SOURCE,
+  buildPreImportLedger,
   buildVaiNhapSubmissionMeta,
+  formatPreImportNote,
+  formatPreImportReturnNote,
+  getOpenPreImportsForSku,
+  planPreImportReturnAllocations,
   resolveVaiNhapSourceChange,
   resolveVaiTonKhoUnitPrice,
 } from "./kho-vai-nhap-utils";
@@ -123,4 +130,99 @@ test("resolveVaiTonKhoUnitPrice prioritizes live Kho Vai Thanh Pham unit price o
     }),
     74000
   );
+});
+
+test("buildPreImportLedger tracks multiple pre-imports, partial/full returns to exact entries & FIFO, and prevents over-return", () => {
+  const tx1 = {
+    id: "GD-1",
+    ngay: "2026-12-20",
+    loai: "NHAP",
+    loaiKho: "vai",
+    maVT: "VAI-01",
+    tenVT: "TRẮNG",
+    soLuong: 120,
+    donGia: 68000,
+    nguonNhap: PRE_IMPORT_SOURCE,
+    nguoiThucHien: "Anh Cường",
+    ghiChu: formatPreImportNote({
+      entryId: "NT-A1",
+      lenhRef: "LC-2026-0435",
+      note: "Ứng trước cắt áo trắng",
+    }),
+  };
+  const tx2 = {
+    id: "GD-2",
+    ngay: "2026-12-23",
+    loai: "NHAP",
+    loaiKho: "vai",
+    maVT: "VAI-01",
+    tenVT: "TRẮNG",
+    soLuong: 200,
+    donGia: 68000,
+    nguonNhap: PRE_IMPORT_SOURCE,
+    nguoiThucHien: "Anh Cường",
+    ghiChu: formatPreImportNote({
+      entryId: "NT-B2",
+      lenhRef: "LC-2026-0439",
+      note: "Ứng thêm chờ nhuộm",
+    }),
+  };
+  const txReturnPartial = {
+    id: "GD-3",
+    ngay: "2026-12-26",
+    loai: "XUAT",
+    loaiKho: "vai",
+    maVT: "VAI-01",
+    tenVT: "TRẮNG",
+    soLuong: 150,
+    donGia: 68000,
+    nguonNhap: PRE_IMPORT_RETURN_SOURCE,
+    nguoiThucHien: "Anh Cường",
+    ghiChu: formatPreImportReturnNote({
+      targetEntryId: "NT-B2",
+      returnedToLoId: "IDLSXV-999",
+      note: "Trả lô nhuộm về",
+    }),
+  };
+
+  const ledger = buildPreImportLedger([tx1, tx2, txReturnPartial]);
+  assert.equal(ledger.totalEntries, 2);
+  assert.equal(ledger.totalOpenEntries, 2);
+  assert.equal(ledger.totalOpenKg, 170);
+  assert.equal(ledger.openSummaryByMaVT["VAI-01"]?.totalOpenKg, 170);
+  assert.equal(ledger.openSummaryByMaVT["VAI-01"]?.openCount, 2);
+
+  const entryB2 = ledger.entries.find((e) => e.entryId === "NT-B2")!;
+  assert.equal(entryB2.daTraKg, 150);
+  assert.equal(entryB2.conLaiKg, 50);
+  assert.equal(entryB2.trangThai, "TRA_MOT_PHAN");
+  assert.equal(entryB2.traLaiLogs[0]?.loId, "IDLSXV-999");
+
+  const entryA1 = ledger.entries.find((e) => e.entryId === "NT-A1")!;
+  assert.equal(entryA1.conLaiKg, 120);
+  assert.equal(entryA1.lenhRef, "LC-2026-0435");
+  assert.equal(entryA1.trangThai, "CHUA_TRA");
+
+  const openList = getOpenPreImportsForSku(ledger.entries, "VAI-01");
+  const fifoPlan = planPreImportReturnAllocations({
+    openEntries: openList,
+    maVT: "VAI-01",
+    returnKg: 140,
+  });
+  assert.equal(fifoPlan.ok, true);
+  assert.deepEqual(
+    fifoPlan.allocations.map((a) => ({ entryId: a.entryId, kg: a.kg })),
+    [
+      { entryId: "NT-A1", kg: 120 },
+      { entryId: "NT-B2", kg: 20 },
+    ]
+  );
+
+  const overPlan = planPreImportReturnAllocations({
+    openEntries: openList,
+    maVT: "VAI-01",
+    returnKg: 80,
+    targetEntryId: "NT-B2",
+  });
+  assert.equal(overPlan.ok, false);
 });
