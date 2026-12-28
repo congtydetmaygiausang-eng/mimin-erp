@@ -7,11 +7,11 @@
 
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText } from "lucide-react";
+import { Search, Shirt, Sparkles, TrendingUp, X, Plus, Package, Tag, ShoppingCart, Store, RotateCcw, Send, Eye, Trash2, FileText, Factory } from "lucide-react";
 import { resolveProductDisplayMedia } from "@/components/danh-muc-sp/product-media-utils";
 import { useDanhMucSP, type SanPham, getDeletedDanhMucSPIds, addDeletedDanhMucSPId } from "@/lib/data/danh-muc-sp-store";
 import { useBangGia, enrichSanPhamListWithBangGia } from "@/lib/data/bang-gia-store";
-import { LOAI_SP_LABELS, type LoaiSP } from "@/lib/data/lenh-cat-store";
+import { LOAI_SP_LABELS, useLenhCat, type LoaiSP } from "@/lib/data/lenh-cat-store";
 import { useGioHang } from "@/lib/data/gio-hang-store";
 import { useDonHang } from "@/lib/data/don-hang-store";
 import { toast } from "sonner";
@@ -77,6 +77,7 @@ export default function DanhMucSanPhamPage() {
     }
   }, [searchParams, router]);
   const { themKHSX } = useKHSX();
+  const { dsLenhCat } = useLenhCat();
   const { dsSanPham, loading, themSP, suaSP, xoaSP, refresh } = useDanhMucSP();
   const { layGia } = useBangGia();
   const { items: gioHangItems, themVaoGio, themNhieuVaoGio, capNhatSoLuong, xoaKhoiGio, xoaGio, tongSoLuong: soLuongTrongGio } = useGioHang();
@@ -85,7 +86,7 @@ export default function DanhMucSanPhamPage() {
   const [search, setSearch] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("all");
   const [filterThuongHieu, setFilterThuongHieu] = useState<"all" | "Man PJ" | "Polomimin">("all");
-  const [filterTonKho, setFilterTonKho] = useState<"all" | "con-hang" | "het-hang">("all");
+  const [filterTonKho, setFilterTonKho] = useState<"all" | "con-hang" | "het-hang" | "dang-san-xuat">("all");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [wholesaleSelectMode, setWholesaleSelectMode] = useState(false);
   const [wholesaleRiProducts, setWholesaleRiProducts] = useState<SanPham[] | null>(null);
@@ -341,8 +342,120 @@ export default function DanhMucSanPhamPage() {
     return enrichSanPhamListWithBangGia(result, layGia);
   }, [dsSanPham, danhMucKho, layGia]);
 
+  // === MẪU ĐANG SẢN XUẤT: Đồng bộ nguyên bộ hình ảnh từ TẤT CẢ lệnh cắt từ ngày 01 tháng hiện tại ===
+  const dsMauDangSanXuat = useMemo<SanPham[]>(() => {
+    const now = new Date();
+    const monthStartIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+    const existingByCode = new Map<string, SanPham>();
+    for (const sp of dsDongBo) {
+      const k = String(sp.maSP || sp.id || "").trim().toUpperCase();
+      if (k) existingByCode.set(k, sp);
+    }
+
+    const fromDay1 = (dsLenhCat || [])
+      .filter((lc) => {
+        if (lc.daAn) return false;
+        const d = String(lc.ngayTao || "").slice(0, 10);
+        return d >= monthStartIso;
+      })
+      .sort((a, b) => String(b.ngayTao || "").localeCompare(String(a.ngayTao || "")));
+
+    const byModel = new Map<string, SanPham>();
+
+    for (const lc of fromDay1) {
+      const rawCode = String(lc.maSP || lc.id || "").trim();
+      if (!rawCode) continue;
+      const codeKey = rawCode.toUpperCase();
+      const existingSP = existingByCode.get(codeKey);
+      const prevBuilt = byModel.get(codeKey);
+
+      const mergedMauMap = new Map<string, SanPham["dsMau"][number]>();
+      for (const m of prevBuilt?.dsMau || []) {
+        const mk = `${m.ten}|${m.img}`.toLowerCase();
+        mergedMauMap.set(mk, { ...m });
+      }
+
+      for (const m of lc.dsMau || []) {
+        const rec = m as unknown as Record<string, unknown>;
+        const ten = String(m.ten || rec.mau || "Mặc định").trim();
+        const imgAo = String(m.img || "").trim();
+        const imgQuan = String(rec.imgQuan || "").trim();
+        const extraImgs = [imgAo, imgQuan].filter(Boolean);
+        const primaryImg = imgAo || imgQuan || "";
+        const sl = Number(m.slDuKien || 0);
+        const mk = `${ten}|${primaryImg}`.toLowerCase();
+
+        const cur = mergedMauMap.get(mk);
+        if (cur) {
+          cur.soLuongKho = (cur.soLuongKho || 0) + sl;
+          const allExtra = Array.from(new Set([...(cur.hinhAnhChiTiet || []), ...extraImgs]));
+          cur.hinhAnhChiTiet = allExtra;
+        } else {
+          mergedMauMap.set(mk, {
+            ten,
+            maSKU: String(m.maSKU || m.maVai || ten),
+            dinhMuc: Number(m.dinhMuc || 0),
+            img: primaryImg,
+            hinhAnhChiTiet: extraImgs.length > 0 ? extraImgs : undefined,
+            soLuongKho: sl,
+          });
+        }
+      }
+
+      const dsMau = Array.from(mergedMauMap.values());
+      const coverImg =
+        dsMau.find((x) => Boolean(x.img))?.img ||
+        prevBuilt?.hinhAnh ||
+        existingSP?.hinhAnh ||
+        "";
+
+      const isManPj =
+        codeKey.startsWith("PJ") ||
+        codeKey.startsWith("BPJ") ||
+        codeKey.startsWith("TPJ") ||
+        String(lc.tenSP || "").toUpperCase().includes("MANPJ");
+
+      const sizeParts = String(lc.tiLeSize || "1:2:2:2:1")
+        .split(":")
+        .map((n) => Math.max(1, Number(n) || 1));
+      const defaultSizes = sizeParts.length === 4 ? ["L", "XL", "2XL", "3XL"] : ["S", "M", "L", "XL", "XXL"];
+
+      const lcNote = `Lệnh ${lc.id} (${lc.ngayTao || ""}) · SL: ${(Number(lc.tongSL) || 0).toLocaleString("vi-VN")} SP`;
+
+      byModel.set(codeKey, {
+        ...(existingSP || {}),
+        id: existingSP?.id || rawCode,
+        maSP: rawCode,
+        tenSP: lc.tenSP || existingSP?.tenSP || rawCode,
+        loaiSP: getStrictPhanLoaiKey(lc.loaiSP || existingSP?.loaiSP || ""),
+        giaBanDuKien: existingSP?.giaBanDuKien || 0,
+        giaVonDuKien: existingSP?.giaVonDuKien || 0,
+        giaBanLe: existingSP?.giaBanLe || 0,
+        giaBanSi: existingSP?.giaBanSi || 0,
+        giaBanLo: existingSP?.giaBanLo || 0,
+        giaTikTok: existingSP?.giaTikTok || 0,
+        giaShopee: existingSP?.giaShopee || 0,
+        kenhBan: existingSP?.kenhBan || [],
+        tiLeSize: lc.tiLeSize || existingSP?.tiLeSize || "1:2:2:2:1",
+        bangSize: existingSP?.bangSize || {
+          sizes: defaultSizes.slice(0, sizeParts.length),
+          ratios: sizeParts,
+          riSo: sizeParts.reduce((a, b) => a + b, 0),
+        },
+        dsMau,
+        hinhAnh: coverImg,
+        thuongHieu: existingSP?.thuongHieu || (isManPj ? "Man PJ" : "Polomimin"),
+        trangThai: "sap-ve",
+        ghiChu: prevBuilt?.ghiChu ? `${prevBuilt.ghiChu} · ${lcNote}` : lcNote,
+        ngayTao: prevBuilt?.ngayTao || lc.ngayTao || monthStartIso,
+      });
+    }
+
+    return enrichSanPhamListWithBangGia(Array.from(byModel.values()), layGia);
+  }, [dsLenhCat, dsDongBo, layGia]);
+
   const filtered = useMemo(() => {
-    let result = dsDongBo;
+    let result = filterTonKho === "dang-san-xuat" ? dsMauDangSanXuat : dsDongBo;
     if (search) {
       const searchLower = search.toLowerCase().trim();
       const predefinedMap: Record<string, string> = {
@@ -398,8 +511,8 @@ export default function DanhMucSanPhamPage() {
       });
     }
 
-    // Lọc theo trạng thái tồn kho: Còn hàng | Hết hàng
-    if (filterTonKho !== "all") {
+    // Lọc theo trạng thái tồn kho: Còn hàng | Hết hàng (riêng tab Mẫu Đang Sản Xuất đã dùng nguồn dsMauDangSanXuat)
+    if (filterTonKho !== "all" && filterTonKho !== "dang-san-xuat") {
       result = result.filter((sp) => {
         const tonMau = tonKho[sp.id] || (sp.maSP ? tonKho[sp.maSP] : undefined) || (sp.id ? tonKho[sp.id.toUpperCase()] : undefined);
         let totalStock = 0;
@@ -434,7 +547,7 @@ export default function DanhMucSanPhamPage() {
       return dateB.localeCompare(dateA);
     });
     return result;
-  }, [dsDongBo, search, activeFilter, filterThuongHieu, filterTonKho, tonKho]);
+  }, [dsDongBo, dsMauDangSanXuat, search, activeFilter, filterThuongHieu, filterTonKho, tonKho]);
 
   // === HANDLERS (3 CTA buttons) ===
   const handleAddToCart = (sp: SanPham) => {
@@ -938,6 +1051,30 @@ export default function DanhMucSanPhamPage() {
               })}
             </div>
 
+            {/* Tab nổi bật: MẪU ĐANG SẢN XUẤT (Tất cả lệnh cắt từ ngày 01 + nguyên bộ hình ảnh) */}
+            <button
+              type="button"
+              onClick={() => setFilterTonKho(filterTonKho === "dang-san-xuat" ? "all" : "dang-san-xuat")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap flex items-center gap-1.5 cursor-pointer border shrink-0 shadow-xs ${
+                filterTonKho === "dang-san-xuat"
+                  ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white border-amber-600 shadow-amber-500/30"
+                  : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
+              }`}
+              title="Đồng bộ tự động nguyên bộ hình ảnh sản phẩm từ tất cả lệnh cắt từ ngày 01 tháng này"
+            >
+              <Factory className="w-3.5 h-3.5" />
+              <span>Mẫu Đang Sản Xuất</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                  filterTonKho === "dang-san-xuat"
+                    ? "bg-white/25 text-white"
+                    : "bg-amber-200/80 text-amber-950"
+                }`}
+              >
+                {dsMauDangSanXuat.length}
+              </span>
+            </button>
+
             {(filterThuongHieu !== "all" || filterTonKho !== "all" || activeFilter !== "all" || search) && (
               <button
                 onClick={() => {
@@ -1250,9 +1387,15 @@ export default function DanhMucSanPhamPage() {
                         {price > 0 ? `${price.toLocaleString("vi-VN")}đ` : "—"}
                       </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isHetHang ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}`}>
-                          {isHetHang ? "Hết hàng" : "Còn hàng"}
-                        </span>
+                        {filterTonKho === "dang-san-xuat" ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-800 border border-amber-300">
+                            🏭 Đang SX
+                          </span>
+                        ) : (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${isHetHang ? "bg-rose-100 text-rose-700" : "bg-emerald-100 text-emerald-700"}`}>
+                            {isHetHang ? "Hết hàng" : "Còn hàng"}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex items-center gap-1.5">
