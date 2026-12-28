@@ -407,3 +407,67 @@ export async function fetchZaloOAProfile(): Promise<{ ok: boolean; data?: unknow
   }
   return { ok: true, data: json.data };
 }
+
+/**
+ * Xác thực chữ ký Webhook `X-ZEvent-Signature: mac=<hex>` từ Zalo Developers.
+ * Công thức Zalo OA: sha256(appId + rawBody + timestamp + oaSecretKey).
+ */
+export function verifyZaloOaWebhookSignature(args: {
+  rawBody: string;
+  signatureHeader?: string | null;
+  appId?: string;
+  timestamp?: string | number;
+}): boolean {
+  const secret = (process.env.ZALO_OA_SECRET_KEY || ZALO_APP_SECRET || "").trim();
+  const sig = String(args.signatureHeader || "").trim();
+  if (!secret || !sig) return false;
+  const providedMac = sig.replace(/^mac=/i, "").trim().toLowerCase();
+  const appId = String(args.appId || ZALO_APP_ID || "").trim();
+  const ts = args.timestamp !== undefined ? String(args.timestamp) : "";
+  const candidates = [
+    crypto.createHash("sha256").update(`${appId}${args.rawBody}${ts}${secret}`).digest("hex"),
+    crypto.createHmac("sha256", secret).update(args.rawBody).digest("hex"),
+  ];
+  return candidates.some((expected) => {
+    try {
+      const a = Buffer.from(providedMac, "hex");
+      const b = Buffer.from(expected, "hex");
+      return a.length > 0 && a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * Gửi tin nhắn văn bản 1-1 qua Zalo OA CS API v3.0 (miễn phí trong 48h kể từ lúc xưởng tương tác).
+ */
+export async function sendZaloOaTextMessage(
+  userId: string,
+  text: string
+): Promise<{ ok: boolean; error?: string }> {
+  const uid = String(userId || "").trim();
+  const msgText = String(text || "").trim();
+  if (!uid || !msgText) return { ok: false, error: "Thiếu userId hoặc nội dung tin nhắn." };
+
+  const { token, error } = await getValidAccessToken();
+  if (!token) return { ok: false, error };
+
+  try {
+    const r = await fetch(`${OPENAPI_V3_BASE}/message/cs`, {
+      method: "POST",
+      headers: buildOpenApiHeaders(token),
+      body: JSON.stringify({
+        recipient: { user_id: uid },
+        message: { text: msgText.slice(0, 2000) },
+      }),
+    });
+    const json = (await r.json().catch(() => ({}))) as { error?: number; message?: string };
+    if (json.error && json.error !== 0) {
+      return { ok: false, error: json.message || `Zalo CS API lỗi [${json.error}]` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Lỗi gửi tin Zalo OA" };
+  }
+}

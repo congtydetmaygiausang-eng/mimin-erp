@@ -33,6 +33,8 @@
     "src/lib/doi-soat-gia-cong.test.ts",
     "src/lib/studio-phoi-mau-engine.test.ts",
     "src/lib/yarn-lot-metadata.test.ts",
-    "src/lib/hidden-lenh-cat-sync.test.ts"
+    "src/lib/hidden-lenh-cat-sync.test.ts",
+    "src/lib/qr-gia-cong.test.ts",
+    "src/lib/zalo-slip-intake.test.ts"
   ]
 }

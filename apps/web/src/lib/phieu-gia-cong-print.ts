@@ -32,6 +32,7 @@ import {
   isMayStage,
   type BoComponentTarget,
 } from "./production-stage-order";
+import { buildOutsourceQrUrl, renderQrSvgMarkup } from "./qr-gia-cong";
 
 export type StageSlipCategory = "in_theu" | "may" | "khac";
 
@@ -439,7 +440,14 @@ function renderSingleSlipSheet(
   slip: OutsourcePrintSlip,
   isLast: boolean
 ): string {
-  const maLenh = escapeHtml(lc.id || `LC-${new Date().getFullYear()}-0001`);
+  const rawMaLenh = lc.id || `LC-${new Date().getFullYear()}-0001`;
+  const maLenh = escapeHtml(rawMaLenh);
+  const qrUrl = buildOutsourceQrUrl({
+    lc: rawMaLenh,
+    st: slip.stageId,
+    gc: slip.xuongMa,
+  });
+  const qrSvg = renderQrSvgMarkup(qrUrl, { sizePx: 66 });
   const ngayGiaoText = formatPrintDate(new Date().toISOString().slice(0, 10));
   const hanTraText = formatPrintDate(lc.hanHoanThanh);
   const { productImg, pantsImg, fallbackImg } = resolveProductImages(lc);
@@ -657,9 +665,17 @@ function renderSingleSlipSheet(
   return `
     <div class="a4-sheet" style="${isLast ? "" : "page-break-after: always; break-after: page;"}">
       <div class="a4-body">
-        <div class="banner">${bannerTitle}</div>
-        <div class="sub-banner">
-          <b>CÔNG TY TNHH DỆT MAY GIÀU SANG (MANPJ - POLOMIMIN)</b> · 12/39 Xuân Thới Thượng 58C, Hóc Môn, TP.HCM · Hotline: 0774480916
+        <div style="display:flex;align-items:stretch;border-bottom:2px solid #102a45;">
+          <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;">
+            <div class="banner" style="flex:1 1 auto;display:flex;align-items:center;justify-content:center;">${bannerTitle}</div>
+            <div class="sub-banner" style="border-bottom:none;">
+              <b>CÔNG TY TNHH DỆT MAY GIÀU SANG (MANPJ - POLOMIMIN)</b> · 12/39 Xuân Thới Thượng 58C, Hóc Môn, TP.HCM · Hotline: 0774480916
+            </div>
+          </div>
+          <div style="flex:0 0 88px;width:88px;background:#ffffff;border-left:2px solid #102a45;padding:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;" title="${escapeHtml(qrUrl)}">
+            ${qrSvg}
+            <div style="font-size:7.5px;font-weight:900;color:#0f172a;letter-spacing:0.2px;margin-top:2px;font-family:monospace;text-align:center;line-height:1;">QUÉT QR KHÂU</div>
+          </div>
         </div>
 
         <div class="sec-title">1. THÔNG TIN ĐƠN VỊ GIA CÔNG &amp; LỆNH SẢN XUẤT</div>

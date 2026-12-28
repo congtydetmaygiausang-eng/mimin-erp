@@ -17,6 +17,7 @@ import {
   getMaNVFromUser,
 } from "@/lib/workflow-filter";
 import { MobileCard, EmptyState, DateDisplay, RoleBadge, ScopeBadge } from "@/components/ui";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { formatVNDShort } from "@/lib/data/real-data";
 
 export default function TrangChuGiaCongPage() {
@@ -71,14 +72,17 @@ export default function TrangChuGiaCongPage() {
               <ScopeBadge scope="SELF" size="xs" />
             </div>
           </div>
-          <Link
-            href="/cong-viec"
-            className="btn-primary text-sm inline-flex items-center gap-1.5 shrink-0"
-          >
-            <Briefcase className="w-4 h-4" />
-            Tất cả việc
-            <ArrowRight className="w-3 h-3" />
-          </Link>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <StageQrScanButton scope="all" label="Quét QR Phiếu" />
+            <Link
+              href="/cong-viec"
+              className="btn-primary text-sm inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Briefcase className="w-4 h-4" />
+              Tất cả việc
+              <ArrowRight className="w-3 h-3" />
+            </Link>
+          </div>
         </div>
       </div>
 

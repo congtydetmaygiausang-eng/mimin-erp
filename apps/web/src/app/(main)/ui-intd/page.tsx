@@ -38,6 +38,7 @@ import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
 import { useSession } from "@/components/session-provider";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { isOutsourcePartnerUser, isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { SanLuongGiaCongTab } from "../to-may-work/components/SanLuongGiaCongTab";
 
@@ -177,14 +178,17 @@ export default function UiInTheuPage() {
     <div className="space-y-5 animate-fade-in">
       {/* Transparent Glassmorphism Header Card */}
       <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 mb-5 space-y-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-            <Palette className="w-7 h-7 text-violet-600" /> Tổ In / Thêu – Công việc
-          </h1>
-          <p className="text-sm font-bold text-slate-600 mt-1">
-            {pendingIntdCount} lệnh đang chờ / đang làm
-            {intdKpi.hoanThanh > 0 ? ` (${intdKpi.hoanThanh} đã hoàn thành)` : ""}
-          </p>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
+              <Palette className="w-7 h-7 text-violet-600" /> Tổ In / Thêu – Công việc
+            </h1>
+            <p className="text-sm font-bold text-slate-600 mt-1">
+              {pendingIntdCount} lệnh đang chờ / đang làm
+              {intdKpi.hoanThanh > 0 ? ` (${intdKpi.hoanThanh} đã hoàn thành)` : ""}
+            </p>
+          </div>
+          <StageQrScanButton scope="in_theu" label="Quét QR In / Thêu" />
         </div>
 
         {/* KPI */}

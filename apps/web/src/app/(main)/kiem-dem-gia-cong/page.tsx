@@ -24,6 +24,7 @@ import {
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { canCreate, canDelete } from "@/lib/permissions";
 import {
@@ -41,6 +42,7 @@ import { useKiemDemGiaCong } from "@/lib/use-kiem-dem-gia-cong";
 import { generatePhieuKiemDemA4HTML } from "@/lib/phieu-kiem-dem-print";
 import { NhanHangGiaCongModal } from "./components/NhanHangGiaCongModal";
 import { LichSuBangChungModal } from "./components/LichSuBangChungModal";
+import { ZaloQueueReviewTab } from "./components/ZaloQueueReviewTab";
 
 function formatShortDateTime(iso: string): string {
   if (!iso) return "—";
@@ -243,6 +245,8 @@ export default function KiemDemGiaCongPage() {
   const [historyStageFilter, setHistoryStageFilter] = useState<
     "all" | KiemDemStageKey
   >("all");
+  const [activeViewTab, setActiveViewTab] = useState<"kiem_dem" | "zalo_queue">("kiem_dem");
+  const [zaloPendingCount, setZaloPendingCount] = useState(0);
 
   // Tổng hợp danh sách kiểm đếm cho tất cả lệnh cắt đang chạy / hoàn thành
   const allSummaries = useMemo(() => {
@@ -538,6 +542,25 @@ export default function KiemDemGiaCongPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <StageQrScanButton scope="all" label="Quét QR Nhận Hàng" />
+          <button
+            type="button"
+            onClick={() =>
+              setActiveViewTab((prev) => (prev === "kiem_dem" ? "zalo_queue" : "kiem_dem"))
+            }
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl border transition-colors ${
+              activeViewTab === "zalo_queue"
+                ? "bg-sky-600 text-white border-sky-600 shadow-sm"
+                : "bg-white dark:bg-white/[0.04] text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30 hover:bg-sky-50"
+            }`}
+          >
+            Phiếu Từ Zalo OA
+            {zaloPendingCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black">
+                {zaloPendingCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => refresh()}
@@ -557,6 +580,13 @@ export default function KiemDemGiaCongPage() {
         </div>
       </div>
 
+      {activeViewTab === "zalo_queue" ? (
+        <ZaloQueueReviewTab
+          onApprovedRecord={addRecord}
+          onPendingCountChange={setZaloPendingCount}
+        />
+      ) : (
+      <>
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
@@ -1135,6 +1165,8 @@ export default function KiemDemGiaCongPage() {
             ))}
           </div>
         </>
+      )}
+      </>
       )}
 
       {/* Modal Nhận Hàng & Ký Xác Nhận */}

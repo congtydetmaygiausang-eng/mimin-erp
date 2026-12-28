@@ -32,7 +32,11 @@ export function AppShell({ children, moduleClass = "bg-module-default" }: { chil
 
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/login/");
+      const fullPath =
+        typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/";
+      const target =
+        fullPath && fullPath !== "/" ? `/login/?redirect=${encodeURIComponent(fullPath)}` : "/login/";
+      router.replace(target);
     }
   }, [user, loading, router]);
 
