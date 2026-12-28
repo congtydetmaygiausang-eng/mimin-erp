@@ -1,4 +1,4 @@
-import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
+import { resolveBoCoCatalogImage } from "../../../lib/data/bo-co-images";
 
 export interface KhoAccessoryItem {
   maVT: string;

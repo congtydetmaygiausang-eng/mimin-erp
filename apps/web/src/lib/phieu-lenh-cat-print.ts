@@ -10,6 +10,7 @@
 
 import { LOAI_SP_LABELS, type LenhCat, type LoaiSP, type MauVai } from "./data/lenh-cat-store";
 import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
+import { buildOutsourceQrUrl, renderQrSvgMarkup } from "./qr-gia-cong";
 
 export interface PhieuLenhCatPrintOptions {
   tenCongTy?: string;
@@ -103,6 +104,8 @@ export function generatePhieuLenhCatA4HTML(
   const opts = { ...DEFAULT_OPTIONS, ...customOptions };
 
   const maLenh = lc.id || `LC-${new Date().getFullYear()}-0001`;
+  const lenhQrUrl = buildOutsourceQrUrl({ lc: maLenh });
+  const lenhQrSvg = renderQrSvgMarkup(lenhQrUrl, { sizePx: 66 });
   const ngayBatDauText = formatPrintDate(lc.ngayTao);
   const hanHoanThanhText = formatPrintDate(lc.hanHoanThanh);
 
@@ -703,20 +706,26 @@ export function generatePhieuLenhCatA4HTML(
   <!-- Trang giấy A4 Chuẩn Vừa Vặn 100% Đầy Khổ Giấy Không Tràn Trang -->
   <div class="a4-sheet">
     <div class="a4-main-content">
-      <!-- 1. Header Banner -->
-      <div class="banner-header">
-        LỆNH CẮT SẢN XUẤT - ${opts.thuongHieu}
-      </div>
-
-      <!-- 2. Company Banner (Tên công ty lớn hơn, thông tin công ty bố cục xuống dòng rõ ràng) -->
-      <div class="company-banner">
-        <div class="company-name">${opts.tenCongTy}</div>
-        <div class="company-sub">
-          <span>Địa chỉ: <b>${opts.diaChi}</b></span>
-          <span class="company-sep">•</span>
-          <span>MST: <b>${opts.mst}</b></span>
-          <span class="company-sep">•</span>
-          <span>Hotline: <b>${opts.soDienThoai}</b></span>
+      <!-- 1 & 2. Header Banner + QR định danh Lệnh Cắt -->
+      <div style="display:flex;align-items:stretch;border-bottom:2px solid #102a45;">
+        <div style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column;">
+          <div class="banner-header" style="flex:1 1 auto;display:flex;align-items:center;justify-content:center;">
+            LỆNH CẮT SẢN XUẤT - ${opts.thuongHieu}
+          </div>
+          <div class="company-banner" style="border-bottom:none;">
+            <div class="company-name">${opts.tenCongTy}</div>
+            <div class="company-sub">
+              <span>Địa chỉ: <b>${opts.diaChi}</b></span>
+              <span class="company-sep">•</span>
+              <span>MST: <b>${opts.mst}</b></span>
+              <span class="company-sep">•</span>
+              <span>Hotline: <b>${opts.soDienThoai}</b></span>
+            </div>
+          </div>
+        </div>
+        <div style="flex:0 0 88px;width:88px;background:#ffffff;border-left:2px solid #102a45;padding:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+          ${lenhQrSvg}
+          <div style="font-size:7.5px;font-weight:900;color:#0f172a;letter-spacing:0.2px;margin-top:2px;font-family:monospace;text-align:center;line-height:1;">QUÉT QR LỆNH</div>
         </div>
       </div>
 

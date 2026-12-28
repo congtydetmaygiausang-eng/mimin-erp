@@ -137,6 +137,21 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
     }
   }, [shouldAutoRedirectFromDashboard, landingRoute, router]);
 
+  const preRoute = findRouteModule(pathname);
+  const preHasQrParam =
+    mounted && typeof window !== "undefined" && new URLSearchParams(window.location.search).has("qr_lc");
+  const preHasAccess = preRoute ? userRoles.some((role) => canView(role, preRoute.module, user)) : true;
+
+  useEffect(() => {
+    if (!mounted || loading || !user || !preRoute) return;
+    if (!preHasAccess && preHasQrParam && hasAnyAccessibleModule && landingRoute && typeof window !== "undefined") {
+      const target = `${landingRoute}${window.location.search}`;
+      if (target !== `${pathname}${window.location.search}`) {
+        router.replace(target);
+      }
+    }
+  }, [mounted, loading, user, preRoute, preHasAccess, preHasQrParam, hasAnyAccessibleModule, landingRoute, pathname, router]);
+
   useEffect(() => {
     if (!mounted || loading) return;
     if (!user) return; // AppShell handles redirect to /login
@@ -173,7 +188,12 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
           <p className="text-sm text-slate-500 mb-3">Vui lòng đăng nhập để tiếp tục.</p>
           <button
             onClick={() => {
-              const target = pathname && pathname !== "/" ? `/login/?redirect=${encodeURIComponent(pathname)}` : "/login/";
+              const fullPath =
+                typeof window !== "undefined"
+                  ? `${pathname || "/"}${window.location.search || ""}`
+                  : pathname || "/";
+              const target =
+                fullPath && fullPath !== "/" ? `/login/?redirect=${encodeURIComponent(fullPath)}` : "/login/";
               router.replace(target);
             }}
             className="px-4 py-2 bg-blue-500 text-white rounded-lg text-sm font-semibold"
@@ -232,7 +252,19 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!userRoles.some(role => canView(role, route.module, user))) {
+  const hasQrParam =
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("qr_lc");
+  const hasAccess = userRoles.some((role) => canView(role, route.module, user));
+
+  if (!hasAccess) {
+    if (hasQrParam && hasAnyAccessibleModule) {
+      return (
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <Loader2 className="w-6 h-6 animate-spin text-teal-600" />
+          <span className="ml-2 text-sm text-slate-500">Đang chuyển vào đúng khâu của bạn...</span>
+        </div>
+      );
+    }
     logAudit({ user, action: "permission_denied", module: route.module as any, description: `Denied ${pathname}`, }).catch(() => {});
     return (
       <div className="flex items-center justify-center min-h-[60vh] p-4">
