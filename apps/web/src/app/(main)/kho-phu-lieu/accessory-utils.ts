@@ -1,3 +1,5 @@
+import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
+
 export interface KhoAccessoryItem {
   maVT: string;
   tenVT: string;
@@ -650,6 +652,9 @@ export function buildAccessoryProductImageDataUrl(params: {
   loai?: string;
   mauSac?: string;
 }): string {
+  const boCoImg = resolveBoCoCatalogImage(params);
+  if (boCoImg) return boCoImg;
+
   const sku = (params.maVT || "PL").trim();
   const productName = (params.tenVT || sku).trim();
   const category = (params.loai || "Phụ liệu").trim();
@@ -813,9 +818,15 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
         : (existing?.mauSac || defaultBo.mauSac);
       const fabricImg =
         matchedFabric?.hinh_anh || parseAccessoryNote(matchedFabric?.ghi_chu).imageUrl || "";
+      const catalogBoImg = resolveBoCoCatalogImage({
+        maVT: defaultBo.maVT,
+        tenVT: `Bo Cổ Trơn - ${colorName}`,
+        loai: existing?.loai || defaultBo.loai,
+        mauSac: colorName,
+      });
       const preservedImg = isCustomNonGenericImage(existing?.hinhAnh)
         ? existing?.hinhAnh
-        : fabricImg || existing?.hinhAnh || defaultBo.hinhAnh;
+        : catalogBoImg || fabricImg || existing?.hinhAnh || defaultBo.hinhAnh;
 
       updatedCount += 1;
       return {
@@ -938,6 +949,12 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
 
     const fabricImg =
       fabric.hinh_anh || parseAccessoryNote(fabric.ghi_chu).imageUrl || undefined;
+    const catalogBoImg = resolveBoCoCatalogImage({
+      maVT: newSku,
+      tenVT: `Bo Cổ Trơn - ${colorName}`,
+      loai: "Bo cổ",
+      mauSac: colorName,
+    });
 
     addedBoItems.push({
       maVT: newSku,
@@ -952,7 +969,7 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
       tonCay: 0,
       tyLeHaoHut: 0,
       kho: "Kho phụ liệu",
-      hinhAnh: fabricImg,
+      hinhAnh: catalogBoImg || fabricImg,
       ghiChu: `Đồng bộ từ vải ${fabric.sku} (${colorName})`,
     } as T);
   }

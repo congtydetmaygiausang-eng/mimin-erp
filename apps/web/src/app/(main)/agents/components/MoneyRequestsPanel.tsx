@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Wallet, CheckCircle2, XCircle, RefreshCw, ChevronDown, ChevronUp } from "lucide-react";
 import { useSession } from "@/components/session-provider";
+import { supabase } from "@/lib/supabase/client";
 
 interface MoneyRequestItem {
   id: string;
@@ -24,12 +25,36 @@ export function MoneyRequestsPanel() {
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [accessNotice, setAccessNotice] = useState<string | null>(null);
+
+  const getAuthHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = {};
+    try {
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        const token = data?.session?.access_token;
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+    } catch {
+      /* fallback to cookie session */
+    }
+    return headers;
+  };
 
   const load = async () => {
     setLoading(true);
+    setAccessNotice(null);
     try {
-      const res = await fetch("/api/money-requests/");
-      const json = await res.json();
+      const headers = await getAuthHeaders();
+      const res = await fetch("/api/money-requests/", { headers });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        setItems([]);
+        setAccessNotice(
+          json?.error || "Chỉ tài khoản Ban Giám Đốc / Quản lý duyệt chi mới xem được mục này."
+        );
+        return;
+      }
       if (json.ok && Array.isArray(json.items)) {
         setItems(json.items);
       }
@@ -42,14 +67,15 @@ export function MoneyRequestsPanel() {
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [user?.email]);
 
   const handleDecision = async (id: string, action: "approve" | "reject") => {
     setBusyId(id);
     try {
+      const headers = await getAuthHeaders();
       const res = await fetch(`/api/money-requests/${id}/${action}/`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify({
           nguoi_duyet: user?.name || user?.email || "Hồ Minh Sang",
         }),
@@ -98,7 +124,11 @@ export function MoneyRequestsPanel() {
         </button>
       </div>
 
-      {items.length === 0 ? (
+      {accessNotice ? (
+        <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-900/40 p-4 text-xs text-amber-800 dark:text-amber-300 text-center">
+          🔒 {accessNotice}
+        </div>
+      ) : items.length === 0 ? (
         <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 p-4 text-xs text-slate-500 text-center">
           Chưa có đề nghị chi tiền nào từ Orchestrator Mavis.
         </div>
