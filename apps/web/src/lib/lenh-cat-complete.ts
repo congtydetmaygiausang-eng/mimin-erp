@@ -17,6 +17,7 @@ import {
   isMayStage,
   isNhapKhoStage,
   isQCStage,
+  resolvePlanSizeRowsForColor,
 } from "./production-stage-order";
 
 function completeCatChiTiet(catChiTiet?: CatChiTiet): CatChiTiet | undefined {
@@ -330,14 +331,11 @@ export function buildCompletedOrderSyncPatch(
       const existingCt = findStageColorEntry(rawStage.chiTietMau, idx, cleanName, hasDup);
       const existingSizes = resolveExistingStageSizes(mau, rawStage);
       const existingSizeSum = sumSizeRows(existingSizes);
+      const resolvedPlan = resolvePlanSizeRowsForColor(mau, isPantsStage(rawStage));
       const planSizes =
-        isPantsStage(rawStage) &&
-        Array.isArray(mau.phanBoSizeQuan) &&
-        mau.phanBoSizeQuan.length > 0
-          ? mau.phanBoSizeQuan
-          : Array.isArray(mau.phanBoSize) && mau.phanBoSize.length > 0
-          ? mau.phanBoSize
-          : mau.phanBoSizeQuan || [];
+        resolvedPlan.length > 0
+          ? resolvedPlan
+          : mau.phanBoSizeQuan || mau.phanBoSize || [];
       const planSum = sumSizeRows(planSizes) || Number(mau.slDuKien) || 0;
 
       let slNhan = 0;

@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { extractOutsourcePrintSlips } from "./phieu-gia-cong-print";
+import { resolvePlanSizeRowsForColor } from "./production-stage-order";
 import {
   buildCompletedOrderSyncPatch,
   buildCompletedPhanCong,
@@ -560,4 +562,69 @@ test("8. buildReopenedOrderPatch mở lại lệnh HoanThanh về Đang làm: re
   assert.equal(ledgerRes.nextList[0]?.soLuongGiao, 0);
   assert.equal(ledgerRes.nextList[1]?.trangThai, "Đã thanh toán");
   assert.equal(ledgerRes.nextList[1]?.soLuongGiao, 750);
+});
+
+test("10. LC-2026-0454 (TINA 09): bỏ qua phanBoSizeQuan lệch slDuKien để phiếu May Áo = May Quần = 548", () => {
+  const sizes = (qtyPerSize: number) => [
+    { size: "4X", sl: qtyPerSize },
+    { size: "5X", sl: qtyPerSize },
+    { size: "6X", sl: qtyPerSize },
+    { size: "7X", sl: qtyPerSize },
+  ];
+
+  const order = makeOrder({
+    id: "LC-2026-0454",
+    maSP: "TINA 09-HÀNG ĐẶT",
+    tenSP: "BỘ TRÒN CHẠY DÂY",
+    loaiSP: "BoCoTron",
+    tongSL: 548,
+    trangThai: "Nhap",
+    dsMau: [
+      makeColor({ ten: "KEM 029", slDuKien: 96, phanBoSize: sizes(24), phanBoSizeQuan: sizes(37) }),
+      makeColor({ ten: "TRẮNG", slDuKien: 96, phanBoSize: sizes(24), phanBoSizeQuan: sizes(37) }),
+      makeColor({ ten: "ĐEN THƯỜNG", slDuKien: 80, phanBoSize: sizes(20), phanBoSizeQuan: sizes(37) }),
+      makeColor({ ten: "XANH ĐEN THƯỜNG", slDuKien: 96, phanBoSize: sizes(24), phanBoSizeQuan: sizes(37) }),
+      makeColor({ ten: "RÊU 036", slDuKien: 84, phanBoSize: sizes(21), phanBoSizeQuan: sizes(21) }),
+      makeColor({ ten: "XANH ĐÁ 08", slDuKien: 96, phanBoSize: sizes(24), phanBoSizeQuan: sizes(24) }),
+    ],
+    phanCong: [
+      makeStage("may_ao", "May áo", { nguoiMa: "GC-0155", loaiNguoi: "xuong_ngoai" }),
+      makeStage("may_quan", "May quần", { nguoiMa: "GC-QUAN-001", loaiNguoi: "xuong_ngoai" }),
+    ],
+  });
+
+  const slips = extractOutsourcePrintSlips(order);
+  const mayAoSlip = slips.find((s) => s.stageId === "may_ao");
+  const mayQuanSlip = slips.find((s) => s.stageId === "may_quan");
+  assert.ok(mayAoSlip);
+  assert.ok(mayQuanSlip);
+
+  const tongAo = mayAoSlip.mauItems.reduce((sum, item) => sum + item.tongSL, 0);
+  const tongQuan = mayQuanSlip.mauItems.reduce((sum, item) => sum + item.tongSL, 0);
+  assert.equal(tongAo, 548);
+  assert.equal(tongQuan, 548);
+  assert.equal(mayQuanSlip.mauItems[0]?.soLop, 24);
+  assert.equal(mayQuanSlip.mauItems[2]?.tongSL, 80);
+
+  // Giữ nguyên nếu phanBoSizeQuan khớp đúng slDuKien (khác phân bố size nhưng cùng tổng SL)
+  const customValidColor = makeColor({
+    ten: "CUSTOM",
+    slDuKien: 100,
+    phanBoSize: [
+      { size: "M", sl: 25 },
+      { size: "L", sl: 25 },
+      { size: "XL", sl: 25 },
+      { size: "2XL", sl: 25 },
+    ],
+    phanBoSizeQuan: [
+      { size: "M", sl: 20 },
+      { size: "L", sl: 30 },
+      { size: "XL", sl: 30 },
+      { size: "2XL", sl: 20 },
+    ],
+  });
+  assert.deepEqual(
+    resolvePlanSizeRowsForColor(customValidColor, true),
+    customValidColor.phanBoSizeQuan
+  );
 });

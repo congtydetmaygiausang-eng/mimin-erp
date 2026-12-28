@@ -6,7 +6,7 @@ import type {
   TrangThaiCongDoan,
 } from "./data/lenh-cat-store";
 import { resolveInTheuCellState } from "./in-theu-display";
-import { isCuttingStage, isInTheuStage } from "./production-stage-order";
+import { isCuttingStage, isInTheuStage, resolvePlanSizeRowsForColor } from "./production-stage-order";
 import { computeToCatMetrics } from "./to-cat-logic";
 
 export type InTheuQuickFilterKey =
@@ -181,12 +181,8 @@ export function buildInTheuInitialInputsFromCut(args: {
   }
 
   const isQuan = pc.id.includes("quan") || pc.tenCongDoan?.toLowerCase().includes("quần");
-  const planSizes =
-    isQuan && Array.isArray(mau.phanBoSizeQuan) && mau.phanBoSizeQuan.length > 0
-      ? mau.phanBoSizeQuan
-      : Array.isArray(mau.phanBoSize) && mau.phanBoSize.length > 0
-      ? mau.phanBoSize
-      : templateSizes;
+  const resolvedPlanSizes = resolvePlanSizeRowsForColor(mau, isQuan);
+  const planSizes = resolvedPlanSizes.length > 0 ? resolvedPlanSizes : templateSizes;
 
   for (const cutStage of cutStages) {
     const ct = findColorEntryByIdxOrName(
