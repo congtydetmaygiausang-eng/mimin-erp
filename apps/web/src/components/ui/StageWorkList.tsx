@@ -573,13 +573,13 @@ export function StageWorkList({
   return (
     <div className="space-y-4">
       {/* ===== BỘ ĐIỀU KHIỂN & BỘ LỌC CHUẨN ERP ===== */}
-      <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-sm p-3.5 space-y-3">
-        {/* Hàng 1: Tabs Trạng thái và Toggle View (Mặc định Dạng Bảng) */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+      <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-sm p-3 sm:p-3.5 space-y-2.5 sm:space-y-3">
+        {/* Hàng 1: Tabs Trạng thái và Toggle View (Mặc định Dạng Danh Sách) */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 sm:gap-3">
           <TabBar 
             tabs={[
-              { key: "dang_lam", label: "Đang chờ / Đang làm", count: dangLamList.length },
-              { key: "hoan_thanh", label: "Đã hoàn thành", count: hoanThanhList.length },
+              { key: "dang_lam", label: "Đang chờ / Làm", count: dangLamList.length },
+              { key: "hoan_thanh", label: "Hoàn thành", count: hoanThanhList.length },
               ...(extraTabs?.map((t) => ({ key: t.key, label: t.label, count: t.count, icon: t.icon })) || [])
             ]}
             active={activeTab}
@@ -588,20 +588,22 @@ export function StageWorkList({
           
           {/* Toggle [ Dạng Danh Sách ] (Mặc định) ⇋ [ Dạng Thẻ ] */}
           {!isExtraTabActive && (
-            <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 shadow-2xs self-end sm:self-auto shrink-0">
+            <div className="grid grid-cols-2 sm:inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200 shadow-2xs w-full sm:w-auto shrink-0">
               <button 
+                type="button"
                 onClick={() => handleSetViewMode("list")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${viewMode === "list" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"}`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-h-[34px] transition-all cursor-pointer ${viewMode === "list" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"}`}
                 title="Xem danh sách dạng dòng tối ưu"
               >
-                <List className="w-3.5 h-3.5" /> Dạng Danh Sách
+                <List className="w-3.5 h-3.5 shrink-0" /> Dạng Danh Sách
               </button>
               <button 
+                type="button"
                 onClick={() => handleSetViewMode("card")}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${viewMode === "card" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"}`}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap min-h-[34px] transition-all cursor-pointer ${viewMode === "card" ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60"}`}
                 title="Xem danh sách dạng thẻ trực quan"
               >
-                <LayoutGrid className="w-3.5 h-3.5" /> Dạng Thẻ
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" /> Dạng Thẻ
               </button>
             </div>
           )}
@@ -611,7 +613,7 @@ export function StageWorkList({
         {!isExtraTabActive && (
           <>
             {quickFilterChips && (
-              <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-100">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile flex-nowrap sm:flex-wrap pt-1.5 border-t border-slate-100">
                 {quickFilterChips.map((chip) => {
                   const isActive = quickStatusFilter === chip.key;
                   return (
@@ -619,7 +621,7 @@ export function StageWorkList({
                       key={chip.key}
                       type="button"
                       onClick={() => setQuickStatusFilter(chip.key)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1.5 ${
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                         isActive
                           ? `${chip.activeClass} shadow-2xs`
                           : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
@@ -634,16 +636,16 @@ export function StageWorkList({
                 })}
               </div>
             )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-1 border-t border-slate-100">
+            <div className="grid grid-cols-2 lg:grid-cols-12 gap-2 pt-1.5 border-t border-slate-100">
           {/* 1. Ô tìm kiếm Mã SP, Mã Lệnh, Tên SP */}
-          <div className="lg:col-span-5 relative">
+          <div className="col-span-2 lg:col-span-5 relative">
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Tìm mã SP (VD: M01), mã lệnh (LC-...), tên SP, màu..."
+                placeholder="Tìm mã SP (M01), mã lệnh (LC-...), màu..."
                 className="w-full pl-9 pr-8 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium placeholder:text-slate-400 transition"
               />
               {searchTerm && (
@@ -659,47 +661,47 @@ export function StageWorkList({
           </div>
 
           {/* 2. Dropdown Phân loại sản phẩm */}
-          <div className="lg:col-span-3 relative">
+          <div className="col-span-1 lg:col-span-3 relative">
             <div className="relative flex items-center">
-              <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-3 pointer-events-none" />
+              <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-2.5 sm:left-3 pointer-events-none" />
               <select
                 value={selectedLoaiSP}
                 onChange={(e) => setSelectedLoaiSP(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                className="w-full pl-8 pr-6 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
               >
-                <option value="ALL">Tất cả loại SP ({danhSachLoaiSP.length})</option>
+                <option value="ALL">Loại SP ({danhSachLoaiSP.length})</option>
                 {danhSachLoaiSP.map((loai) => (
                   <option key={loai} value={loai}>
                     {LOAI_SP_LABELS[loai as keyof typeof LOAI_SP_LABELS] || loai}
                   </option>
                 ))}
               </select>
-              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              <div className="absolute right-2 pointer-events-none text-slate-400 text-[10px]">▼</div>
             </div>
           </div>
 
           {/* 3. Dropdown Người phụ trách */}
-          <div className="lg:col-span-2 relative">
+          <div className="col-span-1 lg:col-span-2 relative">
             <div className="relative flex items-center">
-              <User className="w-3.5 h-3.5 text-indigo-600 absolute left-3 pointer-events-none" />
+              <User className="w-3.5 h-3.5 text-indigo-600 absolute left-2.5 sm:left-3 pointer-events-none" />
               <select
                 value={selectedGiaCong}
                 onChange={(e) => setSelectedGiaCong(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                className="w-full pl-8 pr-6 py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
               >
-                <option value="ALL">Người phụ trách ({danhSachGiaCong.length})</option>
+                <option value="ALL">Phụ trách ({danhSachGiaCong.length})</option>
                 {danhSachGiaCong.map((gc) => (
                   <option key={gc} value={gc}>
                     {gc}
                   </option>
                 ))}
               </select>
-              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              <div className="absolute right-2 pointer-events-none text-slate-400 text-[10px]">▼</div>
             </div>
           </div>
 
           {/* 4. Dropdown Sắp xếp theo mã mới nhất / cũ nhất */}
-          <div className="lg:col-span-2 relative">
+          <div className="col-span-2 lg:col-span-2 relative">
             <div className="relative flex items-center">
               <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-3 pointer-events-none" />
               <select

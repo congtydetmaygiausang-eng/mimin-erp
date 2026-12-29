@@ -18,8 +18,9 @@ import { usePhanCong } from "@/lib/data/cong-no-store";
 import { kiemTraTruocHoanThanh, sanSangChoCongDoan, soLuongDatCuaCongDoan, thongKeLoiLenhCat } from "@/lib/data/cong-doan-helper";
 import { isDongGoiStage, isKhuyNutStage, isNhapKhoStage, isQCStage, isUiStage, productionStageRank } from "@/lib/production-stage-order";
 import { resolveEffectiveStageStatus } from "@/lib/lenh-cat-complete";
-import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, StagePageHeader } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
+import { StageQrScanButton } from "@/components/StageQrScanModal";
 import { useSession } from "@/components/session-provider";
 import { isStageAssignedToUser, shouldFilterByAssignedUser } from "@/lib/stage-user-filter";
 import { DoiSoatModal } from "@/components/DoiSoatModal";
@@ -239,34 +240,19 @@ export default function UiHoanThienPage() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Transparent Glassmorphism Header Card */}
-      <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 mb-5 space-y-4">
-        <div>
-          <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-            <ClipboardList className="w-7 h-7 text-sky-600" /> Hoàn Thiện – Công việc
-          </h1>
-          <p className="text-sm font-bold text-slate-600 mt-1">
-            Ủi · Khuy nút · Gấp mác · Đóng gói · Kiểm tra cuối
-          </p>
-        </div>
-
-        {/* KPI */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[
-            { label: "Lô đang hoàn thiện", value: loDangHT.length, color: "text-amber-700", icon: Clock },
-            { label: "SP đang xử lý", value: tongSPDangHT, color: "text-sky-700", icon: Shirt },
-            { label: "Lô chờ nhận", value: loChoNhan.length, color: "text-slate-800", icon: Package },
-            { label: "Lô hoàn thành", value: loHoanThanh.length, color: "text-emerald-700", icon: CheckCircle2 },
-          ].map(k => (
-            <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-                <k.icon className="w-3.5 h-3.5" /> {k.label}
-              </div>
-              <div className={`text-2xl font-black mt-1 ${k.color}`}>{k.value.toLocaleString()}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <StagePageHeader
+        title="Hoàn Thiện – Tổng hợp"
+        subtitle="Ủi · Khuy nút · Gấp mác · Đóng gói · Đối soát cuối"
+        icon={ClipboardList}
+        iconColorClass="text-sky-600"
+        actions={<StageQrScanButton scope="all" label="Quét QR Kiểm Tra" />}
+        kpis={[
+          { label: "Lô đang hoàn thiện", value: loDangHT.length, colorClass: "text-amber-700", icon: Clock },
+          { label: "SP đang xử lý", value: tongSPDangHT, colorClass: "text-sky-700", icon: Shirt },
+          { label: "Lô chờ nhận", value: loChoNhan.length, colorClass: "text-slate-800", icon: Package },
+          { label: "Lô hoàn thành", value: loHoanThanh.length, colorClass: "text-emerald-700", icon: CheckCircle2 },
+        ]}
+      />
 
       {/* Tổng hợp hao hụt theo khâu - trước đây số lỗi chỉ nằm rời trong từng
           phiếu công đoạn, không có chỗ nào cộng lại để quản lý nhìn ra khâu nào

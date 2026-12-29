@@ -1,5 +1,7 @@
 import QRCode from "qrcode";
 import type { AppUser } from "@/components/session-provider";
+import { normalizeSearchText } from "./assignee-search";
+import { DOI_TAC_GIA_CONG } from "./doi-tac-gia-cong";
 import { can } from "./permissions";
 import { isOutsourcePartnerUser, isStageAssignedToUser } from "./stage-user-filter";
 import { congDoanKeTiep, congDoanTienQuyet, sanSangChoCongDoan } from "./data/cong-doan-helper";
@@ -45,6 +47,7 @@ export interface QrScanResolution {
   actorKind: QrScanActorKind;
   action: QrScanActionType;
   allowed: boolean;
+  blockedByOtherPartner?: boolean;
   allowDirectComplete?: boolean;
   reason?: string;
   nextStatus?: TrangThaiCongDoan;
@@ -289,6 +292,27 @@ export function detectScanActorRole(user: AppUser | null | undefined): QrScanAct
 }
 
 /**
+ * Trả về mã và tên xưởng gia công đang phụ trách công đoạn (kết hợp `pc` & danh mục đối tác).
+ */
+export function resolveStageAssignedWorkshopLabel(
+  pc: { nguoiMa?: string; nguoiTen?: string; maXuong?: string } | null | undefined,
+  qrGcCode?: string
+): { ma: string; ten: string; label: string } {
+  const ma = normalizeCode(pc?.nguoiMa || pc?.maXuong || qrGcCode);
+  const directTen = String(pc?.nguoiTen || "").trim();
+  const partnerInfo = ma
+    ? DOI_TAC_GIA_CONG.find((d) => normalizeCode(d.ma) === ma)
+    : directTen
+      ? DOI_TAC_GIA_CONG.find(
+          (d) => normalizeSearchText(d.tenDonVi) === normalizeSearchText(directTen)
+        )
+      : undefined;
+  const ten = directTen || partnerInfo?.tenDonVi || "Chưa gán xưởng";
+  const label = ma && !ten.toUpperCase().includes(ma) ? `${ten} (${ma})` : ten;
+  return { ma, ten, label };
+}
+
+/**
  * Kiểm tra tài khoản Gia công đang đăng nhập có khớp đúng xưởng được giao công đoạn không.
  */
 export function isPartnerAllowedToScanStage(
@@ -298,12 +322,42 @@ export function isPartnerAllowedToScanStage(
 ): boolean {
   if (!user || !pc) return false;
   if (isStageAssignedToUser(pc, user)) return true;
+
   const userMa = normalizeCode(user.maNV);
-  const stageMa = normalizeCode(pc.nguoiMa);
+  const pcStage = pc as { nguoiMa?: string; nguoiTen?: string; maXuong?: string };
+  const stageMa = normalizeCode(pcStage.nguoiMa || pcStage.maXuong);
+  const stageTen = String(pcStage.nguoiTen || "").trim();
   const expectedQrMa = normalizeCode(qrGcCode);
-  if (userMa && expectedQrMa && userMa === expectedQrMa && (!stageMa || stageMa === expectedQrMa)) {
+
+  if (!stageMa && !stageTen && userMa && expectedQrMa && userMa === expectedQrMa) {
     return true;
   }
+
+  // Fallback đối chiếu qua danh mục đối tác nếu user chỉ có tên hoặc email trùng đúng đơn vị phụ trách
+  const targetCode = stageMa || expectedQrMa;
+  const matchedPartner = targetCode
+    ? DOI_TAC_GIA_CONG.find((d) => normalizeCode(d.ma) === targetCode)
+    : stageTen
+      ? DOI_TAC_GIA_CONG.find(
+          (d) => normalizeSearchText(d.tenDonVi) === normalizeSearchText(stageTen)
+        )
+      : undefined;
+
+  if (matchedPartner) {
+    if (userMa && normalizeCode(matchedPartner.ma) === userMa) return true;
+    const partnerEmail = String(matchedPartner.email || "").trim().toLowerCase();
+    const userEmail = String(user.email || "").trim().toLowerCase();
+    if (partnerEmail && userEmail && partnerEmail === userEmail) return true;
+
+    const cleanUserName = String(user.name || "").replace(/\s*\(GC-[^)]+\)\s*$/i, "").trim();
+    if (
+      cleanUserName &&
+      normalizeSearchText(cleanUserName) === normalizeSearchText(matchedPartner.tenDonVi)
+    ) {
+      return true;
+    }
+  }
+
   return false;
 }
 
@@ -419,6 +473,23 @@ export function resolveQrScanPlan(args: {
     };
   }
 
+  // Khóa chặt đúng tên/mã gia công phụ trách TRƯỚC khi xét trạng thái hoàn thành hay khâu tiền quyết
+  if (actorKind === "partner" && !isPartnerAllowedToScanStage(user, pc, qrGcCode)) {
+    const owner = resolveStageAssignedWorkshopLabel(pc, qrGcCode);
+    const currentActor = user?.maNV
+      ? `${user.name} (${normalizeCode(user.maNV)})`
+      : user?.name || "tài khoản gia công hiện tại";
+    return {
+      ...base,
+      xuongMa: owner.ma,
+      xuongTen: owner.ten,
+      blockedByOtherPartner: true,
+      action: "khong_co_quyen",
+      allowed: false,
+      reason: `Không được phép quét phiếu của gia công khác! Phiếu lệnh ${lc.id} (${base.stageLabel}) hiện do "${owner.label}" phụ trách — tài khoản "${currentActor}" không có quyền cập nhật.`,
+    };
+  }
+
   if (status === "hoan_thanh") {
     return {
       ...base,
@@ -445,15 +516,6 @@ export function resolveQrScanPlan(args: {
   }
 
   if (actorKind === "partner") {
-    if (!isPartnerAllowedToScanStage(user, pc, qrGcCode)) {
-      return {
-        ...base,
-        action: "khong_co_quyen",
-        allowed: false,
-        reason: `Phiếu này giao cho ${base.xuongTen}${base.xuongMa ? ` (${base.xuongMa})` : ""}, không thuộc tài khoản gia công của bạn.`,
-      };
-    }
-
     if (status === "cho_giao" || status === "chua_bat_dau") {
       return {
         ...base,

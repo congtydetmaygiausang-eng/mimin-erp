@@ -1387,69 +1387,73 @@ export function LenhCatListView({
                   </div>
                 )}
 
-                {/* Row 4: Swatches Màu + Thao Tác */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile py-0.5 max-w-full">
-                    {lc.dsMau?.slice(0, 4).map((mau, mi) => {
-                      const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
-                      const cItem = colorProgress.perColor[mi];
-                      const needsSupplement = missingColorIdxSet.has(mi);
-                      return (
+                {/* Row 4: Swatches Màu sắc + Logo In/Thêu tách hàng riêng trên PWA mobile */}
+                {((lc.dsMau && lc.dsMau.length > 0) || logoUrl) && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar tab-scroll-mobile py-0.5 flex-1 min-w-0">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase mr-0.5 shrink-0">Màu:</span>
+                      {lc.dsMau?.slice(0, 5).map((mau, mi) => {
+                        const swatchSrc = (mau.img && !mau.img.includes('/phieu-cat/')) ? mau.img : (lc.hinhAnh && !lc.hinhAnh.includes('/phieu-cat/') ? lc.hinhAnh : "");
+                        const cItem = colorProgress.perColor[mi];
+                        const needsSupplement = missingColorIdxSet.has(mi);
+                        return (
+                          <button
+                            key={mi}
+                            type="button"
+                            onClick={() => onColorClick?.(lc, mau, mi)}
+                            style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
+                            className={`rounded-md overflow-hidden shrink-0 shadow-2xs hover:scale-105 transition-transform relative ${
+                              needsSupplement
+                                ? "border-2 border-amber-500 ring-1 ring-amber-300/70"
+                                : cItem?.entered
+                                ? "border-2 border-emerald-500"
+                                : cItem?.partial
+                                ? "border-2 border-amber-400"
+                                : "border border-slate-200"
+                            }`}
+                            title={
+                              needsSupplement
+                                ? `${mau.ten} · Màu thiếu (0 Đạt) - Bấm để nhập bổ sung`
+                                : cItem?.entered
+                                ? `${mau.ten} · Đã nhập SL (${cItem.totalDat.toLocaleString()} SP)`
+                                : `${mau.ten} · Chưa nhập SL`
+                            }
+                          >
+                            {swatchSrc ? (
+                              <img 
+                                src={swatchSrc} 
+                                alt={mau.ten} 
+                                style={{ width: "100%", height: "100%", objectFit: "cover" }} 
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                              />
+                            ) : (
+                              <span className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] font-bold text-slate-500">
+                                {mau.ten?.slice(0, 1)}
+                              </span>
+                            )}
+                            {needsSupplement ? (
+                              <span className="absolute bottom-0 right-0 w-3 h-3 bg-amber-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                                !
+                              </span>
+                            ) : cItem?.entered ? (
+                              <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
+                                ✓
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                      {(lc.dsMau?.length || 0) > 5 && (
                         <button
-                          key={mi}
-                          onClick={() => onColorClick?.(lc, mau, mi)}
-                          style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
-                          className={`rounded-md overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform relative ${
-                            needsSupplement
-                              ? "border-2 border-amber-500 ring-1 ring-amber-300/70"
-                              : cItem?.entered
-                              ? "border-2 border-emerald-500"
-                              : cItem?.partial
-                              ? "border-2 border-amber-400"
-                              : "border border-slate-200"
-                          }`}
-                          title={
-                            needsSupplement
-                              ? `${mau.ten} · Màu thiếu (0 Đạt) - Bấm để nhập bổ sung`
-                              : cItem?.entered
-                              ? `${mau.ten} · Đã nhập SL (${cItem.totalDat.toLocaleString()} SP)`
-                              : `${mau.ten} · Chưa nhập SL`
-                          }
+                          type="button"
+                          onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
+                          className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200 shrink-0 cursor-pointer"
                         >
-                          {swatchSrc ? (
-                            <img 
-                              src={swatchSrc} 
-                              alt={mau.ten} 
-                              style={{ width: "100%", height: "100%", objectFit: "cover" }} 
-                              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                            />
-                          ) : (
-                            <span className="w-full h-full flex items-center justify-center bg-slate-100 text-[9px] font-bold text-slate-500">
-                              {mau.ten?.slice(0, 1)}
-                            </span>
-                          )}
-                          {needsSupplement ? (
-                            <span className="absolute bottom-0 right-0 w-3 h-3 bg-amber-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
-                              !
-                            </span>
-                          ) : cItem?.entered ? (
-                            <span className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-600 text-white text-[8px] font-black leading-none flex items-center justify-center rounded-tl">
-                              ✓
-                            </span>
-                          ) : null}
+                          +{lc.dsMau!.length - 5}
                         </button>
-                      );
-                    })}
-                    {(lc.dsMau?.length || 0) > 4 && (
-                      <span
-                        onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                        className="text-[10px] font-bold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded shrink-0 cursor-pointer"
-                      >
-                        +{lc.dsMau!.length - 4}
-                      </span>
-                    )}
+                      )}
+                    </div>
 
-                    {/* Ô Logo trên mobile nếu có */}
                     {logoUrl && (
                       <button
                         type="button"
@@ -1461,7 +1465,7 @@ export function LenhCatListView({
                           });
                         }}
                         style={{ width: "26px", height: "32px", minWidth: "26px", maxWidth: "26px" }}
-                        className="rounded-md border border-purple-300 bg-purple-50 p-0.5 overflow-hidden shrink-0 shadow-2xs hover:scale-110 transition-transform relative cursor-pointer"
+                        className="rounded-md border border-purple-300 bg-purple-50 p-0.5 overflow-hidden shrink-0 shadow-2xs relative cursor-pointer"
                         title="Logo In/Thêu - Bấm xem to"
                       >
                         <img
@@ -1473,54 +1477,52 @@ export function LenhCatListView({
                       </button>
                     )}
                   </div>
+                )}
 
-                  <div className="flex items-center flex-wrap justify-end gap-1.5 ml-auto max-w-full">
+                {/* Row 5: Thanh thao tác đồng bộ 2 tầng gọn gàng cho tất cả khâu trên PWA mobile */}
+                <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                  {/* Tầng 1: Nút nghiệp vụ chính của khâu (Nhập SL / Nhận việc / Chuyển khâu / Nhập kho) */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
+                      <button
+                        type="button"
+                        onClick={() => onReceiveStageClick(lc)}
+                        className="flex-1 min-w-[110px] justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 shrink-0" />
+                        <span>Nhận việc</span>
+                      </button>
+                    )}
                     <button
+                      type="button"
                       onClick={() => openNhapSLForOrder(lc, colorProgress)}
-                      className={`px-3 py-1.5 rounded-lg font-bold text-xs shadow-xs inline-flex items-center gap-1 transition-colors ${nhapSlUi.className}`}
+                      className={`flex-1 min-w-[120px] justify-center min-h-[36px] px-3 py-1.5 rounded-xl font-bold text-xs shadow-2xs inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${nhapSlUi.className}`}
                       title={nhapSlUi.title}
                     >
-                      {nhapSlUi.isComplete && <CheckCircle2 className="w-3.5 h-3.5" />}
-                      {nhapSlUi.label}
+                      {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <CheckSquare className="w-3.5 h-3.5 shrink-0" />}
+                      <span>{nhapSlUi.label}</span>
                     </button>
                     {extraActionLabel && onExtraActionClick && (
                       <button
-                        onClick={() => onExtraActionClick(lc)}
-                        className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
-                      >
-                        <ClipboardList className="w-3.5 h-3.5" /> {extraActionLabel}
-                      </button>
-                    )}
-                    {stage !== "hoan-thien" && stage !== "qc" && metrics.tt === "cho_giao" && onReceiveStageClick && (
-                      <button
-                        onClick={() => onReceiveStageClick(lc)}
-                        className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
-                      >
-                        <Play className="w-3 h-3" /> Nhận
-                      </button>
-                    )}
-                    {stage === "cat" && metrics.tt !== "cho_giao" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting") && (
-                      <button
                         type="button"
-                        onClick={() => onResetToUnreceivedClick(lc)}
-                        className="px-2.5 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-xs shadow-2xs flex items-center gap-1"
-                        title="Đưa lệnh này về Chờ nhận việc để bấm Nhận việc lại từ đầu"
+                        onClick={() => onExtraActionClick(lc)}
+                        className="flex-1 min-w-[110px] justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
-                        <RotateCcw className="w-3 h-3" /> Về Chờ nhận
+                        <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                        <span>{extraActionLabel}</span>
                       </button>
-                    )}
-                    {(stage === "in-theu" || stage === "may" || stage === "qc") && (
-                      <BoWaitingReminderButton lc={lc} compact />
                     )}
                     {canShowTransferButton(lc, metrics) ? (() => {
                       const nextInfo = metrics.pc ? congDoanKeTiep(lc, metrics.pc) : null;
                       return (
                         <button
+                          type="button"
                           onClick={() => onTransferStageClick!(lc)}
-                          className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1"
+                          className="flex-1 min-w-[115px] justify-center min-h-[36px] px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           title={`Chuyển sang ${nextInfo?.label || "khâu kế tiếp"}`}
                         >
-                          <ArrowRight className="w-3 h-3" /> Chuyển
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                          <span>{nextInfo?.label ? `→ ${nextInfo.label}` : "Chuyển khâu"}</span>
                         </button>
                       );
                     })() : (() => {
@@ -1528,19 +1530,45 @@ export function LenhCatListView({
                       if (!blocker) return null;
                       return (
                         <button
+                          type="button"
                           onClick={() => onTransferBlockedClick ? onTransferBlockedClick(lc, blocker) : toast.error(blocker.reason, { duration: 7000 })}
-                          className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs flex items-center gap-1"
+                          className="flex-1 min-w-[115px] justify-center min-h-[36px] px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs flex items-center gap-1 whitespace-nowrap cursor-pointer"
                           title={blocker.reason}
                         >
-                          <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
-                          <span>{blocker.canAutoSyncMissingUpstream ? `Khớp SL ${blocker.upstreamPC?.tenCongDoan || "trước"}` : "Kiểm tra SL"}</span>
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                          <span className="truncate">{blocker.canAutoSyncMissingUpstream ? `Khớp ${blocker.upstreamPC?.tenCongDoan || "trước"}` : "Kiểm tra SL"}</span>
                         </button>
                       );
                     })()}
+                  </div>
+
+                  {/* Tầng 2: Tiện ích phụ gọn đều 1 hàng (Chi tiết · Nhắc Bộ · Về chờ nhận · Bình luận · Thao tác) */}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
+                      className="flex-1 justify-center h-8 px-2 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 font-bold text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Chi tiết</span>
+                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                    </button>
+                    {stage === "cat" && metrics.tt !== "cho_giao" && onResetToUnreceivedClick && canResetToCatToUnreceived(lc, metrics.pc, "active_cutting") && (
+                      <button
+                        type="button"
+                        onClick={() => onResetToUnreceivedClick(lc)}
+                        className="h-8 px-2.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        title="Đưa lệnh này về Chờ nhận việc để bấm Nhận việc lại từ đầu"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Về Chờ nhận
+                      </button>
+                    )}
+                    {(stage === "in-theu" || stage === "may" || stage === "qc") && (
+                      <BoWaitingReminderButton lc={lc} compact stage={stage} />
+                    )}
                     <button
                       type="button"
                       onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
-                      className={`px-2 py-1.5 rounded-lg border font-bold text-xs flex items-center gap-1 whitespace-nowrap transition-colors ${
+                      className={`h-8 px-2.5 rounded-lg border font-bold text-[11px] flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer ${
                         isCommentOpen
                           ? "bg-teal-600 text-white border-teal-600"
                           : commentCount > 0
@@ -1554,14 +1582,9 @@ export function LenhCatListView({
                     </button>
                     <RowActionMenu
                       items={buildOrderRowMenuItems(lc)}
+                      buttonLabel="Thao tác"
                       buttonTitle={`Mở menu thao tác cho ${lc.id}`}
                     />
-                    <button
-                      onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
-                      className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600"
-                    >
-                      {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                    </button>
                   </div>
                 </div>
 

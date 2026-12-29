@@ -141,28 +141,28 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
         {/* THÔNG TIN CHI TIẾT & CHỈ SỐ CỦA ĐƠN HÀNG */}
         <div className="flex-1 flex flex-col justify-between gap-5 min-w-0 w-full">
 
-          {/* Hàng 1: Mã lệnh cắt, Trạng thái & Thanh thao tác đồng bộ với Dạng Danh Sách */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center flex-wrap gap-2">
-              <span className="font-black text-teal-800 font-mono text-sm bg-teal-50 px-3 py-1.5 rounded-lg border border-teal-200/80 shadow-2xs tracking-wide">
-                {lc.id}
-              </span>
-              {renderStatus}
-              {!stageActions && onXemChiTiet && (
-                <button
-                  type="button"
-                  onClick={onXemChiTiet}
-                  className="flex items-center gap-1.5 py-1.5 px-3 bg-sky-50 border border-sky-200/80 text-sky-700 rounded-full shadow-2xs hover:shadow hover:bg-sky-100 hover:border-sky-300 transition-all cursor-pointer text-[11px] font-bold"
-                  title="Xem chi tiết đầy đủ lệnh cắt (sản phẩm, vải, sơ đồ, gia công...)"
-                >
-                  <Eye className="w-3.5 h-3.5" /> Xem chi tiết
-                </button>
-              )}
-            </div>
+          {/* Hàng 1: Mã lệnh cắt, Trạng thái & Thanh thao tác đồng bộ gọn đẹp trên mobile */}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center flex-wrap gap-2">
+                <span className="font-black text-teal-800 font-mono text-sm bg-teal-50 px-3 py-1.5 rounded-lg border border-teal-200/80 shadow-2xs tracking-wide">
+                  {lc.id}
+                </span>
+                {renderStatus}
+                {!stageActions && onXemChiTiet && (
+                  <button
+                    type="button"
+                    onClick={onXemChiTiet}
+                    className="flex items-center gap-1.5 py-1.5 px-3 bg-sky-50 border border-sky-200/80 text-sky-700 rounded-full shadow-2xs hover:shadow hover:bg-sky-100 hover:border-sky-300 transition-all cursor-pointer text-[11px] font-bold"
+                    title="Xem chi tiết đầy đủ lệnh cắt (sản phẩm, vải, sơ đồ, gia công...)"
+                  >
+                    <Eye className="w-3.5 h-3.5" /> Xem chi tiết
+                  </button>
+                )}
+              </div>
 
-            <div className="flex items-center flex-wrap gap-1.5">
               {stageActions && (
-                <>
+                <div className="flex items-center gap-1.5 shrink-0">
                   {(stageActions.onActionClick || onXemChiTiet) && (
                     <button
                       type="button"
@@ -195,8 +195,50 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                     title="Mở bình luận & tag @ nhân sự"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Bình luận ({commentCount})</span>
+                    <span>({commentCount})</span>
                   </button>
+                  {stageActions.onToggleHideClick && (
+                    <button
+                      type="button"
+                      onClick={() => stageActions.onToggleHideClick!(lc)}
+                      className={`inline-flex items-center gap-1 p-1.5 rounded-lg border font-bold text-xs transition-all cursor-pointer ${
+                        lc.daAn
+                          ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
+                      }`}
+                      title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
+                    >
+                      {lc.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                  {stageActions.onDeleteClick && (
+                    <button
+                      type="button"
+                      onClick={() => stageActions.onDeleteClick!(lc)}
+                      className="inline-flex items-center gap-1 p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs shadow-2xs transition-all cursor-pointer"
+                      title={`Xóa lệnh cắt ${lc.id}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center flex-wrap gap-1.5">
+              {stageActions && (
+                <>
+                  {stageActions.onReceiveStageClick && stageActions.canReceiveStage?.(lc) && (
+                    <button
+                      type="button"
+                      onClick={() => stageActions.onReceiveStageClick!(lc)}
+                      className="flex-1 sm:flex-initial justify-center min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
+                      title="Nhận việc bắt đầu khâu này"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Nhận việc</span>
+                    </button>
+                  )}
                   {(stageActions.onNhapSLClick || (lc.dsMau?.[0] && onColorClick)) && (() => {
                     const { status, enteredColorsCount, totalColors, firstUnenteredIdx } = colorProgress;
                     const hasSupplement = missingSupplement.count > 0;
@@ -234,7 +276,7 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                           if (targetMau && onColorClick) onColorClick(targetMau, targetIdx);
                         }
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-xs shadow-2xs transition-colors cursor-pointer ${btnClasses}`}
+                      className={`flex-1 sm:flex-initial justify-center min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl font-bold text-xs shadow-2xs transition-colors cursor-pointer whitespace-nowrap ${btnClasses}`}
                       title={
                         hasSupplement
                           ? `Còn ${missingSupplement.count} màu đang 0 (${missingSupplement.missingColorNames.join(", ")}) chưa nhập ở khâu sau - Bấm để nhập bổ sung`
@@ -254,21 +296,10 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                     <button
                       type="button"
                       onClick={() => stageActions.onExtraActionClick!(lc)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
+                      className="flex-1 sm:flex-initial justify-center min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ClipboardList className="w-3.5 h-3.5" />
                       <span>{stageActions.extraActionLabel}</span>
-                    </button>
-                  )}
-                  {stageActions.onReceiveStageClick && stageActions.canReceiveStage?.(lc) && (
-                    <button
-                      type="button"
-                      onClick={() => stageActions.onReceiveStageClick!(lc)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs shadow-2xs transition-colors cursor-pointer"
-                      title="Nhận việc bắt đầu khâu này"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Nhận việc</span>
                     </button>
                   )}
                   {stageActions.onTransferStageClick && stageActions.canShowTransferButton?.(lc) ? (() => {
@@ -277,7 +308,7 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       <button
                         type="button"
                         onClick={() => stageActions.onTransferStageClick!(lc)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs transition-all cursor-pointer"
+                        className="flex-1 sm:flex-initial justify-center min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white font-bold text-xs shadow-2xs transition-all cursor-pointer whitespace-nowrap"
                         title={`Chuyển sang khâu kế tiếp: ${nextLabel || "Khâu sau"}`}
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
@@ -291,7 +322,7 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       <button
                         type="button"
                         onClick={() => stageActions.onTransferBlockedClick!(lc, blocker)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs transition-all cursor-pointer"
+                        className="flex-1 sm:flex-initial justify-center min-h-[36px] inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-xs shadow-2xs transition-all cursor-pointer whitespace-nowrap"
                         title={blocker.reason}
                       >
                         <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
@@ -303,41 +334,16 @@ export function LenhCatCardV2({ lc, onColorClick, renderStatus, children, bangCh
                       </button>
                     );
                   })()}
-                  {stageActions.onToggleHideClick && (
-                    <button
-                      type="button"
-                      onClick={() => stageActions.onToggleHideClick!(lc)}
-                      className={`inline-flex items-center gap-1 p-1.5 rounded-lg border font-bold text-xs transition-all cursor-pointer ${
-                        lc.daAn
-                          ? "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
-                          : "bg-amber-50 hover:bg-amber-100 text-amber-700 border-amber-200"
-                      }`}
-                      title={lc.daAn ? `Hiện lại lệnh cắt ${lc.id}` : `Ẩn lệnh cắt ${lc.id}`}
-                    >
-                      {lc.daAn ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    </button>
-                  )}
-                  {stageActions.onDeleteClick && (
-                    <button
-                      type="button"
-                      onClick={() => stageActions.onDeleteClick!(lc)}
-                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs shadow-2xs transition-all cursor-pointer"
-                      title={`Xóa lệnh cắt ${lc.id}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Xóa</span>
-                    </button>
-                  )}
                 </>
               )}
 
               <button
                 type="button"
                 onClick={() => setSummaryView("owners")}
-                className="flex items-center gap-2 py-1.5 px-3 bg-slate-50 border border-slate-200/80 rounded-full shadow-2xs hover:shadow hover:bg-white hover:border-slate-300 transition-all cursor-pointer group"
+                className="flex items-center gap-1.5 py-1.5 px-2.5 bg-slate-50 border border-slate-200/80 rounded-full shadow-2xs hover:shadow hover:bg-white hover:border-slate-300 transition-all cursor-pointer group"
               >
-                <div className="w-5 h-5 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 group-hover:bg-teal-600 group-hover:text-white transition-colors">
-                  <Users className="w-3 h-3" />
+                <div className="w-4 h-4 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center overflow-hidden shrink-0 border border-slate-200 group-hover:bg-teal-600 group-hover:text-white transition-colors">
+                  <Users className="w-2.5 h-2.5" />
                 </div>
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider group-hover:text-teal-700 transition-colors">Phụ trách:</span>
                 <span className="font-black text-slate-800 text-xs group-hover:text-teal-800 transition-colors">

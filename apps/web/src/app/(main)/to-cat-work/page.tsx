@@ -21,7 +21,7 @@ import {
   shouldIncludeCompletedPCForColorModal,
 } from "@/lib/stage-transition";
 import { usePhanCong } from "@/lib/data/cong-no-store";
-import { ConfirmDialog, LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { ConfirmDialog, LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, StagePageHeader } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
@@ -419,19 +419,14 @@ export default function CongViecCatPage() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Transparent Glassmorphism Header Card */}
-      <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 mb-5 space-y-4">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-              <Scissors className="w-7 h-7 text-sky-600" /> Tổ Cắt – Công việc
-            </h1>
-            <p className="text-sm font-bold text-slate-600 mt-1">
-              {lcCoCat.length} lệnh cắt · {tongSLChuaCat.toLocaleString()} SP chưa cắt
-            </p>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
+      {/* Header đồng bộ PWA Mobile & Desktop */}
+      <StagePageHeader
+        title="Tổ Cắt – Công việc"
+        subtitle={`${lcCoCat.length} lệnh cắt · ${tongSLChuaCat.toLocaleString()} SP chưa cắt`}
+        icon={Scissors}
+        iconColorClass="text-sky-600"
+        actions={
+          <>
             <StageQrScanButton scope="cat" label="Quét QR Tổ Cắt" />
             {(() => {
               const resettable = lcCoCat.filter((lc) => canResetToCatToUnreceived(lc, getPhanCongCat(lc), "active_cutting"));
@@ -441,34 +436,23 @@ export default function CongViecCatPage() {
                   type="button"
                   disabled={resetUnreceivedLoading}
                   onClick={() => setConfirmBatchResetOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-1.5 w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-sm transition-all disabled:opacity-60 cursor-pointer"
                   title="Đưa tất cả các lệnh đang cắt / có lỗi về trạng thái Chưa nhận việc để cập nhật lại từng mã"
                 >
-                  <RotateCcw className="w-4 h-4" />
-                  <span>Đưa tất cả về Chưa nhận việc ({resettable.length})</span>
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>Về Chưa nhận ({resettable.length})</span>
                 </button>
               );
             })()}
-          </div>
-        </div>
-
-        {/* KPIs */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[
-            { label: "Lệnh được giao", value: lcCoCat.length, icon: Package, color: "text-sky-600" },
-            { label: "Đang cắt", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "dang_lam").length, icon: Clock, color: "text-amber-600" },
-            { label: "Đã cắt xong", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "hoan_thanh").length, icon: CheckCircle2, color: "text-emerald-700" },
-            { label: "Có lỗi", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "co_loi").length, icon: AlertTriangle, color: "text-rose-700" },
-          ].map(k => (
-            <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-                <k.icon className="w-3.5 h-3.5" /> {k.label}
-              </div>
-              <div className={`text-2xl font-black mt-1 ${k.color}`}>{k.value}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+          </>
+        }
+        kpis={[
+          { label: "Lệnh được giao", value: lcCoCat.length, icon: Package, colorClass: "text-sky-600" },
+          { label: "Đang cắt", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "dang_lam").length, icon: Clock, colorClass: "text-amber-600" },
+          { label: "Đã cắt xong", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "hoan_thanh").length, icon: CheckCircle2, colorClass: "text-emerald-700" },
+          { label: "Có lỗi", value: lcCoCat.filter(lc => resolveToCatStageStatus(lc, getPhanCongCat(lc)) === "co_loi").length, icon: AlertTriangle, colorClass: "text-rose-700" },
+        ]}
+      />
 
       {/* Bảng danh sách và Tab trạng thái */}
       <StageWorkList 

@@ -161,13 +161,28 @@ function StageQrScanControllerInner({
       const found = candidateStages.find((p) => p.id === manualStageId);
       if (found) return found;
     }
+    if (actorKind === "partner" && !target?.st && !target?.gc) {
+      const mine = candidateStages.filter((p) => {
+        const plan = resolveQrScanPlan({ lc: lc!, pc: p, user });
+        return !plan.blockedByOtherPartner;
+      });
+      if (mine.length > 0) {
+        return mine.find((p) => p.trangThaiCD !== "hoan_thanh") || mine[0];
+      }
+    }
     return candidateStages.find((p) => p.trangThaiCD !== "hoan_thanh") || candidateStages[0];
-  }, [candidateStages, manualStageId]);
+  }, [candidateStages, manualStageId, actorKind, target?.st, target?.gc, lc, user]);
 
   const scanPlan = useMemo(() => {
     if (!lc || !selectedPc) return null;
-    return resolveQrScanPlan({ lc, pc: selectedPc, user, qrGcCode: target?.gc });
+        return resolveQrScanPlan({ lc, pc: selectedPc, user, qrGcCode: target?.gc });
   }, [lc, selectedPc, user, target?.gc]);
+
+  useEffect(() => {
+    if (scanPlan && !scanPlan.allowed && scanPlan.blockedByOtherPartner && scanPlan.reason) {
+      toast.error(scanPlan.reason, { id: "qr-blocked-other-partner", duration: 6000 });
+    }
+  }, [scanPlan]);
 
   useEffect(() => {
     if (!lc || !selectedPc) {
@@ -406,20 +421,22 @@ function StageQrScanControllerInner({
 
                     {!scanPlan.allowed && (
                       <div
-                        className={`rounded-2xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm ${
+                        className={`rounded-2xl border-2 p-4 flex items-start gap-3 text-xs sm:text-sm ${
                           scanPlan.action === "da_hoan_thanh"
                             ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                            : "border-rose-300 bg-rose-50 text-rose-800"
+                            : "border-rose-400 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200"
                         }`}
                       >
-                        <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" />
-                        <div>
-                          <div className="font-black">
+                        <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-rose-600" />
+                        <div className="space-y-1">
+                          <div className="font-black text-sm">
                             {scanPlan.action === "da_hoan_thanh"
                               ? "Khâu này đã Hoàn thành"
-                              : "Chưa thể chuyển khâu"}
+                              : scanPlan.blockedByOtherPartner
+                                ? "⛔ Sai gia công phụ trách phiếu"
+                                : "Chưa thể chuyển khâu"}
                           </div>
-                          <p>{scanPlan.reason}</p>
+                          <p className="leading-relaxed font-medium">{scanPlan.reason}</p>
                         </div>
                       </div>
                     )}
@@ -571,7 +588,7 @@ function StageQrScanControllerInner({
         onClick={() => setScannerOpen(true)}
         className={
           className ||
-          "inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-bold rounded-xl bg-teal-600 hover:bg-teal-700 text-white shadow-sm transition-colors shrink-0"
+          "inline-flex items-center justify-center gap-1.5 w-full sm:w-auto min-h-[40px] px-4 py-2 text-xs sm:text-sm font-bold rounded-xl bg-teal-600 hover:bg-teal-700 text-white shadow-sm transition-colors shrink-0 cursor-pointer"
         }
       >
         <QrCode className="w-4 h-4" />

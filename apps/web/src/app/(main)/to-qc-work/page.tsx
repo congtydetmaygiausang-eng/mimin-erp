@@ -10,7 +10,7 @@ import { useLenhCat, TRANG_THAI_CD_LABELS, TRANG_THAI_CD_STYLE, type TrangThaiCo
 import { usePhanCong } from "@/lib/data/cong-no-store";
 import { congDoanKeTiep, ghepAoQuanTheoSize, laHangBo, scaleChiTietMauByTarget, tongHopChuyenKhauTheoMau, tongKhaiBao } from "@/lib/data/cong-doan-helper";
 import { isMayStage, isQCStage } from "@/lib/production-stage-order";
-import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, StagePageHeader } from "@/components/ui";
 import { BoWaitingReminderButton } from "@/components/ui/BoWaitingReminderButton";
 import { normalizeBoUiPhanCong } from "@/lib/bo-delivery-status";
 import { LenhCatModal } from "@/components/LenhCatModal";
@@ -850,47 +850,31 @@ export default function UiQCPage() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Header */}
-      <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 space-y-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-              <ShieldCheck className="w-7 h-7 text-emerald-600" /> QC – Kiểm tra chất lượng
-            </h1>
-            <p className="text-sm font-bold text-slate-600 mt-1">
-              {lcPendingQC.length} lô chờ kiểm · {tongSPChoKiem.toLocaleString()} SP
-            </p>
-          </div>
-          <StageQrScanButton scope="qc" label="Quét QR QC" />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-          {[
-            { label: "Chờ kiểm", value: lcPendingQC.length, color: "text-amber-700", bg: "bg-white/80", icon: ClipboardCheck },
-            { label: "SP cần kiểm", value: tongSPChoKiem, color: "text-slate-800", bg: "bg-white/80", icon: ShieldCheck },
-            { label: "Đạt hôm nay", value: tongDatHomNay, color: "text-emerald-700", bg: "bg-emerald-50/80", icon: CheckCircle2 },
-            { label: "Trả lại hôm nay", value: tongTraLaiHomNay, color: "text-rose-700", bg: "bg-rose-50/80", icon: XCircle },
-            { label: "SP Đạt Tạm", value: tongDatTam, color: "text-amber-700", bg: tongDatTam > 0 ? "bg-amber-100 border-amber-300" : "bg-white/80", icon: RotateCcw },
-          ].map(k => (
-            <div key={k.label} className={`${k.bg} backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]`}>
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
-                <k.icon className="w-3.5 h-3.5" /> {k.label}
+      <StagePageHeader
+        title="QC – Kiểm tra chất lượng"
+        subtitle={`${lcPendingQC.length} lô chờ kiểm · ${tongSPChoKiem.toLocaleString()} SP`}
+        icon={ShieldCheck}
+        iconColorClass="text-emerald-600"
+        actions={<StageQrScanButton scope="qc" label="Quét QR QC" />}
+        kpis={[
+          { label: "Chờ kiểm", value: lcPendingQC.length, colorClass: "text-amber-700", bgClass: "bg-white/85", icon: ClipboardCheck },
+          { label: "SP cần kiểm", value: tongSPChoKiem, colorClass: "text-slate-800", bgClass: "bg-white/85", icon: ShieldCheck },
+          { label: "Đạt hôm nay", value: tongDatHomNay, colorClass: "text-emerald-700", bgClass: "bg-emerald-50/85", icon: CheckCircle2 },
+          { label: "Trả lại hôm nay", value: tongTraLaiHomNay, colorClass: "text-rose-700", bgClass: "bg-rose-50/85", icon: XCircle },
+          { label: "SP Đạt Tạm", value: tongDatTam, colorClass: "text-amber-700", bgClass: tongDatTam > 0 ? "bg-amber-100 border-amber-300" : "bg-white/85", icon: RotateCcw },
+        ]}
+        banner={
+          tongDatTam > 0 ? (
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 bg-amber-50 border border-amber-300 rounded-2xl text-amber-800">
+              <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
+              <div className="text-xs font-bold leading-relaxed">
+                <span className="text-amber-700 text-sm">⏸ {tongDatTam} SP đạt tạm</span> đang chờ vòng sửa lỗi kết thúc.{" "}
+                Các SP này <span className="underline">chưa được tính vào Công Nợ</span> — sẽ tự động cộng khi QC bấm &quot;Hoàn tất&quot; lần cuối.
               </div>
-              <div className={`text-2xl font-black mt-1 ${k.color}`}>{k.value.toLocaleString()}</div>
             </div>
-          ))}
-        </div>
-
-        {/* Banner cảnh báo nếu có SL Đạt Tạm */}
-        {tongDatTam > 0 && (
-          <div className="flex items-start gap-3 px-4 py-3 bg-amber-50 border border-amber-300 rounded-2xl text-amber-800">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-600" />
-            <div className="text-xs font-bold leading-relaxed">
-              <span className="text-amber-700 text-sm">⏸ {tongDatTam} SP đạt tạm</span> đang chờ vòng sửa lỗi kết thúc.{" "}
-              Các SP này <span className="underline">chưa được tính vào Công Nợ</span> — sẽ tự động cộng khi QC bấm "Hoàn tất" lần cuối.
-            </div>
-          </div>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
 
       <StageWorkList
         data={lcChoQC}
