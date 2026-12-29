@@ -10,6 +10,7 @@ import {
   Cloud,
   CloudOff,
   Download,
+  Edit3,
   Factory,
   Filter,
   History,
@@ -41,16 +42,18 @@ import {
   type LenhCat,
   type TrangThaiCongDoan,
 } from "@/lib/data/lenh-cat-store";
-import { canCreate, canDelete } from "@/lib/permissions";
+import { canCreate, canDelete, canEdit } from "@/lib/permissions";
 import {
   KIEM_DEM_STAGE_KEYS,
   KIEM_DEM_STAGE_LABELS,
   buildOrderKiemDemSummary,
   extractKyDoiSoat,
+  isRecordPendingRecount,
   resolveKiemDemQrAutofill,
   type KiemDemOrderSummary,
   type KiemDemOverallStatus,
   type KiemDemQrPrefill,
+  type KiemDemRecord,
   type KiemDemStageKey,
   type KiemDemStageSummary,
 } from "@/lib/kiem-dem-gia-cong";
@@ -134,7 +137,9 @@ function StageCell({
   workflowReportedQty,
   highlighted,
   canAdd,
+  canEditStage,
   onReceive,
+  onEditLatest,
   onHistory,
 }: {
   stage: KiemDemStageSummary;
@@ -142,7 +147,9 @@ function StageCell({
   workflowReportedQty?: number;
   highlighted?: boolean;
   canAdd: boolean;
+  canEditStage: boolean;
   onReceive: () => void;
+  onEditLatest: () => void;
   onHistory: () => void;
 }) {
   if (!stage.apDung) {
@@ -224,6 +231,13 @@ function StageCell({
         />
       </div>
 
+      {stage.pendingRecountCount > 0 && (
+        <div className="text-[10px] font-bold text-indigo-700 dark:text-indigo-300 bg-indigo-50/90 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200/80 flex items-center gap-1 truncate">
+          <Clock className="w-3 h-3 shrink-0" />
+          <span>Chờ kiểm đếm lại ({stage.pendingRecountCount})</span>
+        </div>
+      )}
+
       {showErpHint && workflowStatus && (
         <div className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50/90 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200/70 truncate">
           Khâu SX: {TRANG_THAI_CD_LABELS[workflowStatus] || workflowStatus}
@@ -246,6 +260,21 @@ function StageCell({
               className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 hover:bg-slate-200 dark:hover:bg-white/20 text-[10px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               Ảnh ({stage.soDotGiao})
+            </button>
+          )}
+          {canEditStage && stage.records.some((r) => r.trangThai !== "da_huy") && (
+            <button
+              type="button"
+              onClick={onEditLatest}
+              title="Chỉnh sửa số lượng Đạt / Lỗi sau khi kiểm đếm lại"
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer inline-flex items-center gap-0.5 ${
+                stage.pendingRecountCount > 0
+                  ? "bg-indigo-600 hover:bg-indigo-700 text-white"
+                  : "bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 hover:bg-indigo-100"
+              }`}
+            >
+              <Edit3 className="w-2.5 h-2.5" />
+              <span>{stage.pendingRecountCount > 0 ? "Kiểm lại" : "Sửa SL"}</span>
             </button>
           )}
           {canAdd && (
@@ -321,10 +350,11 @@ function OverallBadge({
 export default function KiemDemGiaCongPage() {
   const { user } = useSession();
   const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
-  const { records, loading, storageMode, pendingCount, refresh, addRecord, cancelRecord } =
+  const { records, loading, storageMode, pendingCount, refresh, addRecord, updateRecord, cancelRecord } =
     useKiemDemGiaCong();
 
   const canAdd = canCreate(user?.role, "kiem-dem-gia-cong");
+  const canEditPerm = canEdit(user?.role, "kiem-dem-gia-cong", user);
   const canCancel = canDelete(user?.role, "kiem-dem-gia-cong");
   const todayStr = getLocalTodayIsoDate();
 
@@ -341,6 +371,7 @@ export default function KiemDemGiaCongPage() {
   const [receiveOrder, setReceiveOrder] = useState<KiemDemOrderSummary | null>(null);
   const [receiveStage, setReceiveStage] = useState<KiemDemStageKey | undefined>(undefined);
   const [qrPrefill, setQrPrefill] = useState<KiemDemQrPrefill | null>(null);
+  const [editingRecord, setEditingRecord] = useState<KiemDemRecord | null>(null);
   const [historyOrder, setHistoryOrder] = useState<KiemDemOrderSummary | null>(null);
   const [historyStageFilter, setHistoryStageFilter] = useState<"all" | KiemDemStageKey>("all");
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
@@ -557,8 +588,31 @@ export default function KiemDemGiaCongPage() {
   ) => {
     const resolvedStage = stage || (selectedStage !== "all" && order.stages[selectedStage].apDung ? selectedStage : undefined);
     setQrPrefill(null);
+    setEditingRecord(null);
     setReceiveOrder(order);
     setReceiveStage(resolvedStage);
+  };
+
+  const handleOpenEditRecord = (order: KiemDemOrderSummary, rec: KiemDemRecord) => {
+    setQrPrefill(null);
+    setEditingRecord(rec);
+    setReceiveStage(rec.congDoan);
+    setReceiveOrder(order);
+  };
+
+  const handleOpenEditLatestForStage = (
+    order: KiemDemOrderSummary,
+    stage?: KiemDemStageKey
+  ) => {
+    const pool = stage
+      ? order.stages[stage].records.filter((r) => r.trangThai !== "da_huy")
+      : order.allRecords.filter((r) => r.trangThai !== "da_huy");
+    const targetRec = pool.find(isRecordPendingRecount) || pool[0];
+    if (!targetRec) {
+      toast.info("Chưa có biên bản nhận hàng nào để chỉnh sửa.");
+      return;
+    }
+    handleOpenEditRecord(order, targetRec);
   };
 
   const handleKiemDemQrDetected = useCallback(
@@ -612,6 +666,7 @@ export default function KiemDemGiaCongPage() {
       }
 
       setQrPrefill(autofill.prefill);
+      setEditingRecord(null);
       setReceiveStage(autofill.prefill.congDoan);
       setReceiveOrder(targetSummary);
       toast.success(autofill.prefill.bannerTitle);
@@ -1327,7 +1382,9 @@ export default function KiemDemGiaCongPage() {
                               workflowReportedQty={mayAoErp.reportedQty}
                               highlighted={selectedStage === "may_ao"}
                               canAdd={canAdd}
+                              canEditStage={canEditPerm}
                               onReceive={() => handleOpenReceive(order, "may_ao")}
+                              onEditLatest={() => handleOpenEditLatestForStage(order, "may_ao")}
                               onHistory={() => handleOpenHistory(order, "may_ao")}
                             />
                           </td>
@@ -1339,7 +1396,9 @@ export default function KiemDemGiaCongPage() {
                               workflowReportedQty={mayQuanErp.reportedQty}
                               highlighted={selectedStage === "may_quan"}
                               canAdd={canAdd}
+                              canEditStage={canEditPerm}
                               onReceive={() => handleOpenReceive(order, "may_quan")}
+                              onEditLatest={() => handleOpenEditLatestForStage(order, "may_quan")}
                               onHistory={() => handleOpenHistory(order, "may_quan")}
                             />
                           </td>
@@ -1351,7 +1410,9 @@ export default function KiemDemGiaCongPage() {
                               workflowReportedQty={inTheuErp.reportedQty}
                               highlighted={selectedStage === "in_theu"}
                               canAdd={canAdd}
+                              canEditStage={canEditPerm}
                               onReceive={() => handleOpenReceive(order, "in_theu")}
+                              onEditLatest={() => handleOpenEditLatestForStage(order, "in_theu")}
                               onHistory={() => handleOpenHistory(order, "in_theu")}
                             />
                           </td>
@@ -1365,16 +1426,34 @@ export default function KiemDemGiaCongPage() {
 
                           <td className="px-3 py-3.5 text-right">
                             <div className="inline-flex flex-col items-end gap-1.5">
-                              {canAdd && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenReceive(order)}
-                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
-                                >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  Nhận hàng
-                                </button>
-                              )}
+                              <div className="flex items-center gap-1">
+                                {canEditPerm &&
+                                  order.allRecords.some((r) => r.trangThai !== "da_huy") && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleOpenEditLatestForStage(
+                                          order,
+                                          selectedStage === "all" ? undefined : selectedStage
+                                        )
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      Sửa kiểm đếm
+                                    </button>
+                                  )}
+                                {canAdd && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenReceive(order)}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    Nhận hàng
+                                  </button>
+                                )}
+                              </div>
                               <div className="flex items-center gap-1">
                                 <button
                                   type="button"
@@ -1593,15 +1672,31 @@ export default function KiemDemGiaCongPage() {
                                         ? `Thiếu ${st.conThieu} cần bù`
                                         : "Chờ giao"}
                                 </span>
-                                {canAdd && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenReceive(order, key)}
-                                    className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
-                                  >
-                                    + Nhận
-                                  </button>
-                                )}
+                                <div className="flex items-center gap-1.5">
+                                  {canEditPerm && st.records.some((r) => r.trangThai !== "da_huy") && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenEditLatestForStage(order, key)}
+                                      className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                                        st.pendingRecountCount > 0
+                                          ? "bg-indigo-600 text-white"
+                                          : "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                                      }`}
+                                    >
+                                      <Edit3 className="w-3 h-3" />
+                                      <span>{st.pendingRecountCount > 0 ? "Kiểm lại" : "Sửa SL"}</span>
+                                    </button>
+                                  )}
+                                  {canAdd && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleOpenReceive(order, key)}
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      + Nhận
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             </div>
                           );
@@ -1610,6 +1705,21 @@ export default function KiemDemGiaCongPage() {
 
                       {/* Row 5: Thanh thao tác 1 hàng gọn */}
                       <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-white/10">
+                        {canEditPerm && order.allRecords.some((r) => r.trangThai !== "da_huy") && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleOpenEditLatestForStage(
+                                order,
+                                selectedStage === "all" ? undefined : selectedStage
+                              )
+                            }
+                            className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Sửa kiểm đếm
+                          </button>
+                        )}
                         {canAdd && (
                           <button
                             type="button"
@@ -1655,26 +1765,30 @@ export default function KiemDemGiaCongPage() {
         onClose={() => setZoomImg(null)}
       />
 
-      {/* Modal Nhận Hàng & Ký Xác Nhận */}
+      {/* Modal Nhận Hàng & Ký Xác Nhận (Tạo mới / Chỉnh sửa sau khi kiểm đếm lại) */}
       <NhanHangGiaCongModal
         open={Boolean(activeReceiveOrder)}
         onClose={() => {
           setReceiveOrder(null);
           setQrPrefill(null);
+          setEditingRecord(null);
         }}
         summary={activeReceiveOrder}
         initialStage={receiveStage}
         qrPrefill={qrPrefill}
+        editRecord={editingRecord}
         currentUser={{
           maNV: user?.maNV,
           name: user?.name || "Nhân sự kiểm đếm",
         }}
         addRecord={addRecord}
+        updateRecord={updateRecord}
         onSaved={async (savedInfo) => {
           if (
             !savedInfo ||
             !activeReceiveOrder ||
             !user ||
+            savedInfo.isPendingRecount ||
             (savedInfo.conThieuSauDot > 0 && !savedInfo.chotHoanTat) ||
             savedInfo.tongLoiSauDot > 0
           ) {
@@ -1731,11 +1845,17 @@ export default function KiemDemGiaCongPage() {
         summary={activeHistoryOrder}
         initialFilter={historyStageFilter}
         canCreateRecord={canAdd}
+        canEditRecord={canEditPerm}
         canCancelRecord={canCancel}
         currentUserName={user?.name || "Nhân sự kiểm đếm"}
         onOpenReceive={(stage) => {
           if (activeHistoryOrder) {
             handleOpenReceive(activeHistoryOrder, stage);
+          }
+        }}
+        onEditRecord={(rec) => {
+          if (activeHistoryOrder) {
+            handleOpenEditRecord(activeHistoryOrder, rec);
           }
         }}
         onCancelRecord={(id, reason) =>

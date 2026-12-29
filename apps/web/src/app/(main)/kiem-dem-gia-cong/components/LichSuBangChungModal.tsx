@@ -5,6 +5,8 @@ import {
   Ban,
   Calendar,
   CheckCircle2,
+  Clock,
+  Edit3,
   FileImage,
   History,
   Plus,
@@ -18,6 +20,7 @@ import ImageLightbox from "@/components/ui/ImageLightbox";
 import {
   KIEM_DEM_STAGE_KEYS,
   KIEM_DEM_STAGE_LABELS,
+  isRecordPendingRecount,
   type KiemDemOrderSummary,
   type KiemDemRecord,
   type KiemDemStageKey,
@@ -30,9 +33,11 @@ interface LichSuBangChungModalProps {
   summary: KiemDemOrderSummary | null;
   initialFilter?: "all" | KiemDemStageKey;
   canCreateRecord: boolean;
+  canEditRecord?: boolean;
   canCancelRecord: boolean;
   currentUserName: string;
   onOpenReceive: (stage?: KiemDemStageKey) => void;
+  onEditRecord?: (record: KiemDemRecord) => void;
   onCancelRecord: (
     id: string,
     reason: string
@@ -60,9 +65,11 @@ export function LichSuBangChungModal({
   summary,
   initialFilter = "all",
   canCreateRecord,
+  canEditRecord = true,
   canCancelRecord,
   currentUserName,
   onOpenReceive,
+  onEditRecord,
   onCancelRecord,
 }: LichSuBangChungModalProps) {
   const [stageFilter, setStageFilter] = useState<"all" | KiemDemStageKey>(
@@ -318,6 +325,11 @@ export function LichSuBangChungModal({
                             <Calendar className="w-3.5 h-3.5 text-slate-400" />
                             {formatDateTimeVN(rec.ngayGiaoThucTe)}
                           </span>
+                          {isRecordPendingRecount(rec) && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                              <Clock className="w-3 h-3" /> Chờ kiểm đếm lại
+                            </span>
+                          )}
                           {isCancelled && (
                             <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300">
                               <Ban className="w-3 h-3" />
@@ -356,6 +368,20 @@ export function LichSuBangChungModal({
                             </div>
                           )}
                         </div>
+                        {canEditRecord && !isCancelled && onEditRecord && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onEditRecord(rec);
+                            }}
+                            title="Chỉnh sửa số lượng Đạt / Lỗi sau khi kiểm đếm lại"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-xs font-bold transition-colors cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Sửa SL</span>
+                          </button>
+                        )}
                         {canCancelRecord && !isCancelled && (
                           <button
                             type="button"

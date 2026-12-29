@@ -378,6 +378,83 @@ export function useKiemDemGiaCong() {
     [records, saveToFallbackCloud]
   );
 
+  /** Cập nhật kết quả kiểm đếm thực tế cho 1 biên bản đã nhận (sau khi nhân sự kiểm đếm lại xong từng màu/size). */
+  const updateRecord = useCallback(
+    async (
+      id: string,
+      patch: Partial<
+        Pick<
+          KiemDemRecord,
+          | "ngayGiaoThucTe"
+          | "kyDoiSoat"
+          | "slDat"
+          | "slLoi"
+          | "chotHoanTat"
+          | "lyDoChot"
+          | "nguoiGiao"
+          | "maNvNhan"
+          | "tenNvNhan"
+          | "hinhAnhUrls"
+          | "chuKyNguoiGiaoUrl"
+          | "chuKyNguoiNhanUrl"
+          | "ghiChu"
+        >
+      >
+    ): Promise<{ ok: boolean; synced: boolean; error?: string }> => {
+      const nowIso = new Date().toISOString();
+      let updatedTarget: KiemDemRecord | null = null;
+      const nextList = records.map((r) => {
+        if (r.id !== id) return r;
+        updatedTarget = {
+          ...r,
+          ...patch,
+          updatedAt: nowIso,
+        };
+        return updatedTarget;
+      });
+      if (!updatedTarget) return { ok: false, synced: false, error: "Không tìm thấy biên bản để cập nhật." };
+
+      setRecords(nextList);
+      saveLocalList(STORAGE_KEY, nextList);
+
+      if (!isSupabaseEnabled || !supabase) {
+        queuePending(updatedTarget);
+        return { ok: true, synced: false };
+      }
+
+      try {
+        if (!useFallbackTableRef.current) {
+          const { error } = await supabase
+            .from("kiem_dem_gia_cong")
+            .upsert(serializeKiemDemToDB(updatedTarget));
+          if (!error) {
+            recordSupabaseSuccess();
+            return { ok: true, synced: true };
+          }
+          if (!isMissingTableError(error)) {
+            queuePending(updatedTarget);
+            return { ok: true, synced: false, error: error.message };
+          }
+          useFallbackTableRef.current = true;
+        }
+
+        const syncedFallback = await saveToFallbackCloud(nextList, (updatedTarget as KiemDemRecord).tenNvNhan);
+        if (syncedFallback) {
+          setStorageMode("fallback_cloud");
+          return { ok: true, synced: true };
+        }
+      } catch (e) {
+        markSupabaseFailure();
+        queuePending(updatedTarget);
+        return { ok: true, synced: false, error: (e as Error).message };
+      }
+
+      queuePending(updatedTarget);
+      return { ok: true, synced: false };
+    },
+    [records, saveToFallbackCloud, queuePending]
+  );
+
   return {
     records,
     loading,
@@ -385,6 +462,7 @@ export function useKiemDemGiaCong() {
     pendingCount,
     refresh: fetchRecords,
     addRecord,
+    updateRecord,
     cancelRecord,
   };
 }

@@ -1,11 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  PENDING_RECOUNT_TAG,
   buildKiemDemColorSizeRows,
   buildOrderKiemDemSummary,
+  extractKiemDemColorSizeRowsFromRecord,
   formatKiemDemColorSizeBreakdownNote,
+  isRecordPendingRecount,
   resolveKiemDemQrAutofill,
   resolveOrderOutsourcePlan,
+  stripMetadataFromKiemDemNote,
   summarizeByWorkshop,
   normalizeKiemDemFromDB,
   serializeKiemDemToDB,
@@ -386,4 +390,77 @@ test("6. buildKiemDemColorSizeRows va formatKiemDemColorSizeBreakdownNote tach d
   assert.ok(note.includes("3XL"));
   assert.ok(note.includes("Lỗi 2"));
   assert.ok(note.includes("Thiếu 2"));
+});
+
+test("7. Round-trip khoi phuc dung tung mau trung ten (TRẮNG x2) va trang thai Cho kiem dem lai khi chinh sua", () => {
+  const lc456 = makeLenhCat({
+    id: "LC-2026-0456",
+    loaiSP: "BoTru",
+    tongSL: 304,
+    dsMau: [
+      {
+        ten: "TRẮNG",
+        maVai: "V-01",
+        dinhMuc: 0.3,
+        slDuKien: 152,
+        ghiChu: "",
+        img: "",
+        mauPhoi: ["ĐEN CM"],
+        phanBoSize: [
+          { size: "L", sl: 38 },
+          { size: "XL", sl: 38 },
+          { size: "2XL", sl: 38 },
+          { size: "3XL", sl: 38 },
+        ],
+      },
+      {
+        ten: "TRẮNG",
+        maVai: "V-01",
+        dinhMuc: 0.3,
+        slDuKien: 152,
+        ghiChu: "",
+        img: "",
+        mauPhoi: ["CỎ ÚA 044"],
+        phanBoSize: [
+          { size: "L", sl: 38 },
+          { size: "XL", sl: 38 },
+          { size: "2XL", sl: 38 },
+          { size: "3XL", sl: 38 },
+        ],
+      },
+    ],
+  });
+
+  const rowsEdited = buildKiemDemColorSizeRows({
+    lc: lc456,
+    stage: "may_ao",
+    slCanStage: 304,
+    initialDat: 304,
+    initialLoi: 0,
+  });
+  // Sau khi kiem dem: mau 1 thieu 2 o XL; mau 2 loi 1 o 3XL
+  rowsEdited[0].sizes[1].slDat = 36;
+  rowsEdited[1].sizes[3].slDat = 37;
+  rowsEdited[1].sizes[3].slLoi = 1;
+
+  const savedNote = `${PENDING_RECOUNT_TAG}\nKiểm hàng xong đợt 1\n${formatKiemDemColorSizeBreakdownNote(rowsEdited)}`;
+  const rec = makeKD({
+    lenhCatId: "LC-2026-0456",
+    slDat: 301,
+    slLoi: 1,
+    ghiChu: savedNote,
+  });
+
+  assert.equal(isRecordPendingRecount(rec), true);
+  assert.equal(stripMetadataFromKiemDemNote(rec.ghiChu), "Kiểm hàng xong đợt 1");
+
+  const restored = extractKiemDemColorSizeRowsFromRecord({
+    record: rec,
+    lc: lc456,
+    slCanStage: 304,
+  });
+  assert.equal(restored[0].sizes[1].slDat, 36);
+  assert.equal(restored[0].sizes[1].slLoi, 0);
+  assert.equal(restored[1].sizes[3].slDat, 37);
+  assert.equal(restored[1].sizes[3].slLoi, 1);
 });
