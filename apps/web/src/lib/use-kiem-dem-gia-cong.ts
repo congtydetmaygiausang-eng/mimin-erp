@@ -17,7 +17,8 @@ import {
 const STORAGE_KEY = "mimin_kiem_dem_gia_cong_v1";
 const PENDING_STORAGE_KEY = "mimin_kiem_dem_gia_cong_pending_v1";
 const FALLBACK_DOC_ID = "__kiem_dem_gia_cong_sync_v1__";
-const BUCKET_NAME = "chung-tu-san-xuat";
+const PRIMARY_BUCKET_NAME = "chung-tu-san-xuat";
+const FALLBACK_BUCKET_NAME = "san-pham-media";
 
 function readLocalList(key: string): KiemDemRecord[] {
   if (typeof window === "undefined") return [];
@@ -84,8 +85,8 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
 }
 
 /**
- * Upload ảnh thực tế / chữ ký PNG lên Supabase Storage (`chung-tu-san-xuat/kiem-dem/...`).
- * Nếu offline hoặc bucket từ chối thì fallback giữ dataUrl nén để không mất bằng chứng.
+ * Upload ảnh thực tế / chữ ký PNG lên Supabase Storage (`chung-tu-san-xuat`, tự fallback sang `san-pham-media`).
+ * Nếu offline hoặc cả 2 bucket từ chối thì fallback giữ dataUrl nén để không mất bằng chứng.
  */
 export async function uploadKiemDemEvidenceImage(
   dataUrlOrUrl: string,
@@ -100,16 +101,20 @@ export async function uploadKiemDemEvidenceImage(
     if (!blob) return dataUrlOrUrl;
     const ext = blob.type.includes("png") ? "png" : "jpg";
     const filePath = `kiem-dem/${subPath}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
-    const { error } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(filePath, blob, { contentType: blob.type, upsert: true });
 
-    if (error) {
-      console.warn("[kiem-dem] Storage upload fallback to inline dataUrl:", error.message);
-      return dataUrlOrUrl;
+    for (const bucket of [PRIMARY_BUCKET_NAME, FALLBACK_BUCKET_NAME]) {
+      const { error } = await supabase.storage
+        .from(bucket)
+        .upload(filePath, blob, { contentType: blob.type, upsert: true });
+
+      if (!error) {
+        const { data } = supabase.storage.from(bucket).getPublicUrl(filePath);
+        if (data?.publicUrl) return data.publicUrl;
+      } else {
+        console.warn(`[kiem-dem] Bucket ${bucket} upload warning:`, error.message);
+      }
     }
-    const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(filePath);
-    return data?.publicUrl || dataUrlOrUrl;
+    return dataUrlOrUrl;
   } catch {
     return dataUrlOrUrl;
   }
@@ -119,6 +124,7 @@ export function useKiemDemGiaCong() {
   const [records, setRecords] = useState<KiemDemRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [storageMode, setStorageMode] = useState<"table" | "fallback_cloud" | "local">("local");
+  const [pendingCount, setPendingCount] = useState(0);
   const useFallbackTableRef = useRef(false);
 
   const loadFromFallbackCloud = useCallback(async (): Promise<KiemDemRecord[] | null> => {
@@ -176,6 +182,7 @@ export function useKiemDemGiaCong() {
         saveLocalList(STORAGE_KEY, merged);
         setRecords(merged);
         setStorageMode("table");
+        setPendingCount(localPending.length);
         setLoading(false);
 
         // Flush pending records nếu trước đó tạo khi offline
@@ -184,6 +191,7 @@ export function useKiemDemGiaCong() {
           const { error: flushErr } = await supabase.from("kiem_dem_gia_cong").upsert(payload);
           if (!flushErr) {
             saveLocalList(PENDING_STORAGE_KEY, []);
+            setPendingCount(0);
           }
         }
         return;
@@ -197,6 +205,7 @@ export function useKiemDemGiaCong() {
           saveLocalList(STORAGE_KEY, merged);
           setRecords(merged);
           setStorageMode("fallback_cloud");
+          setPendingCount(localPending.length);
           setLoading(false);
           return;
         }
@@ -208,6 +217,7 @@ export function useKiemDemGiaCong() {
     }
 
     setRecords(mergeLists(localCached, localPending));
+    setPendingCount(localPending.length);
     setStorageMode("local");
     setLoading(false);
   }, [loadFromFallbackCloud]);
@@ -235,7 +245,7 @@ export function useKiemDemGiaCong() {
           event: "*",
           schema: "public",
           table: "dieu_phoi_khsx",
-          filter: `id=eq.${FALLBACK_DOC_ID}`,
+          filter: `lenh_cat_id=eq.${FALLBACK_DOC_ID}`,
         },
         () => {
           void fetchRecords();
@@ -247,6 +257,12 @@ export function useKiemDemGiaCong() {
       void supabase?.removeChannel(channel);
     };
   }, [fetchRecords]);
+
+  const queuePending = useCallback((rec: KiemDemRecord) => {
+    const nextPending = mergeLists(readLocalList(PENDING_STORAGE_KEY), [rec]);
+    saveLocalList(PENDING_STORAGE_KEY, nextPending);
+    setPendingCount(nextPending.length);
+  }, []);
 
   const addRecord = useCallback(
     async (
@@ -265,7 +281,7 @@ export function useKiemDemGiaCong() {
       saveLocalList(STORAGE_KEY, nextList);
 
       if (!isSupabaseEnabled || !supabase) {
-        saveLocalList(PENDING_STORAGE_KEY, mergeLists(readLocalList(PENDING_STORAGE_KEY), [newRec]));
+        queuePending(newRec);
         return { ok: true, synced: false };
       }
 
@@ -279,7 +295,7 @@ export function useKiemDemGiaCong() {
             return { ok: true, synced: true };
           }
           if (!isMissingTableError(error)) {
-            saveLocalList(PENDING_STORAGE_KEY, mergeLists(readLocalList(PENDING_STORAGE_KEY), [newRec]));
+            queuePending(newRec);
             return { ok: true, synced: false, error: error.message };
           }
           useFallbackTableRef.current = true;
@@ -292,14 +308,14 @@ export function useKiemDemGiaCong() {
         }
       } catch (e) {
         markSupabaseFailure();
-        saveLocalList(PENDING_STORAGE_KEY, mergeLists(readLocalList(PENDING_STORAGE_KEY), [newRec]));
+        queuePending(newRec);
         return { ok: true, synced: false, error: (e as Error).message };
       }
 
-      saveLocalList(PENDING_STORAGE_KEY, mergeLists(readLocalList(PENDING_STORAGE_KEY), [newRec]));
+      queuePending(newRec);
       return { ok: true, synced: false };
     },
-    [records, saveToFallbackCloud]
+    [records, saveToFallbackCloud, queuePending]
   );
 
   const cancelRecord = useCallback(
@@ -366,6 +382,7 @@ export function useKiemDemGiaCong() {
     records,
     loading,
     storageMode,
+    pendingCount,
     refresh: fetchRecords,
     addRecord,
     cancelRecord,
