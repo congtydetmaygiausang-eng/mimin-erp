@@ -9,6 +9,7 @@ import {
   Loader2,
   PackageCheck,
   PenTool,
+  QrCode,
   ShieldAlert,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +21,7 @@ import {
   KIEM_DEM_STAGE_LABELS,
   extractKyDoiSoat,
   type KiemDemOrderSummary,
+  type KiemDemQrPrefill,
   type KiemDemRecord,
   type KiemDemStageKey,
 } from "@/lib/kiem-dem-gia-cong";
@@ -30,11 +32,23 @@ interface NhanHangGiaCongModalProps {
   onClose: () => void;
   summary: KiemDemOrderSummary | null;
   initialStage?: KiemDemStageKey;
+  qrPrefill?: KiemDemQrPrefill | null;
   currentUser: { maNV?: string; name: string };
   addRecord: (
     rec: Omit<KiemDemRecord, "createdAt" | "updatedAt" | "trangThai">
   ) => Promise<{ ok: boolean; synced: boolean; error?: string }>;
-  onSaved?: () => void;
+  onSaved?: (savedInfo?: {
+    stage: KiemDemStageKey;
+    pcId?: string;
+    slDatDotNay: number;
+    slLoiDotNay: number;
+    tongDatSauDot: number;
+    tongLoiSauDot: number;
+    conThieuSauDot: number;
+    chotHoanTat: boolean;
+    imgUrls: string[];
+    fromQr: boolean;
+  }) => void | Promise<void>;
 }
 
 function getLocalDateTimeInputValue(): string {
@@ -52,6 +66,7 @@ export function NhanHangGiaCongModal({
   onClose,
   summary,
   initialStage,
+  qrPrefill,
   currentUser,
   addRecord,
   onSaved,
@@ -74,9 +89,10 @@ export function NhanHangGiaCongModal({
     const applicableKeys = KIEM_DEM_STAGE_KEYS.filter(
       (k) => summary.stages[k].apDung
     );
+    const preferredStage = qrPrefill?.congDoan || initialStage;
     const chosen =
-      initialStage && summary.stages[initialStage].apDung
-        ? initialStage
+      preferredStage && summary.stages[preferredStage].apDung
+        ? preferredStage
         : applicableKeys.find(
             (k) =>
               summary.stages[k].status === "chua_giao" ||
@@ -87,17 +103,31 @@ export function NhanHangGiaCongModal({
 
     setStage(chosen);
     setNgayGiao(getLocalDateTimeInputValue());
-    setNguoiGiao("");
-    setSlDatStr("");
-    setSlLoiStr("0");
+    setNguoiGiao(qrPrefill ? qrPrefill.nguoiGiao : "");
+    setSlDatStr(qrPrefill && qrPrefill.slDat > 0 ? String(qrPrefill.slDat) : "");
+    setSlLoiStr(qrPrefill ? String(Math.max(0, qrPrefill.slLoi)) : "0");
     setChotHoanTat(false);
     setLyDoChot("");
-    setGhiChu("");
-    setUploadedFiles([]);
+    setGhiChu(qrPrefill ? qrPrefill.ghiChu : "");
+    setUploadedFiles(
+      qrPrefill?.evidenceDataUrl
+        ? [
+            {
+              id: `qr-evidence-${Date.now()}`,
+              name: `Phieu_QR_${summary.lenhCatId}.jpg`,
+              type: "image/jpeg",
+              size: qrPrefill.evidenceDataUrl.length,
+              dataUrl: qrPrefill.evidenceDataUrl,
+              category: "kiem-dem-gia-cong",
+              uploadedAt: new Date().toISOString(),
+            },
+          ]
+        : []
+    );
     setChuKyGiao("");
     setChuKyNhan("");
     setSubmitting(false);
-  }, [open, summary, initialStage]);
+  }, [open, summary, initialStage, qrPrefill]);
 
   const stageSummary = useMemo(() => {
     if (!summary) return null;
@@ -202,7 +232,18 @@ export function NhanHangGiaCongModal({
             ? `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} (${summary.maSP}) & đồng bộ lên cloud.`
             : `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} tại máy (sẽ đồng bộ khi có mạng).`
         );
-        onSaved?.();
+        await onSaved?.({
+          stage,
+          pcId: qrPrefill?.congDoan === stage ? qrPrefill.pcId : undefined,
+          slDatDotNay: slDatNum,
+          slLoiDotNay: slLoiNum,
+          tongDatSauDot,
+          tongLoiSauDot: stageSummary.tongLoi + slLoiNum,
+          conThieuSauDot,
+          chotHoanTat: chotHoanTat && conThieuSauDot > 0,
+          imgUrls: imgUrls.filter(Boolean),
+          fromQr: Boolean(qrPrefill && qrPrefill.congDoan === stage),
+        });
         onClose();
       } else {
         toast.error(res.error || "Không thể lưu biên bản kiểm đếm.");
@@ -239,6 +280,20 @@ export function NhanHangGiaCongModal({
       }
     >
       <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-5">
+        {qrPrefill && (
+          <div className="rounded-xl border border-emerald-300 dark:border-emerald-500/35 bg-emerald-50/90 dark:bg-emerald-950/30 p-3 sm:p-3.5 flex items-start gap-2.5">
+            <QrCode className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 text-xs leading-relaxed">
+              <div className="font-extrabold text-emerald-800 dark:text-emerald-200">
+                {qrPrefill.bannerTitle}
+              </div>
+              <div className="text-emerald-700 dark:text-emerald-300 mt-0.5">
+                {qrPrefill.bannerDetail}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* 1. Chọn đầu mối gia công nhận đợt này */}
         <div>
           <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2">

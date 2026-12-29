@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildOrderKiemDemSummary,
+  resolveKiemDemQrAutofill,
   resolveOrderOutsourcePlan,
   summarizeByWorkshop,
   normalizeKiemDemFromDB,
@@ -249,4 +250,92 @@ test("4. Phan quyen outsource_checker cho Kim Chi (chi@mimin.vn / NV-011) va kho
   const healed = normalizeMatrix(legacyMatrix);
   assert.equal(healed.outsource_checker["kiem-dem-gia-cong"], "rcu");
   assert.equal(healed.outsource_checker["cham-cong"], "rcu");
+});
+
+test("5. resolveKiemDemQrAutofill tu dong dien SL tu cong doan Lenh cat & chong quet nham/trung", () => {
+  const m04 = makeLenhCat({
+    id: "LC-2026-0453",
+    tongSL: 224,
+    phanCong: [
+      {
+        ...makeCongDoan({
+          id: "in_theu",
+          tenCongDoan: "In/Thêu",
+          nguoiMa: "GC-IN-006",
+          nguoiTen: "Xưởng thêu anh Vui",
+          donGia: 1500,
+        }),
+        trangThaiCD: "hoan_thanh",
+        soLuongHoanThanh: 220,
+        soLuongLoi: 4,
+      },
+      {
+        ...makeCongDoan({
+          id: "may_ao",
+          tenCongDoan: "May áo",
+          nguoiMa: "GC-TRU-005",
+          nguoiTen: "THÔNG",
+          donGia: 15500,
+        }),
+        trangThaiCD: "cho_giao",
+        soLuongHoanThanh: 0,
+      },
+    ],
+  });
+
+  // Case A: Cong doan In/Theu da co so lieu thuc te (220 dat, 4 loi) tren Lenh cat -> auto lay dung 220 & 4
+  const summaryA = buildOrderKiemDemSummary(m04, []);
+  const resInTheu = resolveKiemDemQrAutofill({
+    summary: summaryA,
+    st: "in_theu",
+    gc: "GC-IN-006",
+    evidenceDataUrl: "data:image/jpeg;base64,slip",
+  });
+  assert.equal(resInTheu.ok, true);
+  if (resInTheu.ok) {
+    assert.equal(resInTheu.prefill.congDoan, "in_theu");
+    assert.equal(resInTheu.prefill.sourceKind, "erp_stage");
+    assert.equal(resInTheu.prefill.slDat, 220);
+    assert.equal(resInTheu.prefill.slLoi, 4);
+    assert.equal(resInTheu.prefill.nguoiGiao, "Xưởng thêu anh Vui");
+    assert.equal(resInTheu.prefill.alreadyCompleted, false);
+    assert.equal(resInTheu.prefill.evidenceDataUrl, "data:image/jpeg;base64,slip");
+  }
+
+  // Case B: Cong doan May Ao dang cho giao (0 SP) -> tu dong dien du 224 SP theo phieu QR
+  const resMayAo = resolveKiemDemQrAutofill({
+    summary: summaryA,
+    st: "may_ao",
+    gc: "GC-TRU-005",
+  });
+  assert.equal(resMayAo.ok, true);
+  if (resMayAo.ok) {
+    assert.equal(resMayAo.prefill.congDoan, "may_ao");
+    assert.equal(resMayAo.prefill.sourceKind, "auto_remaining");
+    assert.equal(resMayAo.prefill.slDat, 224);
+    assert.equal(resMayAo.prefill.slLoi, 0);
+    assert.equal(resMayAo.prefill.nguoiGiao, "THÔNG");
+  }
+
+  // Case C: Da nhan du 224 SP May Ao truoc do -> bao alreadyCompleted chong cong dup
+  const summaryDone = buildOrderKiemDemSummary(m04, [
+    makeKD({ lenhCatId: "LC-2026-0453", congDoan: "may_ao", slDat: 224, slLoi: 0 }),
+  ]);
+  const resDone = resolveKiemDemQrAutofill({
+    summary: summaryDone,
+    st: "may_ao",
+    gc: "GC-TRU-005",
+  });
+  assert.equal(resDone.ok, true);
+  if (resDone.ok) {
+    assert.equal(resDone.prefill.alreadyCompleted, true);
+    assert.equal(resDone.prefill.sourceKind, "already_completed");
+  }
+
+  // Case D: Quet nham phieu To Cat / QC khong phai phieu gia cong -> chan ro rang
+  const resWrong = resolveKiemDemQrAutofill({
+    summary: summaryA,
+    st: "cat",
+  });
+  assert.equal(resWrong.ok, false);
 });

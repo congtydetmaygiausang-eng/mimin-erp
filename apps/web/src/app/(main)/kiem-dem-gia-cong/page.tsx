@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -29,7 +29,10 @@ import {
 import * as XLSX from "xlsx";
 import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
-import { StageQrScanButton } from "@/components/StageQrScanModal";
+import {
+  StageQrScanButton,
+  type StageQrDetectedPayload,
+} from "@/components/StageQrScanModal";
 import {
   LOAI_SP_LABELS,
   TRANG_THAI_CD_LABELS,
@@ -44,11 +47,18 @@ import {
   KIEM_DEM_STAGE_LABELS,
   buildOrderKiemDemSummary,
   extractKyDoiSoat,
+  resolveKiemDemQrAutofill,
   type KiemDemOrderSummary,
   type KiemDemOverallStatus,
+  type KiemDemQrPrefill,
   type KiemDemStageKey,
   type KiemDemStageSummary,
 } from "@/lib/kiem-dem-gia-cong";
+import { sanSangChoCongDoan } from "@/lib/data/cong-doan-helper";
+import {
+  buildDefaultStageReceiveItems,
+  buildQrStagePatchAndRecord,
+} from "@/lib/qr-gia-cong";
 import { useKiemDemGiaCong } from "@/lib/use-kiem-dem-gia-cong";
 import { generatePhieuKiemDemA4HTML } from "@/lib/phieu-kiem-dem-print";
 import { BrandLogoBadge, DateDisplay } from "@/components/ui";
@@ -310,7 +320,7 @@ function OverallBadge({
 
 export default function KiemDemGiaCongPage() {
   const { user } = useSession();
-  const { dsLenhCat } = useLenhCat();
+  const { dsLenhCat, capNhatCongDoan, suaLenhCat } = useLenhCat();
   const { records, loading, storageMode, pendingCount, refresh, addRecord, cancelRecord } =
     useKiemDemGiaCong();
 
@@ -330,6 +340,7 @@ export default function KiemDemGiaCongPage() {
   // Modals & Lightbox phóng to ảnh SP / Màu
   const [receiveOrder, setReceiveOrder] = useState<KiemDemOrderSummary | null>(null);
   const [receiveStage, setReceiveStage] = useState<KiemDemStageKey | undefined>(undefined);
+  const [qrPrefill, setQrPrefill] = useState<KiemDemQrPrefill | null>(null);
   const [historyOrder, setHistoryOrder] = useState<KiemDemOrderSummary | null>(null);
   const [historyStageFilter, setHistoryStageFilter] = useState<"all" | KiemDemStageKey>("all");
   const [zoomImg, setZoomImg] = useState<{ url: string; alt?: string; badge?: string } | null>(null);
@@ -545,9 +556,68 @@ export default function KiemDemGiaCongPage() {
     stage?: KiemDemStageKey
   ) => {
     const resolvedStage = stage || (selectedStage !== "all" && order.stages[selectedStage].apDung ? selectedStage : undefined);
+    setQrPrefill(null);
     setReceiveOrder(order);
     setReceiveStage(resolvedStage);
   };
+
+  const handleKiemDemQrDetected = useCallback(
+    (payload: StageQrDetectedPayload) => {
+      if (!canAdd) {
+        toast.error("Tài khoản của bạn không có quyền tạo biên bản nhận hàng gia công.");
+        return;
+      }
+      if (!payload.sigValid) {
+        toast.error("Mã QR có chữ ký không hợp lệ hoặc liên kết đã bị chỉnh sửa.");
+        return;
+      }
+      const lcNorm = payload.lc.trim().toUpperCase();
+      let targetSummary = allSummaries.find(
+        (s) => s.lenhCatId.toUpperCase() === lcNorm
+      );
+      if (!targetSummary) {
+        const rawOrder = (dsLenhCat || []).find(
+          (lc) => lc.id.toUpperCase() === lcNorm
+        );
+        if (rawOrder) {
+          targetSummary = buildOrderKiemDemSummary(rawOrder, records);
+        }
+      }
+      if (!targetSummary) {
+        toast.error(`Không tìm thấy Lệnh cắt ${payload.lc} trên hệ thống.`);
+        return;
+      }
+
+      const autofill = resolveKiemDemQrAutofill({
+        summary: targetSummary,
+        st: payload.st,
+        gc: payload.gc,
+        evidenceDataUrl: payload.evidenceDataUrl,
+      });
+
+      if (!autofill.ok) {
+        toast.error(autofill.error);
+        return;
+      }
+
+      setActiveViewTab("kiem_dem");
+
+      if (autofill.prefill.alreadyCompleted) {
+        toast.info(`${autofill.prefill.bannerTitle} — mở lịch sử bằng chứng.`, {
+          duration: 4500,
+        });
+        setHistoryStageFilter(autofill.prefill.congDoan);
+        setHistoryOrder(targetSummary);
+        return;
+      }
+
+      setQrPrefill(autofill.prefill);
+      setReceiveStage(autofill.prefill.congDoan);
+      setReceiveOrder(targetSummary);
+      toast.success(autofill.prefill.bannerTitle);
+    },
+    [allSummaries, canAdd, dsLenhCat, records]
+  );
 
   const handleOpenHistory = (
     order: KiemDemOrderSummary,
@@ -707,7 +777,11 @@ export default function KiemDemGiaCongPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 shrink-0">
-            <StageQrScanButton scope="all" label="Quét QR Kiểm Đếm" />
+            <StageQrScanButton
+              scope="all"
+              label="Quét QR Kiểm Đếm"
+              onQrDetected={handleKiemDemQrDetected}
+            />
             <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
@@ -1584,14 +1658,70 @@ export default function KiemDemGiaCongPage() {
       {/* Modal Nhận Hàng & Ký Xác Nhận */}
       <NhanHangGiaCongModal
         open={Boolean(activeReceiveOrder)}
-        onClose={() => setReceiveOrder(null)}
+        onClose={() => {
+          setReceiveOrder(null);
+          setQrPrefill(null);
+        }}
         summary={activeReceiveOrder}
         initialStage={receiveStage}
+        qrPrefill={qrPrefill}
         currentUser={{
           maNV: user?.maNV,
           name: user?.name || "Nhân sự kiểm đếm",
         }}
         addRecord={addRecord}
+        onSaved={async (savedInfo) => {
+          if (
+            !savedInfo ||
+            !activeReceiveOrder ||
+            !user ||
+            (savedInfo.conThieuSauDot > 0 && !savedInfo.chotHoanTat) ||
+            savedInfo.tongLoiSauDot > 0
+          ) {
+            return;
+          }
+          const lc = activeReceiveOrder.lenhCat;
+          const pcs = Array.isArray(lc.phanCong) ? lc.phanCong : [];
+          const matchingPcs = savedInfo.pcId
+            ? pcs.filter((p) => p.id === savedInfo.pcId)
+            : pcs.filter((p) => {
+                if (savedInfo.stage === "in_theu") return isInTheuStage(p);
+                if (savedInfo.stage === "may_ao") {
+                  return isMayStage(p) && getMayComponent(p) !== "quan";
+                }
+                return isMayStage(p) && getMayComponent(p) === "quan";
+              });
+
+          const readyPending = matchingPcs.filter(
+            (p) => p.trangThaiCD !== "hoan_thanh" && sanSangChoCongDoan(lc, p)
+          );
+          if (readyPending.length === 0) return;
+
+          let syncedCount = 0;
+          for (const pc of readyPending) {
+            const built = buildQrStagePatchAndRecord({
+              lc,
+              pc,
+              user,
+              action: "xac_nhan_nhan_hang",
+              colors: buildDefaultStageReceiveItems(lc, pc),
+              bangChungUrl: savedInfo.imgUrls[0],
+            });
+            if (!built.ok) continue;
+            const ok = await capNhatCongDoan(lc.id, pc.id, built.patchData);
+            if (ok) {
+              syncedCount += 1;
+              if (built.nextDsMau) {
+                await suaLenhCat(lc.id, { dsMau: built.nextDsMau }, user);
+              }
+            }
+          }
+          if (syncedCount > 0) {
+            toast.success(
+              `Đã tự đồng bộ Hoàn thành khâu ${KIEM_DEM_STAGE_LABELS[savedInfo.stage]} lên Lệnh cắt ${lc.id}.`
+            );
+          }
+        }}
       />
 
       {/* Modal Lịch Sử Bằng Chứng & In A4 */}

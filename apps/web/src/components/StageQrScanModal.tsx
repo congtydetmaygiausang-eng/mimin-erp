@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -31,6 +31,7 @@ import {
   doesStageMatchScope,
   parseOutsourceQrValue,
   resolveQrScanPlan,
+  verifyOutsourceQrSignature,
   type QrColorInputItem,
   type QrStageScope,
 } from "@/lib/qr-gia-cong";
@@ -56,14 +57,27 @@ const SCOPE_LABELS: Record<QrStageScope, string> = {
   dong_goi: "Đóng Gói Nhập Kho",
 };
 
+export interface StageQrDetectedPayload {
+  raw?: string;
+  lc: string;
+  st?: string;
+  gc?: string;
+  sig?: string;
+  sigValid: boolean;
+  evidenceDataUrl?: string;
+  fromUrl?: boolean;
+}
+
 function StageQrScanControllerInner({
   scope = "all",
   label = "Quét QR Phiếu",
   className = "",
+  onQrDetected,
 }: {
   scope?: QrStageScope;
   label?: string;
   className?: string;
+  onQrDetected?: (payload: StageQrDetectedPayload) => void;
 }) {
   const searchParams = useSearchParams();
   const pathname = usePathname();
@@ -87,6 +101,11 @@ function StageQrScanControllerInner({
     setMounted(true);
   }, []);
 
+  const onQrDetectedRef = useRef(onQrDetected);
+  useEffect(() => {
+    onQrDetectedRef.current = onQrDetected;
+  }, [onQrDetected]);
+
   // Tự mở modal xử lý ngay tại tab khi người dùng quét QR bằng Camera ĐT từ link ?qr_lc=...
   const urlLc = (searchParams.get("qr_lc") || "").trim();
   const urlSt = (searchParams.get("st") || "").trim() || undefined;
@@ -95,11 +114,28 @@ function StageQrScanControllerInner({
 
   useEffect(() => {
     if (!urlLc) return;
+    if (onQrDetectedRef.current) {
+      const sigValid = urlSig
+        ? verifyOutsourceQrSignature({ lc: urlLc, st: urlSt, gc: urlGc, sig: urlSig })
+        : true;
+      onQrDetectedRef.current({
+        lc: urlLc,
+        st: urlSt,
+        gc: urlGc,
+        sig: urlSig,
+        sigValid,
+        fromUrl: true,
+      });
+      if (pathname) {
+        router.replace(pathname);
+      }
+      return;
+    }
     setTarget({ lc: urlLc, st: urlSt, gc: urlGc, sig: urlSig, fromUrl: true });
     setManualStageId("");
     setNote("");
     setCompletedBanner(null);
-  }, [urlLc, urlSt, urlGc, urlSig]);
+  }, [urlLc, urlSt, urlGc, urlSig, pathname, router]);
 
   const closeActionModal = useCallback(() => {
     const wasFromUrl = target?.fromUrl;
@@ -606,6 +642,27 @@ function StageQrScanControllerInner({
             );
             return;
           }
+          if (onQrDetectedRef.current) {
+            const sigValid = res.sig
+              ? verifyOutsourceQrSignature({
+                  lc: res.lc,
+                  st: res.st,
+                  gc: res.gc,
+                  sig: res.sig,
+                })
+              : true;
+            onQrDetectedRef.current({
+              raw: res.raw,
+              lc: res.lc,
+              st: res.st,
+              gc: res.gc,
+              sig: res.sig,
+              sigValid,
+              evidenceDataUrl: res.evidenceDataUrl,
+              fromUrl: false,
+            });
+            return;
+          }
           setTarget({
             lc: res.lc,
             st: res.st,
@@ -632,14 +689,21 @@ export function StageQrScanButton({
   scope = "all",
   label = "Quét QR Phiếu",
   className = "",
+  onQrDetected,
 }: {
   scope?: QrStageScope;
   label?: string;
   className?: string;
+  onQrDetected?: (payload: StageQrDetectedPayload) => void;
 }) {
   return (
     <Suspense fallback={null}>
-      <StageQrScanControllerInner scope={scope} label={label} className={className} />
+      <StageQrScanControllerInner
+        scope={scope}
+        label={label}
+        className={className}
+        onQrDetected={onQrDetected}
+      />
     </Suspense>
   );
 }
