@@ -144,7 +144,30 @@ test("Partner scanning respects Partner Lock and follows cho_giao -> dang_lam ->
 
   const wrongPartner = resolveQrScanPlan({ lc, pc: inTheu, user: partnerOther, qrGcCode: "GC-IN-006" });
   assert.equal(wrongPartner.allowed, false);
+  assert.equal(wrongPartner.blockedByOtherPartner, true);
   assert.equal(wrongPartner.action, "khong_co_quyen");
+  assert.ok(wrongPartner.reason?.includes("Xưởng thêu anh Vui"));
+  assert.ok(wrongPartner.reason?.includes("GC-IN-006"));
+  assert.ok(wrongPartner.reason?.includes("Không được phép quét phiếu của gia công khác"));
+
+  // Kể cả khi khâu của gia công khác ĐÃ hoàn thành hoặc khâu trước chưa xong, vẫn phải chặn báo sai gia công
+  const wrongPartnerDone = resolveQrScanPlan({
+    lc,
+    pc: { ...inTheu, trangThaiCD: "hoan_thanh" },
+    user: partnerOther,
+    qrGcCode: "GC-IN-006",
+  });
+  assert.equal(wrongPartnerDone.allowed, false);
+  assert.equal(wrongPartnerDone.blockedByOtherPartner, true);
+  assert.equal(wrongPartnerDone.action, "khong_co_quyen");
+
+  // Đối tác khớp theo tên đơn vị ngay cả khi thiếu mã NV vẫn được phép quét đúng phiếu của mình
+  const partnerVuiByNameOnly: AppUser = {
+    ...partnerVui,
+    maNV: undefined,
+  };
+  const byNamePlan = resolveQrScanPlan({ lc, pc: inTheu, user: partnerVuiByNameOnly, qrGcCode: "GC-IN-006" });
+  assert.equal(byNamePlan.allowed, true);
 
   const step1 = resolveQrScanPlan({ lc, pc: inTheu, user: partnerVui, qrGcCode: "GC-IN-006" });
   assert.equal(step1.allowed, true);
