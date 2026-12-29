@@ -909,3 +909,168 @@ export function resolveKiemDemQrAutofill(args: {
     },
   };
 }
+
+export interface KiemDemSizeInput {
+  size: string;
+  slCan: number;
+  slDat: number;
+  slLoi: number;
+}
+
+export interface KiemDemColorInspectionRow {
+  mauIdx: number;
+  tenMau: string;
+  maSKU?: string;
+  imgUrl: string;
+  mauPhoi: string[];
+  slCanMau: number;
+  sizes: KiemDemSizeInput[];
+}
+
+/**
+ * Xây dựng bảng kiểm đếm chi tiết từng Màu & từng Size (Áo / Quần / In-Thêu) cho modal Nhận Hàng.
+ * Hỗ trợ tự điền theo `initialDat` & `initialLoi` (khi quét QR) hoặc để 0 (khi nhập tay).
+ */
+export function buildKiemDemColorSizeRows(args: {
+  lc: LenhCat;
+  stage: KiemDemStageKey;
+  slCanStage: number;
+  initialDat?: number;
+  initialLoi?: number;
+}): KiemDemColorInspectionRow[] {
+  const { lc, stage, slCanStage, initialDat = 0, initialLoi = 0 } = args;
+  const dsMau = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+  if (dsMau.length === 0) return [];
+
+  const rows: KiemDemColorInspectionRow[] = dsMau.map((mau, mauIdx) => {
+    const isQuan = stage === "may_quan";
+    const tyLeChiTiet = mau.tyLeSizeChiTiet || {};
+    const stageSizes = isQuan
+      ? tyLeChiTiet.may_quan || tyLeChiTiet.mayQuan || tyLeChiTiet.cat
+      : tyLeChiTiet.cat || tyLeChiTiet.in_theu || tyLeChiTiet.may_ao;
+    const rawSizes =
+      Array.isArray(stageSizes) && stageSizes.length > 0
+        ? stageSizes
+        : isQuan && Array.isArray(mau.phanBoSizeQuan) && mau.phanBoSizeQuan.length > 0
+          ? mau.phanBoSizeQuan
+          : Array.isArray(mau.phanBoSize) && mau.phanBoSize.length > 0
+            ? mau.phanBoSize
+            : [];
+
+    const validSizes = rawSizes
+      .map((s) => ({ size: String(s.size || "").trim() || "Size", sl: Math.max(0, Number(s.sl) || 0) }))
+      .filter((s) => s.size);
+
+    const sizeTotal = validSizes.reduce((sum, s) => sum + s.sl, 0);
+    const slCanMau =
+      Math.max(0, Number(mau.slThucTe) || 0) ||
+      sizeTotal ||
+      Math.max(0, Number(mau.slDuKien) || 0);
+
+    const finalSizes: KiemDemSizeInput[] =
+      validSizes.length > 0 && sizeTotal > 0
+        ? validSizes.map((s) => ({
+            size: s.size,
+            slCan: s.sl,
+            slDat: 0,
+            slLoi: 0,
+          }))
+        : [
+            {
+              size: "Tổng màu",
+              slCan: slCanMau > 0 ? slCanMau : Math.max(0, Math.round(slCanStage / dsMau.length)),
+              slDat: 0,
+              slLoi: 0,
+            },
+          ];
+
+    const rawImg = isQuan ? mau.imgQuan || mau.img : mau.img;
+    const imgUrl =
+      rawImg && !String(rawImg).includes("Phieu_Giao_Nhan") ? String(rawImg) : "";
+    const mauPhoiList = (isQuan ? mau.mauPhoiQuan || mau.mauPhoi : mau.mauPhoi) || [];
+
+    return {
+      mauIdx,
+      tenMau: String(mau.ten || "").trim() || `Màu ${mauIdx + 1}`,
+      maSKU: mau.maSKU,
+      imgUrl,
+      mauPhoi: Array.isArray(mauPhoiList) ? mauPhoiList.map((x) => String(x || "").trim()).filter(Boolean) : [],
+      slCanMau: finalSizes.reduce((s, z) => s + z.slCan, 0),
+      sizes: finalSizes,
+    };
+  });
+
+  // Phân bổ tự động initialDat & initialLoi theo năng lực từng size khi quét QR
+  let remDat = Math.max(0, Math.round(initialDat));
+  let remLoi = Math.max(0, Math.round(initialLoi));
+
+  if (remDat > 0 || remLoi > 0) {
+    for (const row of rows) {
+      for (const sz of row.sizes) {
+        if (remDat <= 0) break;
+        const take = Math.min(sz.slCan, remDat);
+        sz.slDat = take;
+        remDat -= take;
+      }
+      if (remDat <= 0) break;
+    }
+
+    for (const row of rows) {
+      for (const sz of row.sizes) {
+        if (remLoi <= 0) break;
+        const room = Math.max(0, sz.slCan - sz.slDat);
+        if (room > 0) {
+          const takeLoi = Math.min(room, remLoi);
+          sz.slLoi = takeLoi;
+          remLoi -= takeLoi;
+        }
+      }
+      if (remLoi <= 0) break;
+    }
+
+    if (remLoi > 0 && rows.length > 0 && rows[0].sizes.length > 0) {
+      rows[0].sizes[0].slLoi += remLoi;
+    }
+    if (remDat > 0 && rows.length > 0 && rows[0].sizes.length > 0) {
+      rows[0].sizes[0].slDat += remDat;
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * Tạo dòng tóm tắt chi tiết từng Màu & Size (đặc biệt các size thiếu / lỗi) để lưu rõ ràng vào biên bản & hiển thị trên lịch sử.
+ */
+export function formatKiemDemColorSizeBreakdownNote(
+  rows: KiemDemColorInspectionRow[]
+): string {
+  if (!rows || rows.length === 0) return "";
+  const parts: string[] = [];
+
+  for (const row of rows) {
+    const colorDat = row.sizes.reduce((s, z) => s + Math.max(0, z.slDat), 0);
+    const colorLoi = row.sizes.reduce((s, z) => s + Math.max(0, z.slLoi), 0);
+    if (colorDat === 0 && colorLoi === 0 && row.slCanMau > 0) continue;
+
+    const issueSizes = row.sizes
+      .map((z) => {
+        const thieu = Math.max(0, z.slCan - z.slDat - z.slLoi);
+        if (z.slLoi === 0 && thieu === 0) return null;
+        const flags: string[] = [];
+        if (z.slLoi > 0) flags.push(`Lỗi ${z.slLoi}`);
+        if (thieu > 0) flags.push(`Thiếu ${thieu}`);
+        return `${z.size}: ${z.slDat}/${z.slCan} (${flags.join(", ")})`;
+      })
+      .filter((x): x is string => Boolean(x));
+
+    if (issueSizes.length > 0) {
+      parts.push(`${row.tenMau} [${issueSizes.join(" • ")}]`);
+    } else {
+      const sizeStr = row.sizes.map((z) => `${z.size}:${z.slDat}`).join(", ");
+      parts.push(`${row.tenMau}: Đủ ${colorDat}/${row.slCanMau} (${sizeStr})`);
+    }
+  }
+
+  return parts.length > 0 ? `Chi tiết màu/size: ${parts.join(" | ")}` : "";
+}

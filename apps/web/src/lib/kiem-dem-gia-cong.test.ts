@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildKiemDemColorSizeRows,
   buildOrderKiemDemSummary,
+  formatKiemDemColorSizeBreakdownNote,
   resolveKiemDemQrAutofill,
   resolveOrderOutsourcePlan,
   summarizeByWorkshop,
@@ -338,4 +340,50 @@ test("5. resolveKiemDemQrAutofill tu dong dien SL tu cong doan Lenh cat & chong 
     st: "cat",
   });
   assert.equal(resWrong.ok, false);
+});
+
+test("6. buildKiemDemColorSizeRows va formatKiemDemColorSizeBreakdownNote tach dung mau, size va phan bo loi/thieu", () => {
+  const m = makeLenhCat({
+    id: "LC-2026-0453",
+    loaiSP: "AoTru",
+    tongSL: 224,
+    dsMau: [
+      {
+        ten: "TRẮNG",
+        maVai: "V-01",
+        dinhMuc: 0.3,
+        slDuKien: 224,
+        ghiChu: "",
+        img: "https://cdn.example.com/trang.jpg",
+        phanBoSize: [
+          { size: "L", sl: 56 },
+          { size: "XL", sl: 84 },
+          { size: "2XL", sl: 56 },
+          { size: "3XL", sl: 28 },
+        ],
+      },
+    ],
+  });
+
+  const rows = buildKiemDemColorSizeRows({
+    lc: m,
+    stage: "may_ao",
+    slCanStage: 224,
+    initialDat: 220,
+    initialLoi: 2,
+  });
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].tenMau, "TRẮNG");
+  assert.equal(rows[0].sizes.length, 4);
+  const sumDat = rows[0].sizes.reduce((s, z) => s + z.slDat, 0);
+  const sumLoi = rows[0].sizes.reduce((s, z) => s + z.slLoi, 0);
+  assert.equal(sumDat, 220);
+  assert.equal(sumLoi, 2);
+
+  const note = formatKiemDemColorSizeBreakdownNote(rows);
+  assert.ok(note.includes("TRẮNG"));
+  assert.ok(note.includes("3XL"));
+  assert.ok(note.includes("Lỗi 2"));
+  assert.ok(note.includes("Thiếu 2"));
 });
