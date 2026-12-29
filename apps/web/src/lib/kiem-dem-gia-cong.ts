@@ -1,4 +1,4 @@
-import type { LenhCat, LoaiSP } from "./data/lenh-cat-store";
+import type { CongDoanItem, LenhCat, LoaiSP } from "./data/lenh-cat-store";
 
 const LOAI_SP_LABEL_MAP: Record<LoaiSP, string> = {
   AoTru: "Áo Trụ",
@@ -617,5 +617,295 @@ export function serializeKiemDemToDB(rec: KiemDemRecord): Record<string, unknown
     nguoi_huy: rec.nguoiHuy || "",
     created_at: rec.createdAt || new Date().toISOString(),
     updated_at: rec.updatedAt || new Date().toISOString(),
+  };
+}
+
+export interface KiemDemQrPrefill {
+  congDoan: KiemDemStageKey;
+  pcId?: string;
+  maXuong: string;
+  tenXuong: string;
+  slDat: number;
+  slLoi: number;
+  nguoiGiao: string;
+  ghiChu: string;
+  evidenceDataUrl?: string;
+  alreadyCompleted: boolean;
+  erpStatus?: string;
+  erpReportedDat: number;
+  erpReportedLoi: number;
+  sourceKind: "erp_stage" | "auto_remaining" | "already_completed";
+  bannerTitle: string;
+  bannerDetail: string;
+}
+
+const ERP_STATUS_VI: Record<string, string> = {
+  cho_giao: "Chờ giao",
+  chua_bat_dau: "Chưa bắt đầu",
+  dang_lam: "Đang làm",
+  cho_qc: "Xưởng đã báo giao (Chờ QC)",
+  co_loi: "Đang có lỗi",
+  hoan_thanh: "Đã hoàn thành trên Lệnh cắt",
+};
+
+function isInternalNonOutsourceStageId(stNorm: string): boolean {
+  if (!stNorm) return false;
+  if (stNorm.includes("in") || stNorm.includes("theu") || stNorm.includes("thêu") || stNorm.includes("dap") || stNorm.includes("may")) {
+    return false;
+  }
+  return (
+    stNorm === "cat" ||
+    stNorm.includes("to_cat") ||
+    stNorm.includes("qc") ||
+    stNorm.includes("khuy") ||
+    stNorm.includes("nut") ||
+    stNorm === "ui" ||
+    stNorm.startsWith("ui_") ||
+    stNorm.includes("dong") ||
+    stNorm.includes("goi") ||
+    stNorm.includes("hoan_thien")
+  );
+}
+
+function matchPhanCongForKiemDemStage(
+  lc: LenhCat,
+  stageKey: KiemDemStageKey,
+  st?: string,
+  gc?: string
+): CongDoanItem[] {
+  const pcs = Array.isArray(lc.phanCong) ? lc.phanCong : [];
+  const isBo = isBoOrder(lc.loaiSP);
+  let pool: CongDoanItem[] = [];
+  if (stageKey === "in_theu") {
+    pool = pcs.filter((p) => {
+      const id = String(p.id || "").toLowerCase();
+      const cd = String(p.tenCongDoan || "").toLowerCase();
+      return (
+        id === "in_theu" ||
+        id === "in_theu_ao" ||
+        id === "in_theu_quan" ||
+        cd.includes("in") ||
+        cd.includes("thêu") ||
+        cd.includes("dập")
+      );
+    });
+  } else if (stageKey === "may_quan") {
+    pool = pcs.filter((p) => {
+      const id = String(p.id || "").toLowerCase();
+      const cd = String(p.tenCongDoan || "").toLowerCase();
+      return id === "may_quan" || (cd.includes("may") && cd.includes("quần"));
+    });
+  } else {
+    pool = pcs.filter((p) => {
+      const id = String(p.id || "").toLowerCase();
+      const cd = String(p.tenCongDoan || "").toLowerCase();
+      return (
+        id === "may_ao" ||
+        (!isBo && id === "may") ||
+        (cd.includes("may") && (cd.includes("áo") || (!cd.includes("quần") && !isBo)))
+      );
+    });
+  }
+
+  if (st) {
+    const exactId = pool.filter((p) => String(p.id || "").toLowerCase() === st.trim().toLowerCase());
+    if (exactId.length > 0) return exactId;
+  }
+  if (gc) {
+    const gcNorm = gc.trim().toUpperCase();
+    const byGc = pool.filter((p) => String(p.nguoiMa || "").trim().toUpperCase() === gcNorm);
+    if (byGc.length > 0) return byGc;
+  }
+  return pool;
+}
+
+/**
+ * Tự động phân tích mã QR quét tại tab Kiểm đếm Gia công dựa theo công đoạn trên Lệnh cắt,
+ * đối chiếu tiến độ/SL thực tế trên Lệnh cắt và điền sẵn toàn bộ form `Nhận Hàng Gia Công & Ký Xác Nhận`.
+ */
+export function resolveKiemDemQrAutofill(args: {
+  summary: KiemDemOrderSummary;
+  st?: string;
+  gc?: string;
+  evidenceDataUrl?: string;
+}): { ok: true; prefill: KiemDemQrPrefill } | { ok: false; error: string } {
+  const { summary, st, gc, evidenceDataUrl } = args;
+  const stNorm = String(st || "").trim().toLowerCase();
+  const gcNorm = String(gc || "").trim().toUpperCase();
+
+  if (isInternalNonOutsourceStageId(stNorm)) {
+    return {
+      ok: false,
+      error: `Phiếu QR này thuộc khâu nội bộ (${st}), không phải phiếu gia công May Áo / May Quần / In-Thêu.`,
+    };
+  }
+
+  let resolvedStage: KiemDemStageKey | undefined;
+  if (stNorm) {
+    if (stNorm.includes("in") || stNorm.includes("theu") || stNorm.includes("thêu") || stNorm.includes("dap")) {
+      resolvedStage = "in_theu";
+    } else if (stNorm === "may_quan" || stNorm === "mayquan" || stNorm.includes("quan")) {
+      resolvedStage = "may_quan";
+    } else if (stNorm === "may_ao" || stNorm === "mayao" || stNorm === "may" || stNorm.includes("ao")) {
+      resolvedStage = "may_ao";
+    }
+  }
+
+  if (!resolvedStage && gcNorm) {
+    resolvedStage = KIEM_DEM_STAGE_KEYS.find(
+      (k) => summary.stages[k].apDung && summary.stages[k].maXuong.toUpperCase().includes(gcNorm)
+    );
+  }
+
+  if (!resolvedStage) {
+    resolvedStage =
+      KIEM_DEM_STAGE_KEYS.find(
+        (k) =>
+          summary.stages[k].apDung &&
+          (summary.stages[k].status === "chua_giao" || summary.stages[k].status === "thieu_can_bu")
+      ) || KIEM_DEM_STAGE_KEYS.find((k) => summary.stages[k].apDung);
+  }
+
+  if (!resolvedStage) {
+    return {
+      ok: false,
+      error: `Lệnh cắt ${summary.lenhCatId} hiện không có công đoạn gia công nào áp dụng kiểm đếm.`,
+    };
+  }
+
+  const stageSummary = summary.stages[resolvedStage];
+  if (!stageSummary.apDung) {
+    return {
+      ok: false,
+      error: `Lệnh ${summary.lenhCatId} không áp dụng ${KIEM_DEM_STAGE_LABELS[resolvedStage]} (${stageSummary.lyDoKhongApDung || "Miễn"}).`,
+    };
+  }
+
+  const matchedPcs = matchPhanCongForKiemDemStage(summary.lenhCat, resolvedStage, st, gc);
+  const primaryPc = matchedPcs[0];
+  const erpStatus = primaryPc?.trangThaiCD;
+
+  const perPcStats = matchedPcs.map((pc) => {
+    const chiTiet = Array.isArray(pc.chiTietMau) ? pc.chiTietMau : [];
+    const sumChiTietDat = chiTiet.reduce((s, c) => s + Math.max(0, Number(c.soLuongDat) || 0), 0);
+    const sumChiTietLoi = chiTiet.reduce((s, c) => s + Math.max(0, Number(c.soLuongLoi) || 0), 0);
+    let dat = Math.max(0, Number(pc.soLuongHoanThanh) || 0, sumChiTietDat);
+    if (pc.trangThaiCD === "hoan_thanh" && dat === 0) {
+      dat = stageSummary.slCanGiao;
+    }
+    const loi = Math.max(0, Number(pc.soLuongLoi) || 0, sumChiTietLoi);
+    return { dat, loi };
+  });
+
+  let erpReportedDat = 0;
+  let erpReportedLoi = 0;
+  if (perPcStats.length === 1) {
+    erpReportedDat = perPcStats[0].dat;
+    erpReportedLoi = perPcStats[0].loi;
+  } else if (perPcStats.length > 1) {
+    // Với Set Bộ có cả in_theu_ao và in_theu_quan khi QR không tách riêng: tránh cộng đôi SL
+    const positiveDats = perPcStats.map((x) => x.dat).filter((d) => d > 0);
+    erpReportedDat =
+      positiveDats.length === perPcStats.length
+        ? Math.min(...positiveDats)
+        : positiveDats.length > 0
+          ? positiveDats[0]
+          : 0;
+    erpReportedLoi = Math.max(...perPcStats.map((x) => x.loi));
+  }
+
+  const tenXuong =
+    primaryPc?.nguoiTen && !isUnassignedOrNoneWorkshop(primaryPc.nguoiTen)
+      ? cleanWorkshopName(primaryPc.nguoiTen)
+      : stageSummary.tenXuong;
+  const maXuong = String(primaryPc?.nguoiMa || stageSummary.maXuong || gc || "").trim();
+  const erpStatusLabel = erpStatus ? ERP_STATUS_VI[erpStatus] || erpStatus : "Chưa cập nhật trên lệnh";
+
+  if (stageSummary.status === "du" || stageSummary.status === "chot_du_co_loi") {
+    return {
+      ok: true,
+      prefill: {
+        congDoan: resolvedStage,
+        pcId: primaryPc?.id,
+        maXuong,
+        tenXuong,
+        slDat: 0,
+        slLoi: 0,
+        nguoiGiao: tenXuong,
+        ghiChu: "",
+        evidenceDataUrl,
+        alreadyCompleted: true,
+        erpStatus,
+        erpReportedDat,
+        erpReportedLoi,
+        sourceKind: "already_completed",
+        bannerTitle: `Công đoạn ${KIEM_DEM_STAGE_LABELS[resolvedStage]} đã nhận đủ`,
+        bannerDetail: `${summary.lenhCatId} đã kiểm đếm ${stageSummary.tongDat.toLocaleString("vi-VN")}/${stageSummary.slCanGiao.toLocaleString("vi-VN")} SP (${tenXuong}).`,
+      },
+    };
+  }
+
+  const hasErpProgress =
+    erpReportedDat > 0 ||
+    erpReportedLoi > 0 ||
+    erpStatus === "cho_qc" ||
+    erpStatus === "hoan_thanh" ||
+    erpStatus === "co_loi";
+
+  let slDat = stageSummary.conThieu;
+  let slLoi = 0;
+  let sourceKind: KiemDemQrPrefill["sourceKind"] = "auto_remaining";
+
+  if (hasErpProgress) {
+    const newDatFromErp = Math.max(0, erpReportedDat - stageSummary.tongDat);
+    const newLoiFromErp = Math.max(0, erpReportedLoi - stageSummary.tongLoi);
+    if (newDatFromErp > 0 || newLoiFromErp > 0) {
+      slDat = newDatFromErp > 0 ? Math.min(stageSummary.conThieu, newDatFromErp) : 0;
+      slLoi = newLoiFromErp;
+      sourceKind = "erp_stage";
+    } else if (erpStatus === "cho_qc" || erpStatus === "hoan_thanh") {
+      slDat = stageSummary.conThieu;
+      slLoi = newLoiFromErp;
+      sourceKind = "erp_stage";
+    }
+  }
+
+  const stageLabel = KIEM_DEM_STAGE_LABELS[resolvedStage];
+  const xuongTag = maXuong ? `${maXuong} • ${tenXuong}` : tenXuong;
+  const bannerTitle =
+    sourceKind === "erp_stage"
+      ? `Đã khớp công đoạn ${stageLabel} từ Lệnh cắt`
+      : `Đã nhận diện phiếu QR — ${stageLabel}`;
+  const bannerDetail =
+    sourceKind === "erp_stage"
+      ? `Khâu trên lệnh cắt đang ở trạng thái "${erpStatusLabel}" (${erpReportedDat.toLocaleString("vi-VN")} Đạt${erpReportedLoi > 0 ? `, ${erpReportedLoi} Lỗi` : ""}). Tự điền sẵn SL đợt này: ${slDat.toLocaleString("vi-VN")} Đạt${slLoi > 0 ? ` / ${slLoi} Lỗi` : ""} (${xuongTag}).`
+      : `Phiếu xưởng ${xuongTag} (${erpStatusLabel}) — Tự động điền đủ phần còn thiếu ${slDat.toLocaleString("vi-VN")} SP. Kiểm tra thực tế, bổ sung ảnh (nếu cần) và ký 2 bên.`;
+
+  const ghiChu = `Quét QR ${stageLabel} (${xuongTag}) — ${
+    sourceKind === "erp_stage"
+      ? `Đối chiếu Lệnh cắt (${erpStatusLabel})`
+      : "Tự điền đủ số cần giao theo phiếu"
+  }`;
+
+  return {
+    ok: true,
+    prefill: {
+      congDoan: resolvedStage,
+      pcId: primaryPc?.id,
+      maXuong,
+      tenXuong,
+      slDat,
+      slLoi,
+      nguoiGiao: tenXuong,
+      ghiChu,
+      evidenceDataUrl,
+      alreadyCompleted: false,
+      erpStatus,
+      erpReportedDat,
+      erpReportedLoi,
+      sourceKind,
+      bannerTitle,
+      bannerDetail,
+    },
   };
 }
