@@ -23,6 +23,7 @@ export { KhaiBaoSoLuongTheoMau, type ChiTietMauInput } from "./KhaiBaoSoLuongThe
 export { formatVND, formatVNDShort } from "@/lib/data/real-data";
 export * from "./MayCard";
 export * from "./StageWorkList";
+export { StagePageHeader, type StagePageKpiItem } from "./StagePageHeader";
 export {
   SearchableCustomerSelect,
   type SearchableCustomerSelectProps,

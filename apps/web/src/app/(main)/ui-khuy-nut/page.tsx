@@ -22,7 +22,7 @@ import {
   prepareStageTransfer,
   shouldIncludeCompletedPCForColorModal,
 } from "@/lib/stage-transition";
-import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList } from "@/components/ui";
+import { LenhCatCardV2, ChiTietMauHistoryModal, StageWorkList, StagePageHeader } from "@/components/ui";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import ImageLightbox from "@/components/ui/ImageLightbox";
 import { UploadBangChungModal } from "@/components/modals/UploadBangChungModal";
@@ -136,33 +136,19 @@ export default function UiKhuyNutPage() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Transparent Glassmorphism Header Card */}
-      <div className="bg-white/30 backdrop-blur-md border border-white/50 shadow-sm rounded-3xl p-5 mb-5 space-y-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-black flex items-center gap-2 text-slate-800 drop-shadow-sm">
-              <Circle className="w-7 h-7 text-indigo-600" /> Khuy Nút – Việc của tôi
-            </h1>
-            <p className="text-sm font-bold text-slate-600 mt-1">{lcHT.length} lô đang cần đóng khuy nút</p>
-          </div>
-          <StageQrScanButton scope="khuy_nut" label="Quét QR Khuy Nút" />
-        </div>
-
-        {/* KPI */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {[
-            { label: "Đang làm", value: htKpi.dangLam, color: "text-amber-700" },
-            { label: "Chờ nhận", value: htKpi.choNhan, color: "text-slate-800" },
-            { label: "Hoàn thành", value: htKpi.hoanThanh, color: "text-emerald-700" },
-            { label: "Có lỗi", value: htKpi.coLoi, color: "text-rose-700" },
-          ].map(k => (
-            <div key={k.label} className="bg-white/80 backdrop-blur-sm rounded-2xl border border-white p-4 shadow-sm transition hover:scale-[1.02]">
-              <div className="text-xs font-bold text-slate-500 uppercase tracking-wide">{k.label}</div>
-              <div className={`text-2xl font-black mt-1 ${k.color}`}>{k.value}</div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <StagePageHeader
+        title="Khuy Nút – Việc của tôi"
+        subtitle={`${lcHT.length} lô đang cần đóng khuy nút`}
+        icon={Circle}
+        iconColorClass="text-indigo-600"
+        actions={<StageQrScanButton scope="khuy_nut" label="Quét QR Khuy Nút" />}
+        kpis={[
+          { label: "Đang làm", value: htKpi.dangLam, colorClass: "text-amber-700" },
+          { label: "Chờ nhận", value: htKpi.choNhan, colorClass: "text-slate-800" },
+          { label: "Hoàn thành", value: htKpi.hoanThanh, colorClass: "text-emerald-700" },
+          { label: "Có lỗi", value: htKpi.coLoi, colorClass: "text-rose-700" },
+        ]}
+      />
 
       <StageWorkList
         data={lcHT}
