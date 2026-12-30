@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { formatVND, type KhoVai } from "@/lib/data/real-data";
 import ImageLightbox from "@/components/ui/ImageLightbox";
+import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
 import {
   buildAccessoryProductImageDataUrl,
   isGenericFabricSwatchUrl,
@@ -59,13 +60,26 @@ export function parsePhuLieuGhiChuAndImage(
     note = "";
   }
 
-  if (!imageUrl || isGenericFabricSwatchUrl(imageUrl)) {
-    imageUrl = buildAccessoryProductImageDataUrl({
-      maVT,
-      tenVT: tenVT || maVT,
-      loai,
-      mauSac,
-    });
+  const officialBoImg = resolveBoCoCatalogImage({
+    maVT,
+    tenVT: tenVT || maVT,
+    loai,
+    mauSac,
+  });
+
+  if (
+    !imageUrl ||
+    isGenericFabricSwatchUrl(imageUrl) ||
+    (officialBoImg && imageUrl.startsWith("/company/bo-co/"))
+  ) {
+    imageUrl =
+      officialBoImg ||
+      buildAccessoryProductImageDataUrl({
+        maVT,
+        tenVT: tenVT || maVT,
+        loai,
+        mauSac,
+      });
   }
 
   return { note: note.trim(), imageUrl };

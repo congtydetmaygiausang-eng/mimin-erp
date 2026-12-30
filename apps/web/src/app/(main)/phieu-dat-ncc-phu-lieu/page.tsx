@@ -56,7 +56,12 @@ import {
   PL_IMAGES_KEY as SHARED_PL_IMAGES_KEY,
   writeCachedAccessoryInventory,
 } from "@/lib/kho-phu-lieu-sync";
-import { buildKhoPhuLieuUpdatePayload, parseAccessoryNote } from "../kho-phu-lieu/accessory-utils";
+import {
+  buildKhoPhuLieuUpdatePayload,
+  parseAccessoryNote,
+  resolvePreferredAccessoryImage,
+} from "../kho-phu-lieu/accessory-utils";
+import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
 import { isStripedBoMaterial } from "@/lib/bo-soc-builder";
 import { BoSocCreatorModal, type BoSocCreateSubmitPayload } from "./BoSocCreatorModal";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
@@ -382,10 +387,24 @@ export default function PhieuDatNccPhuLieuPage() {
         const imageMap = images && typeof images === "object" ? (images as Record<string, unknown>) : {};
         if (Array.isArray(cached) && cached.length > 0) {
           setWarehouseMaterials(
-            (cached as KhoVai[]).map((item) => ({
-              ...item,
-              hinhAnh: typeof imageMap[item.maVT] === "string" ? String(imageMap[item.maVT]) : item.hinhAnh,
-            }))
+            (cached as KhoVai[]).map((item) => {
+              const rawImg =
+                typeof imageMap[item.maVT] === "string" ? String(imageMap[item.maVT]) : item.hinhAnh;
+              const officialBoImg = resolveBoCoCatalogImage({
+                maVT: item.maVT,
+                tenVT: item.tenVT,
+                loai: item.loai,
+                mauSac: item.mauSac,
+              });
+              return {
+                ...item,
+                hinhAnh: resolvePreferredAccessoryImage({
+                  candidateUrl: rawImg,
+                  officialBoImg,
+                  fallbackUrl: item.hinhAnh,
+                }),
+              };
+            })
           );
         }
       } catch {}
@@ -438,11 +457,25 @@ export default function PhieuDatNccPhuLieuPage() {
           const colorHint = item.mauSac || item.tenVT;
           const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
           const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
-          let img = cachedImgMap[item.maVT] || cachedImgMap[skuKey] || item.hinhAnh || "";
+          const officialBoImg = resolveBoCoCatalogImage({
+            maVT: item.maVT,
+            tenVT: item.tenVT,
+            loai: item.loai,
+            mauSac: item.mauSac,
+          });
+          let img =
+            resolvePreferredAccessoryImage({
+              candidateUrl: cachedImgMap[item.maVT] || cachedImgMap[skuKey] || item.hinhAnh || "",
+              officialBoImg,
+            }) || "";
           if (img && isMismatchedLegacySwatch(img, colorHint, item.maVT)) img = "";
           if (!img && (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-"))) {
             const fallbackBo = KHO_VAT_TU.find((x) => x.maVT.toUpperCase() === skuKey);
-            img = pairedVaiImg || fallbackBo?.hinhAnh || getFabricSwatchImage(colorHint, item.maVT);
+            img =
+              officialBoImg ||
+              pairedVaiImg ||
+              fallbackBo?.hinhAnh ||
+              getFabricSwatchImage(colorHint, item.maVT);
           }
           plBySku.set(skuKey, { ...item, hinhAnh: img });
         }
@@ -477,15 +510,26 @@ export default function PhieuDatNccPhuLieuPage() {
                       const colorHint = cur.mauSac || cur.tenVT;
                       const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
                       const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
+                      const officialBoImg = resolveBoCoCatalogImage({
+                        maVT: rawSku,
+                        tenVT: cur.tenVT,
+                        loai: cur.loai,
+                        mauSac: cur.mauSac,
+                      });
+                      const preferredImg = resolvePreferredAccessoryImage({
+                        candidateUrl: imageUrl,
+                        officialBoImg,
+                      });
                       let resolvedImg = "";
-                      if (imageUrl && !isMismatchedLegacySwatch(imageUrl, colorHint, rawSku)) {
-                        resolvedImg = imageUrl;
+                      if (preferredImg && !isMismatchedLegacySwatch(preferredImg, colorHint, rawSku)) {
+                        resolvedImg = preferredImg;
                       } else if (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-")) {
                         const cand = pairedVaiImg || cur.hinhAnh || "";
                         resolvedImg =
-                          cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
+                          officialBoImg ||
+                          (cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
                             ? cand
-                            : getFabricSwatchImage(colorHint, rawSku);
+                            : getFabricSwatchImage(colorHint, rawSku));
                       } else {
                         resolvedImg = cur.hinhAnh || "";
                       }
