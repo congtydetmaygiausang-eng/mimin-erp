@@ -848,11 +848,141 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
     return colorKey ? fabricByColor.get(colorKey) : undefined;
   };
 
+  const standardBySku = new Map<string, T>();
+  for (const item of standardCatalog) {
+    const upper = (item.maVT || "").trim().toUpperCase();
+    if (upper) standardBySku.set(upper, item);
+  }
+
   let updatedCount = 0;
 
-  const syncedBo: T[] = standardCatalog
-    .filter((item) => isStandardBoSku(item.maVT) && !deletedSet.has(item.maVT.trim().toUpperCase()))
-    .map((defaultBo) => {
+  const preservedOthers = currentInventory.filter((item) => {
+    const sku = (item.maVT || "").trim();
+    const upper = sku.toUpperCase();
+    const isNumberedBoSlot = /^BO-\d+$/i.test(upper);
+    return (
+      Boolean(sku) &&
+      !deletedSet.has(upper) &&
+      !(fabrics.length > 0 && isNumberedBoSlot) &&
+      !isStandardBoSku(sku) &&
+      !isStandardNutSku(sku) &&
+      !isLegacyReplacedAccessory(item)
+    );
+  });
+
+  const knownSkus = new Set<string>();
+  for (const sku of [
+    ...currentInventory.map((i) => i.maVT),
+    ...standardCatalog.map((i) => i.maVT),
+    ...deletedSet,
+    ...(remoteAllSkus || []),
+  ]) {
+    const upper = (sku || "").trim().toUpperCase();
+    if (upper) knownSkus.add(upper);
+  }
+
+  const nextSyncedBoSku = (fabricSku: string): string => {
+    const match = (fabricSku || "").trim().toUpperCase().match(/^VAI-(\d+)$/);
+    if (match) {
+      const candidate = `BO-${String(Number(match[1])).padStart(2, "0")}`;
+      if (!deletedSet.has(candidate)) {
+        return candidate;
+      }
+    }
+    let seq = 29;
+    while (knownSkus.has(`BO-${String(seq).padStart(2, "0")}`)) {
+      seq += 1;
+    }
+    return `BO-${String(seq).padStart(2, "0")}`;
+  };
+
+  const syncedBo: T[] = [];
+  const addedBoItems: T[] = [];
+  const claimedBoSkus = new Set<string>();
+  const customBoColors = new Set<string>();
+  for (const item of preservedOthers.filter(isBoCategoryRow)) {
+    const key = normalizeAccessoryColorKey(item.mauSac || item.tenVT);
+    if (key) customBoColors.add(key);
+  }
+
+  if (fabrics.length > 0) {
+    // Nguồn chuẩn tuyệt đối: Chỉ giữ & đồng bộ đúng các mã Bo cổ khớp với Kho Vải Thành Phẩm hiện có.
+    const coveredBoColors = new Set<string>();
+
+    for (const fabric of fabrics) {
+      const colorName = resolveFabricSyncColorName(fabric);
+      const colorKey = normalizeAccessoryColorKey(colorName);
+      if (!colorKey || coveredBoColors.has(colorKey)) continue;
+
+      const canonicalSku = nextSyncedBoSku(fabric.sku);
+      const existingByCanonical = existingBySku.get(canonicalSku);
+      // Nếu màu này đã có mã PL-* riêng trong kho và chưa có mã BO-XX tương ứng thì không tạo trùng
+      if (!existingByCanonical && customBoColors.has(colorKey)) {
+        coveredBoColors.add(colorKey);
+        continue;
+      }
+
+      coveredBoColors.add(colorKey);
+      claimedBoSkus.add(canonicalSku);
+      knownSkus.add(canonicalSku);
+
+      const fallback = standardBySku.get(canonicalSku);
+      const existing = existingByCanonical;
+      const fabricImg =
+        fabric.hinh_anh || parseAccessoryNote(fabric.ghi_chu).imageUrl || "";
+      const catalogBoImg = resolveBoCoCatalogImage({
+        maVT: canonicalSku,
+        tenVT: `Bo Cổ Trơn - ${colorName}`,
+        loai: existing?.loai || fallback?.loai || "Bo cổ",
+        mauSac: colorName,
+      });
+      const preservedImg =
+        resolvePreferredAccessoryImage({
+          candidateUrl: existing?.hinhAnh,
+          officialBoImg: catalogBoImg,
+        }) ||
+        (isCustomNonGenericImage(existing?.hinhAnh)
+          ? existing?.hinhAnh
+          : catalogBoImg || fabricImg || existing?.hinhAnh || fallback?.hinhAnh);
+
+      const builtItem = {
+        ...(fallback || {}),
+        ...(existing || {}),
+        maVT: canonicalSku,
+        tenVT: `Bo Cổ Trơn - ${colorName}`,
+        loai: existing?.loai || fallback?.loai || "Bo cổ",
+        mauSac: colorName,
+        dvt: existing?.dvt || fallback?.dvt || "bộ",
+        donGia: existing?.donGia ?? fallback?.donGia ?? 6000,
+        tonKho: existing?.tonKho ?? fallback?.tonKho ?? 0,
+        tonToiThieu: existing?.tonToiThieu ?? fallback?.tonToiThieu ?? 0,
+        soCayNhap: existing?.soCayNhap ?? fallback?.soCayNhap ?? 0,
+        tonCay: existing?.tonCay ?? fallback?.tonCay ?? 0,
+        tyLeHaoHut: existing?.tyLeHaoHut ?? fallback?.tyLeHaoHut ?? 0,
+        kho: existing?.kho || fallback?.kho || "Kho phụ liệu",
+        hinhAnh: preservedImg,
+        ghiChu: `Đồng bộ từ vải ${fabric.sku} (${colorName})`,
+      } as T;
+
+      if (existing) {
+        updatedCount += 1;
+        syncedBo.push(builtItem);
+      } else {
+        addedBoItems.push(builtItem);
+      }
+    }
+
+    // Mọi mã BO-\d+ không thuộc danh sách Kho Vải Thành Phẩm (VD: BO-05, BO-07, BO-19, BO-29..42 thừa/trùng) bị dọn sạch
+    for (const item of currentInventory) {
+      const upper = (item.maVT || "").trim().toUpperCase();
+      if (/^BO-\d+$/i.test(upper) && !claimedBoSkus.has(upper)) {
+        skusToDeleteSet.add(upper);
+      }
+    }
+  } else {
+    for (const defaultBo of standardCatalog.filter(
+      (item) => isStandardBoSku(item.maVT) && !deletedSet.has(item.maVT.trim().toUpperCase())
+    )) {
       const upper = defaultBo.maVT.trim().toUpperCase();
       const existing = existingBySku.get(upper);
       const vaiSku = upper.replace("BO-", "VAI-");
@@ -878,7 +1008,8 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
           : catalogBoImg || fabricImg || existing?.hinhAnh || defaultBo.hinhAnh);
 
       updatedCount += 1;
-      return {
+      claimedBoSkus.add(upper);
+      syncedBo.push({
         ...defaultBo,
         ...(existing || {}),
         maVT: defaultBo.maVT,
@@ -897,8 +1028,9 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
         ghiChu: matchedFabric
           ? `Đồng bộ từ vải ${matchedFabric.sku} (${colorName})`
           : existing?.ghiChu || defaultBo.ghiChu,
-      };
-    });
+      });
+    }
+  }
 
   const syncedNut: T[] = standardCatalog
     .filter((item) => isStandardNutSku(item.maVT) && !deletedSet.has(item.maVT.trim().toUpperCase()))
@@ -939,94 +1071,29 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
       };
     });
 
-  const preservedOthers = currentInventory.filter((item) => {
-    const sku = (item.maVT || "").trim();
-    const upper = sku.toUpperCase();
-    return (
-      Boolean(sku) &&
-      !deletedSet.has(upper) &&
-      !isStandardBoSku(sku) &&
-      !isStandardNutSku(sku) &&
-      !isLegacyReplacedAccessory(item)
-    );
-  });
-
-  const coveredBoColors = new Set<string>();
-  for (const item of [...syncedBo, ...preservedOthers.filter(isBoCategoryRow)]) {
-    const key = normalizeAccessoryColorKey(item.mauSac || item.tenVT);
-    if (key) coveredBoColors.add(key);
-  }
-
-  const knownSkus = new Set<string>();
-  for (const sku of [
-    ...currentInventory.map((i) => i.maVT),
-    ...standardCatalog.map((i) => i.maVT),
-    ...deletedSet,
-    ...(remoteAllSkus || []),
-  ]) {
-    const upper = (sku || "").trim().toUpperCase();
-    if (upper) knownSkus.add(upper);
-  }
-
-  const addedBoItems: T[] = [];
-  const nextSyncedBoSku = (fabricSku: string): string => {
-    const match = (fabricSku || "").trim().toUpperCase().match(/^VAI-(\d+)$/);
-    if (match) {
-      const num = Number(match[1]);
-      if (Number.isFinite(num) && num >= 29) {
-        const candidate = `BO-${String(num).padStart(2, "0")}`;
-        if (!knownSkus.has(candidate)) {
-          return candidate;
-        }
+  const mergeExcludedSkus = new Set<string>(skusToDeleteSet);
+  if (fabrics.length > 0) {
+    for (const item of standardCatalog) {
+      const upper = (item.maVT || "").trim().toUpperCase();
+      if (/^BO-\d+$/i.test(upper) && !claimedBoSkus.has(upper)) {
+        mergeExcludedSkus.add(upper);
       }
     }
-    let seq = 29;
-    while (knownSkus.has(`BO-${String(seq).padStart(2, "0")}`)) {
-      seq += 1;
-    }
-    return `BO-${String(seq).padStart(2, "0")}`;
-  };
-
-  for (const fabric of fabrics) {
-    const colorName = resolveFabricSyncColorName(fabric);
-    const colorKey = normalizeAccessoryColorKey(colorName);
-    if (!colorKey || coveredBoColors.has(colorKey)) continue;
-
-    coveredBoColors.add(colorKey);
-    const newSku = nextSyncedBoSku(fabric.sku);
-    knownSkus.add(newSku);
-
-    const fabricImg =
-      fabric.hinh_anh || parseAccessoryNote(fabric.ghi_chu).imageUrl || undefined;
-    const catalogBoImg = resolveBoCoCatalogImage({
-      maVT: newSku,
-      tenVT: `Bo Cổ Trơn - ${colorName}`,
-      loai: "Bo cổ",
-      mauSac: colorName,
-    });
-
-    addedBoItems.push({
-      maVT: newSku,
-      tenVT: `Bo Cổ Trơn - ${colorName}`,
-      loai: "Bo cổ",
-      mauSac: colorName,
-      dvt: "bộ",
-      donGia: 6000,
-      tonKho: 0,
-      tonToiThieu: 0,
-      soCayNhap: 0,
-      tonCay: 0,
-      tyLeHaoHut: 0,
-      kho: "Kho phụ liệu",
-      hinhAnh: catalogBoImg || fabricImg,
-      ghiChu: `Đồng bộ từ vải ${fabric.sku} (${colorName})`,
-    } as T);
   }
+
+  const effectiveStandardCatalog =
+    fabrics.length > 0
+      ? [
+          ...standardCatalog.filter((item) => !/^BO-\d+$/i.test((item.maVT || "").trim())),
+          ...syncedBo,
+          ...addedBoItems,
+        ]
+      : standardCatalog;
 
   const combined = mergeAccessoryInventory(
     [...syncedBo, ...syncedNut, ...preservedOthers, ...addedBoItems],
-    standardCatalog,
-    deletedSet
+    effectiveStandardCatalog,
+    mergeExcludedSkus
   );
 
   // Also ensure any preserved `BO-29+` items whose color stays valid are refreshed
@@ -1036,7 +1103,13 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
     ...preservedOthers.filter(isSyncedExtraBoItem),
     ...addedBoItems,
   ];
-  const cleanedCount = currentInventory.filter((item) => isLegacyReplacedAccessory(item)).length;
+  const cleanedCount = currentInventory.filter((item) => {
+    const upper = (item.maVT || "").trim().toUpperCase();
+    return (
+      isLegacyReplacedAccessory(item) ||
+      (fabrics.length > 0 && /^BO-\d+$/i.test(upper) && !claimedBoSkus.has(upper))
+    );
+  }).length;
 
   return {
     nextInventory: combined,

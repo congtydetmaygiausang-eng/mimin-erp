@@ -59,6 +59,7 @@ import {
 import {
   buildKhoPhuLieuUpdatePayload,
   parseAccessoryNote,
+  reconcileBoAndNutWithKhoVai,
   resolvePreferredAccessoryImage,
 } from "../kho-phu-lieu/accessory-utils";
 import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
@@ -443,8 +444,22 @@ export default function PhieuDatNccPhuLieuPage() {
           if (v.maVT && v.hinhAnh) vaiImageBySku.set(v.maVT.trim().toUpperCase(), v.hinhAnh);
         }
 
-        // 2. Tải Kho Phụ Liệu nhẹ theo batch + hydrate ảnh ghi_chu trên toàn bộ SKU
-        const { items: loadedPl } = await loadKhoPhuLieuLightweight(KHO_VAT_TU);
+        // 2. Tải Kho Phụ Liệu nhẹ theo batch + đối chiếu đúng Bo cổ của Kho Vải Thành Phẩm
+        const { items: rawLoadedPl } = await loadKhoPhuLieuLightweight(KHO_VAT_TU);
+        const loadedPl =
+          hydratedVai.length > 0
+            ? reconcileBoAndNutWithKhoVai({
+                currentInventory: rawLoadedPl,
+                standardCatalog: KHO_VAT_TU,
+                fabrics: hydratedVai.map((v) => ({
+                  sku: v.maVT,
+                  ten_vt: v.tenVT,
+                  mau_sac: v.mauSac,
+                  ghi_chu: v.ghiChu,
+                  hinh_anh: v.hinhAnh,
+                })),
+              }).nextInventory
+            : rawLoadedPl;
         const plBySku = new Map<string, KhoVai>();
         let cachedImgMap: Record<string, string> = {};
         try {

@@ -542,12 +542,36 @@ export default function KhoPhuLieuPage() {
               remoteAllSkus: allSkus.length > 0 ? allSkus : remoteSkus,
             });
 
-            if (reconciled.addedBoCount > 0 || legacySkus.length > 0) {
+            const existingRemoteSkuSet = new Set(remoteRows.map((r) => String(r.sku || "").trim().toUpperCase()));
+            const skusToDeleteFromRemote = reconciled.skusToDeleteRemote.filter((sku) =>
+              existingRemoteSkuSet.has(sku.trim().toUpperCase())
+            );
+            const latestBySku = new Map(latestInventory.map((i) => [i.maVT.trim().toUpperCase(), i]));
+            const changedOrAddedItems = reconciled.upsertedItems.filter((item) => {
+              const prev = latestBySku.get(item.maVT.trim().toUpperCase());
+              if (!prev) return true;
+              return (
+                (prev.tenVT || "") !== (item.tenVT || "") ||
+                (prev.mauSac || "") !== (item.mauSac || "") ||
+                (prev.hinhAnh || "") !== (item.hinhAnh || "") ||
+                (prev.ghiChu || "") !== (item.ghiChu || "")
+              );
+            });
+
+            if (
+              reconciled.addedBoCount > 0 ||
+              reconciled.cleanedCount > 0 ||
+              skusToDeleteFromRemote.length > 0 ||
+              legacySkus.length > 0 ||
+              changedOrAddedItems.length > 0
+            ) {
               setInventory(reconciled.nextInventory);
               writeInventoryCache(reconciled.nextInventory);
 
               const nextImages: Record<string, string> = { ...inventoryImages };
-              for (const sku of legacySkus) delete nextImages[sku];
+              for (const sku of [...legacySkus, ...skusToDeleteFromRemote]) {
+                delete nextImages[sku];
+              }
               for (const item of reconciled.nextInventory) {
                 const img = item.hinhAnh || readSharedImage(item.ghiChu);
                 if (img) nextImages[item.maVT] = img;
@@ -555,18 +579,22 @@ export default function KhoPhuLieuPage() {
               setInventoryImages(nextImages);
               writeImagesCache(nextImages);
 
-              const newlyAdded = reconciled.upsertedItems.filter(
-                (item) => !latestInventory.some((cur) => cur.maVT.toUpperCase() === item.maVT.toUpperCase())
-              );
-              if (newlyAdded.length > 0) {
+              if (skusToDeleteFromRemote.length > 0) {
                 lastRemoteTriggerAtRef.current = Date.now();
-                for (const item of newlyAdded) {
+                for (let i = 0; i < skusToDeleteFromRemote.length; i += 50) {
+                  await supabase!.from("kho").delete().in("sku", skusToDeleteFromRemote.slice(i, i + 50));
+                }
+              }
+
+              if (changedOrAddedItems.length > 0) {
+                lastRemoteTriggerAtRef.current = Date.now();
+                for (const item of changedOrAddedItems) {
                   await supabase!
                     .from("kho")
                     .upsert(buildKhoPhuLieuUpdatePayload(item), { onConflict: "sku" });
                 }
                 setRemoteAllSkus((prev) =>
-                  Array.from(new Set([...prev, ...newlyAdded.map((i) => i.maVT)]))
+                  Array.from(new Set([...prev, ...changedOrAddedItems.map((i) => i.maVT)]))
                 );
               }
             }
