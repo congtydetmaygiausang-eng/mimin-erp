@@ -1,8 +1,10 @@
 import {
+  buildKhoPhuLieuUpdatePayload,
   buildRemoteAccessoryRows,
   type KhoAccessoryItem,
   type RemoteKhoLightweightRow,
 } from "../app/(main)/kho-phu-lieu/accessory-utils";
+import { resolveWarehouseLoaiChiTiet } from "./bo-soc-builder";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 import { isSupabaseEnabled, supabase } from "./supabase/client";
@@ -692,10 +694,19 @@ export async function nhapKhoTuPhieuDatNcc(args: {
     if (item.tenVT) byNormName.set(normText(item.tenVT), item);
   }
 
-  // Gom số lượng nhập theo SKU
+  // Gom số lượng nhập theo SKU (tự giữ metadata để khởi tạo SKU mới nếu là Bo Sọc / vật tư đặt mới)
   const aggregated = new Map<
     string,
-    { sku: string; tenVT: string; qty: number; dvt: string; donGia: number }
+    {
+      sku: string;
+      tenVT: string;
+      qty: number;
+      dvt: string;
+      donGia: number;
+      mauSac: string;
+      quyCach: string;
+      hinhAnh: string;
+    }
   >();
   const unmatchedItems: string[] = [];
 
@@ -723,6 +734,9 @@ export async function nhapKhoTuPhieuDatNcc(args: {
         qty,
         dvt: matched?.dvt || row.donVi || "bộ",
         donGia: Number(row.donGiaMua ?? matched?.donGia) || 0,
+        mauSac: matched?.mauSac || row.mauSac || "",
+        quyCach: matched?.ghiChu || row.quyCach || "",
+        hinhAnh: matched?.hinhAnh || row.hinhAnh || "",
       });
     }
   }
@@ -730,6 +744,7 @@ export async function nhapKhoTuPhieuDatNcc(args: {
   const importedItems: NhapKhoFromPoResult["importedItems"] = [];
   const errors: string[] = [];
   const tonKhoSauNhap: Record<string, number> = {};
+  const newlyCreatedCacheItems: KhoAccessoryItem[] = [];
   const hasLiveSession = isSupabaseEnabled && Boolean(supabase) && !LOCAL_ACCOUNT_MODE;
   const nowIso = new Date().toISOString();
   const todayYmd = nowIso.slice(0, 10);
@@ -757,15 +772,31 @@ export async function nhapKhoTuPhieuDatNcc(args: {
     const cachedItem = bySkuUpper.get(upper);
     const hasRemote = remoteStockBySku.has(upper);
 
-    if (!cachedItem && !hasRemote) {
-      unmatchedItems.push(`${entry.tenVT} (${entry.sku})`);
-      continue;
-    }
-
     const tonCu = hasRemote
       ? remoteStockBySku.get(upper)!
       : Math.max(0, Number(cachedItem?.tonKho) || 0);
     const tonMoi = roundAccessoryQty(tonCu + entry.qty);
+
+    const newItemDraft: KhoAccessoryItem = {
+      maVT: entry.sku,
+      tenVT: entry.tenVT,
+      loai: resolveWarehouseLoaiChiTiet({
+        maVatTu: entry.sku,
+        tenVatTu: entry.tenVT,
+      }),
+      mauSac: entry.mauSac,
+      dvt: entry.dvt,
+      donGia: entry.donGia,
+      tonKho: tonMoi,
+      tonToiThieu: 0,
+      kho: "Kho phụ liệu",
+      ghiChu: entry.quyCach || `Tạo tự động từ phiếu đặt NCC ${order.maPhieu}`,
+      hinhAnh: entry.hinhAnh || "",
+    };
+
+    if (!cachedItem) {
+      newlyCreatedCacheItems.push(newItemDraft);
+    }
 
     if (hasLiveSession && supabase) {
       if (hasRemote) {
@@ -778,8 +809,14 @@ export async function nhapKhoTuPhieuDatNcc(args: {
           continue;
         }
       } else {
-        unmatchedItems.push(`${entry.tenVT} (${entry.sku})`);
-        continue;
+        // Hỗ trợ mã Bo Sọc / phụ liệu mới đặt lần đầu cho MIMIN tự khởi tạo vào Kho phụ liệu
+        const { error: upsertErr } = await supabase
+          .from("kho")
+          .upsert(buildKhoPhuLieuUpdatePayload(newItemDraft), { onConflict: "sku" });
+        if (upsertErr) {
+          errors.push(`${entry.tenVT}: ${upsertErr.message}`);
+          continue;
+        }
       }
 
       const txPayload = {
@@ -834,8 +871,12 @@ export async function nhapKhoTuPhieuDatNcc(args: {
   if (localTxToAppend.length > 0) {
     appendLocalAccessoryTransactions(localTxToAppend);
   }
+  if (newlyCreatedCacheItems.length > 0) {
+    const mergedNewCache = readCachedAccessoryInventory([...baseCatalog, ...newlyCreatedCacheItems]);
+    writeCachedAccessoryInventory(mergedNewCache);
+  }
   if (Object.keys(tonKhoSauNhap).length > 0) {
-    applyStockUpdatesToAccessoryCache(tonKhoSauNhap, standardCatalog);
+    applyStockUpdatesToAccessoryCache(tonKhoSauNhap, [...standardCatalog, ...newlyCreatedCacheItems]);
   }
 
   return {

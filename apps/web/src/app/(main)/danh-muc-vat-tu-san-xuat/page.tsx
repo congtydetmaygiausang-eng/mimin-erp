@@ -13,7 +13,7 @@ import type { VatTuDatSanXuat } from "@/lib/data/phieu-dat-ncc";
 
 const numberValue = (value: string) => Math.max(0, Number(value) || 0);
 
-const CATEGORIES = ["Tất cả", "Bo cổ", "Bo tay", "Dây dệt", "Nhãn", "Tem", "Bao bì", "Khác"];
+const CATEGORIES = ["Tất cả", "Bo cổ", "Bo cổ sọc", "Bo tay", "Dây dệt", "Nhãn", "Tem", "Bao bì", "Khác"];
 
 export default function DanhMucVatTuSanXuatPage() {
   const { list, loading, themMau, suaMau, xoaMau } = useVatTuDatSanXuat();
@@ -28,7 +28,7 @@ export default function DanhMucVatTuSanXuatPage() {
   const fields = useMemo<FieldDef[]>(() => [
     { name: "maMau", label: "Mã mẫu", type: "text", required: true, placeholder: "VD: VTSX-001", readOnly: modal?.mode === "edit" },
     { name: "tenMau", label: "Tên mẫu vật tư", type: "text", required: true, placeholder: "VD: Bo cổ dệt 2 sọc" },
-    { name: "loai", label: "Loại vật tư", type: "select", required: true, options: ["Bo cổ", "Bo tay", "Dây dệt", "Nhãn", "Tem", "Bao bì", "Khác"].map((value) => ({ value, label: value })) },
+    { name: "loai", label: "Loại vật tư", type: "select", required: true, options: ["Bo cổ", "Bo cổ sọc", "Bo tay", "Dây dệt", "Nhãn", "Tem", "Bao bì", "Khác"].map((value) => ({ value, label: value })) },
     { name: "mauSac", label: "Màu sắc", type: "text", required: true },
     { name: "quyCach", label: "Quy cách sản xuất", type: "textarea", rows: 3, placeholder: "Kích thước, số sọc, loại sợi, độ co giãn..." },
     { name: "donVi", label: "Đơn vị", type: "select", required: true, options: ["bộ", "cái", "kg", "mét", "cuộn"].map((value) => ({ value, label: value })) },
