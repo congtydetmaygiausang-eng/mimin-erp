@@ -554,7 +554,9 @@ export default function KhoPhuLieuPage() {
                 (prev.tenVT || "") !== (item.tenVT || "") ||
                 (prev.mauSac || "") !== (item.mauSac || "") ||
                 (prev.hinhAnh || "") !== (item.hinhAnh || "") ||
-                (prev.ghiChu || "") !== (item.ghiChu || "")
+                (prev.ghiChu || "") !== (item.ghiChu || "") ||
+                (Number(prev.tonKho) || 0) !== (Number(item.tonKho) || 0) ||
+                (Number(prev.donGia) || 0) !== (Number(item.donGia) || 0)
               );
             });
 
