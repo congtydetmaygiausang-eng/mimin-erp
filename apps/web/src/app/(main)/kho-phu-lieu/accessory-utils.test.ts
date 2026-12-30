@@ -23,6 +23,7 @@ import {
   serializeAccessoryNote,
   type KhoAccessoryItem,
 } from "./accessory-utils";
+import { BO_CO_OFFICIAL_CATALOG, resolveBoCoCatalogImage } from "../../../lib/data/bo-co-images";
 
 test("computeNextAccessoryCode skips existing PL-066 and respects max sequence and minCount", () => {
   assert.equal(computeNextAccessoryCode([], 65), "PL-066");
@@ -554,4 +555,68 @@ test("legacy PL-001..PL-039 old BO items (#29-#67) are purged while synced BO-31
   assert.equal(skus.includes("PL-001"), false);
   assert.equal(skus.includes("PL-003"), false);
   assert.equal(skus.includes("PL-039"), false);
+});
+
+test("resolveBoCoCatalogImage covers all 24 official collar colors, prioritizes color over misnamed SKU, and skips striped Bo soc", () => {
+  assert.equal(BO_CO_OFFICIAL_CATALOG.length, 24);
+
+  // Color-first priority: BO-35 misnamed XANH LÁ 15 resolves to bo-31.png, NOT gray bo-35.png
+  assert.equal(
+    resolveBoCoCatalogImage({
+      maVT: "BO-35",
+      tenVT: "Bo Cổ Trơn - XANH LÁ 15",
+      loai: "Bo cổ",
+      mauSac: "XANH LÁ 15",
+    }),
+    "/company/bo-co/bo-31.png"
+  );
+
+  // Official colors & aliases
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-03", tenVT: "Bo Cổ Trơn - KEM 029", mauSac: "KEM 029" }), "/company/bo-co/bo-03.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-13", tenVT: "Bo Cổ Trơn - ĐEN CM", mauSac: "ĐEN CM" }), "/company/bo-co/bo-13.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-17", tenVT: "Bo Cổ Trơn - CÀ PHÊ 03", mauSac: "CÀ PHÊ 03" }), "/company/bo-co/bo-17.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-25", tenVT: "Bo Cổ Trơn - XÁM NHẠT 05", mauSac: "XÁM NHẠT 05" }), "/company/bo-co/bo-25.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-33", tenVT: "Bo Cổ Trơn - BEGI", mauSac: "BEGI" }), "/company/bo-co/bo-33.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-34", tenVT: "Bo Cổ Trơn - ĐỎ ĐÔ - BM45", mauSac: "ĐỎ ĐÔ - BM45" }), "/company/bo-co/bo-34.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-35", tenVT: "Bo Cổ Trơn - XÁM GHI", mauSac: "XÁM GHI" }), "/company/bo-co/bo-35.png");
+
+  // Striped Bo soc must return null so its own striped SVG/uploaded image stays intact
+  assert.equal(
+    resolveBoCoCatalogImage({
+      maVT: "BO-SOC-001",
+      tenVT: "Bo Cổ Sọc - Trắng Sọc Đen",
+      loai: "Bo sọc",
+      mauSac: "Trắng / Đen",
+    }),
+    null
+  );
+
+  // Remote hydration must replace legacy fabric swatches with official Bo co PNGs while preserving custom uploaded URLs
+  const phase1 = buildRemoteAccessoryRows({
+    remoteRows: [
+      { sku: "BO-01", ten_vt: "Bo Cổ Trơn - TRẮNG", loai_chi_tiet: "Bo cổ", mau_sac: "TRẮNG", dvt: "bộ", don_gia: 6000, ton_kho: 120 },
+      { sku: "BO-31", ten_vt: "Bo Cổ Trơn - XANH LÁ 15", loai_chi_tiet: "Bo cổ", mau_sac: "XANH LÁ 15", dvt: "bộ", don_gia: 6000, ton_kho: 92 },
+    ],
+    standardCatalog: [
+      { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0, hinhAnh: "/company/bo-co/bo-01.png" },
+    ],
+    cachedMap: new Map(),
+    cachedImagesMap: {
+      "BO-01": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-01.jpg",
+      "BO-31": "/company/bo-co/bo-35.png",
+    },
+  });
+  assert.equal(phase1.find((i) => i.maVT === "BO-01")?.hinhAnh, "/company/bo-co/bo-01.png");
+  assert.equal(phase1.find((i) => i.maVT === "BO-31")?.hinhAnh, "/company/bo-co/bo-31.png");
+
+  const phase2 = hydrateAccessoryNotesIntoList(
+    phase1,
+    new Set(["BO-01", "BO-31"]),
+    new Map([
+      ["BO-01", { note: "Đồng bộ từ vải VAI-01 (TRẮNG)", imageUrl: "/swatches/vai-01.jpg" }],
+      ["BO-31", { note: "Đồng bộ từ vải VAI-31", imageUrl: "https://cdn.example.com/custom-real-bo31.jpg" }],
+    ])
+  );
+  assert.equal(phase2.find((i) => i.maVT === "BO-01")?.hinhAnh, "/company/bo-co/bo-01.png");
+  assert.equal(phase2.find((i) => i.maVT === "BO-31")?.hinhAnh, "https://cdn.example.com/custom-real-bo31.jpg");
 });

@@ -35,6 +35,7 @@
     "src/lib/yarn-lot-metadata.test.ts",
     "src/lib/hidden-lenh-cat-sync.test.ts",
     "src/lib/qr-gia-cong.test.ts",
-    "src/lib/zalo-slip-intake.test.ts"
+    "src/lib/zalo-slip-intake.test.ts",
+    "src/lib/bo-soc-builder.test.ts"
   ]
 }

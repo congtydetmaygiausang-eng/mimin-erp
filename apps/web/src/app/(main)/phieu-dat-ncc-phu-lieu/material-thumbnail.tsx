@@ -98,9 +98,14 @@ export function inferMaterialCategory(
     m.startsWith("BO-") ||
     m.startsWith("BT-") ||
     l.includes("bo cổ") ||
+    l.includes("bo sọc") ||
+    l.includes("bo soc") ||
+    l.includes("bo tay") ||
     l === "bo" ||
     t.startsWith("bo ") ||
     t.includes("bo cổ") ||
+    t.includes("bo sọc") ||
+    t.includes("bo soc") ||
     t.includes("bo trơn")
   ) {
     return "bo_co";

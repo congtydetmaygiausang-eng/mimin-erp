@@ -339,6 +339,30 @@ export function buildKhoPhuLieuPatchPayload(item: KhoAccessoryItem, fallbackImag
 }
 
 /**
+ * Chọn ảnh hiển thị ưu tiên cho phụ liệu: với các mã Bo cổ thuộc catalog 24 màu,
+ * luôn ưu tiên `/company/bo-co/bo-XX.png` nếu ảnh hiện có rỗng, là swatch vải cũ
+ * hoặc ảnh catalog bo-co cũ bị lệch màu.
+ */
+export function resolvePreferredAccessoryImage(params: {
+  candidateUrl?: string | null;
+  officialBoImg: string | null;
+  fallbackUrl?: string | null;
+}): string | undefined {
+  const cleanCandidate = (params.candidateUrl || "").trim();
+  if (params.officialBoImg) {
+    if (
+      !cleanCandidate ||
+      isGenericFabricSwatchUrl(cleanCandidate) ||
+      cleanCandidate.startsWith("/company/bo-co/")
+    ) {
+      return params.officialBoImg;
+    }
+    return cleanCandidate;
+  }
+  return cleanCandidate || (params.fallbackUrl || "").trim() || undefined;
+}
+
+/**
  * Resolves `ghiChu` and `hinhAnh` for a remote `kho` row without letting stale localStorage
  * or fallback defaults overwrite values that were explicitly read (or cleared) on Supabase.
  */
@@ -349,6 +373,7 @@ export function resolveRemoteAccessoryMetadata(params: {
   cachedImage?: string;
   fallbackNote?: string;
   fallbackImage?: string;
+  officialBoImg?: string | null;
 }): { ghiChu: string; hinhAnh?: string } {
   const {
     noteHydrated,
@@ -357,18 +382,26 @@ export function resolveRemoteAccessoryMetadata(params: {
     cachedImage,
     fallbackNote,
     fallbackImage,
+    officialBoImg = null,
   } = params;
 
   if (noteHydrated) {
     return {
       ghiChu: remoteNote?.note ?? "",
-      hinhAnh: remoteNote?.imageUrl || undefined,
+      hinhAnh: resolvePreferredAccessoryImage({
+        candidateUrl: remoteNote?.imageUrl,
+        officialBoImg,
+      }),
     };
   }
 
   return {
     ghiChu: cachedNote?.note || fallbackNote || "",
-    hinhAnh: cachedImage || cachedNote?.imageUrl || fallbackImage || undefined,
+    hinhAnh: resolvePreferredAccessoryImage({
+      candidateUrl: cachedImage || cachedNote?.imageUrl,
+      officialBoImg,
+      fallbackUrl: fallbackImage,
+    }),
   };
 }
 
@@ -441,6 +474,12 @@ export function buildRemoteAccessoryRows<T extends KhoAccessoryItem>(params: {
     const sku = String(row.sku || "").trim();
     const fallback = fallbackBySku.get(sku);
     const cached = cachedMap.get(sku);
+    const officialBoImg = resolveBoCoCatalogImage({
+      maVT: sku,
+      tenVT: row.ten_vt || fallback?.tenVT,
+      loai: row.loai_chi_tiet || fallback?.loai,
+      mauSac: row.mau_sac || fallback?.mauSac,
+    });
     const resolvedMeta = resolveRemoteAccessoryMetadata({
       noteHydrated: Boolean(hydratedNoteSkus?.has(sku)),
       remoteNote: remoteNotesMap?.get(sku),
@@ -448,6 +487,7 @@ export function buildRemoteAccessoryRows<T extends KhoAccessoryItem>(params: {
       cachedImage: cachedImagesMap[sku] || cached?.hinhAnh,
       fallbackNote: fallback?.ghiChu,
       fallbackImage: fallback?.hinhAnh,
+      officialBoImg,
     });
 
     return {
@@ -486,8 +526,12 @@ export function hydrateAccessoryNotesIntoList<T extends KhoAccessoryItem>(
   const next = currentList.map((item) => {
     if (!hydratedNoteSkus.has(item.maVT)) return item;
     const hydrated = remoteNotesMap.get(item.maVT);
+    const officialBoImg = resolveBoCoCatalogImage(item);
     const nextNote = hydrated?.note ?? "";
-    const nextImg = hydrated?.imageUrl || undefined;
+    const nextImg = resolvePreferredAccessoryImage({
+      candidateUrl: hydrated?.imageUrl,
+      officialBoImg,
+    });
     if ((item.ghiChu || "") === nextNote && (item.hinhAnh || undefined) === nextImg) {
       return item;
     }
@@ -824,9 +868,14 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
         loai: existing?.loai || defaultBo.loai,
         mauSac: colorName,
       });
-      const preservedImg = isCustomNonGenericImage(existing?.hinhAnh)
-        ? existing?.hinhAnh
-        : catalogBoImg || fabricImg || existing?.hinhAnh || defaultBo.hinhAnh;
+      const preservedImg =
+        resolvePreferredAccessoryImage({
+          candidateUrl: existing?.hinhAnh,
+          officialBoImg: catalogBoImg,
+        }) ||
+        (isCustomNonGenericImage(existing?.hinhAnh)
+          ? existing?.hinhAnh
+          : catalogBoImg || fabricImg || existing?.hinhAnh || defaultBo.hinhAnh);
 
       updatedCount += 1;
       return {

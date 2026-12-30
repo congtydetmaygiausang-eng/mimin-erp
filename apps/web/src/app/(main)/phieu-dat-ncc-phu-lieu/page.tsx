@@ -54,8 +54,16 @@ import { CaiDatNhomZaloModal, ChuyenTiepZaloModal } from "./chuyen-tiep-zalo-mod
 import {
   loadKhoPhuLieuLightweight,
   PL_IMAGES_KEY as SHARED_PL_IMAGES_KEY,
+  writeCachedAccessoryInventory,
 } from "@/lib/kho-phu-lieu-sync";
-import { parseAccessoryNote } from "../kho-phu-lieu/accessory-utils";
+import {
+  buildKhoPhuLieuUpdatePayload,
+  parseAccessoryNote,
+  resolvePreferredAccessoryImage,
+} from "../kho-phu-lieu/accessory-utils";
+import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
+import { isStripedBoMaterial } from "@/lib/bo-soc-builder";
+import { BoSocCreatorModal, type BoSocCreateSubmitPayload } from "./BoSocCreatorModal";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
 import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
 import {
@@ -91,9 +99,10 @@ const customFields: FieldDef[] = [
     label: "Phân loại",
     type: "select",
     required: true,
-    options: ["Bo cổ", "Nút", "Phụ liệu", "Kho vải", "Khác"].map((value) => ({ value, label: value })),
+    options: ["Bo cổ", "Bo cổ sọc", "Nút", "Phụ liệu", "Kho vải", "Khác"].map((value) => ({ value, label: value })),
   },
   { name: "mauSac", label: "Màu sắc", type: "text", required: true },
+  { name: "quyCach", label: "Quy cách kỹ thuật", type: "text" },
   {
     name: "donVi",
     label: "Đơn vị",
@@ -287,8 +296,10 @@ export default function PhieuDatNccPhuLieuPage() {
   } | null>(null);
   const [orderPurpose, setOrderPurpose] = useState<MucDichDatHang>("customer");
   const [categoryFilter, setCategoryFilter] = useState<MaterialCategory>("all");
+  const [boStyleFilter, setBoStyleFilter] = useState<"all" | "tron" | "soc">("all");
   const [search, setSearch] = useState("");
   const [showCustom, setShowCustom] = useState(false);
+  const [showBoSocModal, setShowBoSocModal] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [orderItems, setOrderItems] = useState<PhieuDatNccLineItem[]>([]);
   const [files, setFiles] = useState<UploadedFile[]>([]);
@@ -376,10 +387,24 @@ export default function PhieuDatNccPhuLieuPage() {
         const imageMap = images && typeof images === "object" ? (images as Record<string, unknown>) : {};
         if (Array.isArray(cached) && cached.length > 0) {
           setWarehouseMaterials(
-            (cached as KhoVai[]).map((item) => ({
-              ...item,
-              hinhAnh: typeof imageMap[item.maVT] === "string" ? String(imageMap[item.maVT]) : item.hinhAnh,
-            }))
+            (cached as KhoVai[]).map((item) => {
+              const rawImg =
+                typeof imageMap[item.maVT] === "string" ? String(imageMap[item.maVT]) : item.hinhAnh;
+              const officialBoImg = resolveBoCoCatalogImage({
+                maVT: item.maVT,
+                tenVT: item.tenVT,
+                loai: item.loai,
+                mauSac: item.mauSac,
+              });
+              return {
+                ...item,
+                hinhAnh: resolvePreferredAccessoryImage({
+                  candidateUrl: rawImg,
+                  officialBoImg,
+                  fallbackUrl: item.hinhAnh,
+                }),
+              };
+            })
           );
         }
       } catch {}
@@ -432,11 +457,25 @@ export default function PhieuDatNccPhuLieuPage() {
           const colorHint = item.mauSac || item.tenVT;
           const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
           const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
-          let img = cachedImgMap[item.maVT] || cachedImgMap[skuKey] || item.hinhAnh || "";
+          const officialBoImg = resolveBoCoCatalogImage({
+            maVT: item.maVT,
+            tenVT: item.tenVT,
+            loai: item.loai,
+            mauSac: item.mauSac,
+          });
+          let img =
+            resolvePreferredAccessoryImage({
+              candidateUrl: cachedImgMap[item.maVT] || cachedImgMap[skuKey] || item.hinhAnh || "",
+              officialBoImg,
+            }) || "";
           if (img && isMismatchedLegacySwatch(img, colorHint, item.maVT)) img = "";
           if (!img && (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-"))) {
             const fallbackBo = KHO_VAT_TU.find((x) => x.maVT.toUpperCase() === skuKey);
-            img = pairedVaiImg || fallbackBo?.hinhAnh || getFabricSwatchImage(colorHint, item.maVT);
+            img =
+              officialBoImg ||
+              pairedVaiImg ||
+              fallbackBo?.hinhAnh ||
+              getFabricSwatchImage(colorHint, item.maVT);
           }
           plBySku.set(skuKey, { ...item, hinhAnh: img });
         }
@@ -471,15 +510,26 @@ export default function PhieuDatNccPhuLieuPage() {
                       const colorHint = cur.mauSac || cur.tenVT;
                       const vaiNumMatch = skuKey.match(/^(?:BO|NUT)-(\d{2})$/);
                       const pairedVaiImg = vaiNumMatch ? vaiImageBySku.get(`VAI-${vaiNumMatch[1]}`) : undefined;
+                      const officialBoImg = resolveBoCoCatalogImage({
+                        maVT: rawSku,
+                        tenVT: cur.tenVT,
+                        loai: cur.loai,
+                        mauSac: cur.mauSac,
+                      });
+                      const preferredImg = resolvePreferredAccessoryImage({
+                        candidateUrl: imageUrl,
+                        officialBoImg,
+                      });
                       let resolvedImg = "";
-                      if (imageUrl && !isMismatchedLegacySwatch(imageUrl, colorHint, rawSku)) {
-                        resolvedImg = imageUrl;
+                      if (preferredImg && !isMismatchedLegacySwatch(preferredImg, colorHint, rawSku)) {
+                        resolvedImg = preferredImg;
                       } else if (skuKey.startsWith("BO-") || skuKey.startsWith("NUT-")) {
                         const cand = pairedVaiImg || cur.hinhAnh || "";
                         resolvedImg =
-                          cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
+                          officialBoImg ||
+                          (cand && !isMismatchedLegacySwatch(cand, colorHint, rawSku)
                             ? cand
-                            : getFabricSwatchImage(colorHint, rawSku);
+                            : getFabricSwatchImage(colorHint, rawSku));
                       } else {
                         resolvedImg = cur.hinhAnh || "";
                       }
@@ -639,13 +689,34 @@ export default function PhieuDatNccPhuLieuPage() {
     return map;
   }, [warehouseMaterials, liveKhoVaiList, allMaterials]);
 
-  // Bộ lọc theo Tab danh mục & Ô tìm kiếm
+  // Bộ lọc theo Tab danh mục, Bo trơn vs Bo sọc & Ô tìm kiếm
+  const boStyleCounts = useMemo(() => {
+    const boItems = allMaterials.filter(
+      (item) => item.trangThai === "Đang dùng" && item.category === "bo_co"
+    );
+    const soc = boItems.filter((item) => isStripedBoMaterial(item)).length;
+    return { total: boItems.length, soc, tron: boItems.length - soc };
+  }, [allMaterials]);
+
+  const boColorPresets = useMemo(() => {
+    const names = [...warehouseMaterials, ...liveKhoVaiList]
+      .filter((x) => x.mauChuan || x.mauSac)
+      .map((x) => String(x.mauChuan || x.mauSac || "").trim())
+      .filter(Boolean);
+    return Array.from(new Set(names)).slice(0, 12);
+  }, [warehouseMaterials, liveKhoVaiList]);
+
   const filtered = useMemo(() => {
     const keyword = search.trim().toLocaleLowerCase("vi");
     return allMaterials
       .filter((item) => {
         if (item.trangThai !== "Đang dùng") return false;
         if (categoryFilter !== "all" && item.category !== categoryFilter) return false;
+        if (categoryFilter === "bo_co" && boStyleFilter !== "all") {
+          const isSoc = isStripedBoMaterial(item);
+          if (boStyleFilter === "soc" && !isSoc) return false;
+          if (boStyleFilter === "tron" && isSoc) return false;
+        }
         if (keyword) {
           const match = [item.maMau, item.tenMau, item.loai, item.mauSac, item.quyCach].some((v) =>
             v?.toLocaleLowerCase("vi").includes(keyword)
@@ -654,8 +725,14 @@ export default function PhieuDatNccPhuLieuPage() {
         }
         return true;
       })
-      .slice(0, 36);
-  }, [allMaterials, categoryFilter, search]);
+      .sort((a, b) => {
+        // Ưu tiên đưa Bo Sọc lên đầu khi đang xem Bo cổ để dễ chọn cùng với 36 mẫu Bo trơn
+        const aSoc = a.category === "bo_co" && isStripedBoMaterial(a) ? 1 : 0;
+        const bSoc = b.category === "bo_co" && isStripedBoMaterial(b) ? 1 : 0;
+        return bSoc - aSoc;
+      })
+      .slice(0, 200);
+  }, [allMaterials, categoryFilter, boStyleFilter, search]);
 
   const selected = allMaterials.find((item) => item.id === selectedId) || null;
 
@@ -741,12 +818,22 @@ export default function PhieuDatNccPhuLieuPage() {
   const removeLine = (id: string) => setOrderItems((current) => current.filter((item) => item.id !== id));
 
   const addCustom = async (values: Record<string, string>) => {
+    const loaiRaw = (values.loai || "").trim();
+    const loaiLower = loaiRaw.toLowerCase();
+    const resolvedCat: UnifiedMaterialItem["category"] = loaiLower.includes("bo")
+      ? "bo_co"
+      : loaiLower.includes("nút") || loaiLower.includes("nut")
+        ? "nut"
+        : loaiLower.includes("vải") || loaiLower.includes("vai")
+          ? "kho_vai"
+          : "phu_lieu";
+
     const item = await themMau({
-      maMau: values.maMau,
-      tenMau: values.tenMau,
-      loai: values.loai,
-      mauSac: values.mauSac,
-      quyCach: "",
+      maMau: values.maMau.trim().toUpperCase(),
+      tenMau: values.tenMau.trim(),
+      loai: loaiRaw,
+      mauSac: values.mauSac.trim(),
+      quyCach: values.quyCach?.trim() || "",
       donVi: values.donVi,
       maNccMacDinh: form.maNcc,
       giaMuaThamKhao: num(values.giaMuaThamKhao),
@@ -763,7 +850,7 @@ export default function PhieuDatNccPhuLieuPage() {
       maMau: item.maMau,
       tenMau: item.tenMau,
       loai: item.loai,
-      category: "phu_lieu",
+      category: resolvedCat,
       mauSac: item.mauSac,
       quyCach: item.quyCach,
       donVi: item.donVi,
@@ -774,6 +861,89 @@ export default function PhieuDatNccPhuLieuPage() {
       hinhAnh: item.hinhAnh,
       trangThai: item.trangThai,
     });
+  };
+
+  const handleCreateBoSoc = async (payload: BoSocCreateSubmitPayload) => {
+    const { spec, soLuong, donGiaMua, donGiaBan, hinhAnh, saveToWarehouse } = payload;
+
+    // 1. Lưu vào Danh mục Mẫu vật tư đặt sản xuất (Supabase + realtime)
+    const createdCatalog = await themMau({
+      maMau: spec.maMau,
+      tenMau: spec.tenMau,
+      loai: spec.loai,
+      mauSac: spec.mauSac,
+      quyCach: spec.quyCach,
+      donVi: spec.donVi,
+      maNccMacDinh: form.maNcc,
+      giaMuaThamKhao: donGiaMua,
+      giaBanDeXuat: donGiaBan,
+      soLuongToiThieu: 1,
+      thoiGianSanXuat: 7,
+      maKhachHangSoHuu: "",
+      hinhAnh,
+      dungChung: true,
+      trangThai: "Đang dùng",
+    });
+
+    // 2. Nếu tick lưu Kho Bo Cổ MIMIN: đăng ký SKU Bo Sọc vào Kho phụ liệu ngay (tồn = 0, khi giao sẽ tự cộng tồn)
+    if (saveToWarehouse) {
+      const khoRow: KhoVai = {
+        maVT: spec.maMau,
+        tenVT: spec.tenMau,
+        loai: "Bo cổ",
+        mauSac: spec.mauSac,
+        dvt: spec.donVi,
+        donGia: donGiaMua,
+        tonKho: 0,
+        tonToiThieu: 0,
+        soCayNhap: 0,
+        tonCay: 0,
+        kho: "Kho phụ liệu",
+        ghiChu: spec.quyCach,
+        hinhAnh,
+      };
+      setWarehouseMaterials((prev) => {
+        const next = [khoRow, ...prev.filter((x) => x.maVT.toUpperCase() !== spec.maMau)];
+        writeCachedAccessoryInventory(next);
+        return next;
+      });
+      if (isSupabaseEnabled && supabase) {
+        await supabase
+          .from("kho")
+          .upsert(buildKhoPhuLieuUpdatePayload(khoRow, hinhAnh), { onConflict: "sku" })
+          .then(({ error }) => {
+            if (error) console.warn("[create-bo-soc] kho upsert warning:", error.message);
+          });
+      }
+    }
+
+    // 3. Tự động chuyển sang tab Bo cổ -> Bo sọc & nạp thẳng mặt hàng Bo Sọc vào đơn đang lập
+    setCategoryFilter("bo_co");
+    setBoStyleFilter("soc");
+    setSelectedId(createdCatalog.id);
+    setOrderItems((current) => [
+      ...current.filter((x) => x.maVatTu.toUpperCase() !== spec.maMau),
+      {
+        id: crypto.randomUUID(),
+        maVatTu: spec.maMau,
+        tenVatTu: spec.tenMau,
+        mauSac: spec.mauSac,
+        quyCach: spec.quyCach,
+        donVi: spec.donVi,
+        soLuong,
+        donGiaMua,
+        donGiaBan: orderPurpose === "internal" ? 0 : donGiaBan,
+        hinhAnh,
+      },
+    ]);
+    setForm((current) => ({
+      ...current,
+      soLuong: String(soLuong),
+      donGiaMua: String(donGiaMua),
+      donGiaBan: orderPurpose === "internal" ? "0" : String(donGiaBan),
+      quyCach: current.quyCach ? `${current.quyCach}\n${spec.quyCach}` : spec.quyCach,
+    }));
+    toast.success(`Đã tạo Bo Sọc ${spec.maMau} (${spec.tenMau}) & đưa vào đơn hàng.`);
   };
 
   const buildOrder = (trangThai: TrangThaiPhieuDatNcc): PhieuDatNccPhuLieu | null => {
@@ -1704,7 +1874,10 @@ export default function PhieuDatNccPhuLieuPage() {
                       <button
                         key={tab.id}
                         type="button"
-                        onClick={() => setCategoryFilter(tab.id as MaterialCategory)}
+                        onClick={() => {
+                          setCategoryFilter(tab.id as MaterialCategory);
+                          if (tab.id !== "bo_co") setBoStyleFilter("all");
+                        }}
                         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition cursor-pointer ${
                           active
                             ? "bg-emerald-600 text-white shadow-xs"
@@ -1718,6 +1891,70 @@ export default function PhieuDatNccPhuLieuPage() {
                   })}
                 </div>
 
+                {/* Bộ lọc Bo trơn vs Bo sọc + Nút tạo Bo Sọc / Mẫu Vật Tư mới ngay tại chỗ */}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                  {categoryFilter === "bo_co" ? (
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70 dark:bg-slate-800 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setBoStyleFilter("all")}
+                        className={`px-2 py-1 rounded-md cursor-pointer transition ${
+                          boStyleFilter === "all"
+                            ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                            : "text-slate-600 dark:text-slate-400"
+                        }`}
+                      >
+                        Tất cả ({boStyleCounts.total})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoStyleFilter("tron")}
+                        className={`px-2 py-1 rounded-md cursor-pointer transition ${
+                          boStyleFilter === "tron"
+                            ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
+                            : "text-slate-600 dark:text-slate-400"
+                        }`}
+                      >
+                        Bo trơn ({boStyleCounts.tron})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBoStyleFilter("soc")}
+                        className={`px-2 py-1 rounded-md cursor-pointer transition ${
+                          boStyleFilter === "soc"
+                            ? "bg-teal-600 text-white shadow-2xs"
+                            : "text-teal-700 dark:text-teal-300"
+                        }`}
+                      >
+                        Bo sọc ({boStyleCounts.soc})
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      Chưa có mẫu trong kho?
+                    </span>
+                  )}
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowBoSocModal(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-black shadow-2xs transition cursor-pointer"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      <span>+ Tạo Bo Sọc</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCustom(true)}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 text-slate-700 dark:text-slate-200 text-[11px] font-bold transition cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Mẫu khác</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Ô tìm kiếm thông minh */}
                 <div className="relative mt-2.5">
                   <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
@@ -1725,18 +1962,28 @@ export default function PhieuDatNccPhuLieuPage() {
                     className="input pl-9 text-xs sm:text-sm bg-white dark:bg-slate-800"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm theo mã (BO-..., NUT-..., VAI-...), tên hoặc màu sắc..."
+                    placeholder="Tìm theo mã (BO-..., BO-SOC-..., VAI-...), tên hoặc màu..."
                   />
                 </div>
 
                 {/* Danh sách vật tư dạng card cuộn */}
                 <div className="mt-3 grid max-h-[520px] overflow-y-auto pr-1 grid-cols-1 gap-2 no-scrollbar">
                   {filtered.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center dark:border-slate-700 bg-white dark:bg-slate-800">
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-6 text-center dark:border-slate-700 bg-white dark:bg-slate-800 space-y-2.5">
                       <Package className="mx-auto h-8 w-8 text-slate-300" />
-                      <p className="mt-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Không tìm thấy vật tư phù hợp với từ khóa
+                      <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                        {boStyleFilter === "soc"
+                          ? "Chưa có mẫu Bo Sọc nào được lưu trong danh mục"
+                          : "Không tìm thấy vật tư phù hợp với từ khóa"}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowBoSocModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Tạo Bo Cổ Sọc Mới Ngay</span>
+                      </button>
                     </div>
                   ) : (
                     filtered.map((item) => {
@@ -1772,15 +2019,21 @@ export default function PhieuDatNccPhuLieuPage() {
                               <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
                                 {item.maMau}
                               </span>
-                              <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                                {item.category === "bo_co"
-                                  ? "Bo cổ"
-                                  : item.category === "nut"
-                                  ? "Nút"
-                                  : item.category === "kho_vai"
-                                  ? "Vải"
-                                  : "Phụ liệu"}
-                              </span>
+                              {item.category === "bo_co" && isStripedBoMaterial(item) ? (
+                                <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200/80">
+                                  Bo sọc
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                                  {item.category === "bo_co"
+                                    ? "Bo cổ"
+                                    : item.category === "nut"
+                                    ? "Nút"
+                                    : item.category === "kho_vai"
+                                    ? "Vải"
+                                    : "Phụ liệu"}
+                                </span>
+                              )}
                             </div>
                             <div className="line-clamp-1 text-xs font-semibold text-slate-900 dark:text-white mt-0.5">
                               {item.tenMau}
@@ -2297,6 +2550,17 @@ export default function PhieuDatNccPhuLieuPage() {
           </section>
         </>
       )}
+
+      {/* Modal Tạo Bo Cổ Sọc Mới (dùng cho Đặt Nội Bộ MIMIN & Đơn Khách) */}
+      <BoSocCreatorModal
+        open={showBoSocModal}
+        onClose={() => setShowBoSocModal(false)}
+        orderPurpose={orderPurpose}
+        existingCodes={allMaterials.map((m) => m.maMau)}
+        colorPresets={boColorPresets}
+        initialHint={search}
+        onCreate={handleCreateBoSoc}
+      />
 
       {/* Modal Thêm Mẫu Mới Nhanh */}
       <CrudModal
