@@ -70,10 +70,17 @@ export interface KiemDemStageSummary extends KiemDemStagePlan {
   daChotHoanTat: boolean;
   lyDoChot: string;
   soDotGiao: number;
+  pendingRecountCount: number;
   lanGiaoCuoi: string;
   phanTramDat: number;
   status: KiemDemStageStatus;
   records: KiemDemRecord[];
+}
+
+export const PENDING_RECOUNT_TAG = "[Chờ kiểm đếm lại]";
+
+export function isRecordPendingRecount(rec: Pick<KiemDemRecord, "trangThai" | "ghiChu">): boolean {
+  return rec.trangThai !== "da_huy" && String(rec.ghiChu || "").includes(PENDING_RECOUNT_TAG);
 }
 
 export interface KiemDemOrderSummary {
@@ -301,6 +308,7 @@ function summarizeStage(plan: KiemDemStagePlan, allRecords: KiemDemRecord[]): Ki
       daChotHoanTat: false,
       lyDoChot: "",
       soDotGiao: 0,
+      pendingRecountCount: 0,
       lanGiaoCuoi: "",
       phanTramDat: 100,
       status: "khong_ap_dung",
@@ -315,6 +323,7 @@ function summarizeStage(plan: KiemDemStagePlan, allRecords: KiemDemRecord[]): Ki
   const daChotHoanTat = Boolean(lastCloseRecord);
   const lyDoChot = lastCloseRecord?.lyDoChot || "";
   const deliveryRecords = validRecords.filter((r) => (r.slDat || 0) > 0 || (r.slLoi || 0) > 0);
+  const pendingRecountCount = validRecords.filter(isRecordPendingRecount).length;
   const lanGiaoCuoi =
     deliveryRecords.length > 0
       ? deliveryRecords[deliveryRecords.length - 1].ngayGiaoThucTe
@@ -344,6 +353,7 @@ function summarizeStage(plan: KiemDemStagePlan, allRecords: KiemDemRecord[]): Ki
     daChotHoanTat,
     lyDoChot,
     soDotGiao: deliveryRecords.length,
+    pendingRecountCount,
     lanGiaoCuoi,
     phanTramDat,
     status,
@@ -1048,29 +1058,163 @@ export function formatKiemDemColorSizeBreakdownNote(
   if (!rows || rows.length === 0) return "";
   const parts: string[] = [];
 
+  const nameFreq = new Map<string, number>();
+  for (const r of rows) {
+    const key = r.tenMau.toLowerCase();
+    nameFreq.set(key, (nameFreq.get(key) || 0) + 1);
+  }
+
   for (const row of rows) {
     const colorDat = row.sizes.reduce((s, z) => s + Math.max(0, z.slDat), 0);
     const colorLoi = row.sizes.reduce((s, z) => s + Math.max(0, z.slLoi), 0);
     if (colorDat === 0 && colorLoi === 0 && row.slCanMau > 0) continue;
 
-    const issueSizes = row.sizes
-      .map((z) => {
+    const isDupName = (nameFreq.get(row.tenMau.toLowerCase()) || 0) > 1;
+    const label = isDupName
+      ? `${row.tenMau} (#${row.mauIdx + 1}${row.mauPhoi[0] ? ` ${row.mauPhoi[0]}` : ""})`
+      : row.tenMau;
+
+    const hasAnyIssue = row.sizes.some(
+      (z) => z.slLoi > 0 || Math.max(0, z.slCan - z.slDat - z.slLoi) > 0
+    );
+
+    if (hasAnyIssue) {
+      const sizeItems = row.sizes.map((z) => {
         const thieu = Math.max(0, z.slCan - z.slDat - z.slLoi);
-        if (z.slLoi === 0 && thieu === 0) return null;
         const flags: string[] = [];
         if (z.slLoi > 0) flags.push(`Lỗi ${z.slLoi}`);
         if (thieu > 0) flags.push(`Thiếu ${thieu}`);
-        return `${z.size}: ${z.slDat}/${z.slCan} (${flags.join(", ")})`;
-      })
-      .filter((x): x is string => Boolean(x));
-
-    if (issueSizes.length > 0) {
-      parts.push(`${row.tenMau} [${issueSizes.join(" • ")}]`);
+        return `${z.size}: ${z.slDat}/${z.slCan}${flags.length > 0 ? ` (${flags.join(", ")})` : ""}`;
+      });
+      parts.push(`${label} [${sizeItems.join(" • ")}]`);
     } else {
       const sizeStr = row.sizes.map((z) => `${z.size}:${z.slDat}`).join(", ");
-      parts.push(`${row.tenMau}: Đủ ${colorDat}/${row.slCanMau} (${sizeStr})`);
+      parts.push(`${label}: Đủ ${colorDat}/${row.slCanMau} (${sizeStr})`);
     }
   }
 
   return parts.length > 0 ? `Chi tiết màu/size: ${parts.join(" | ")}` : "";
+}
+
+/** Tách phần ghi chú tự do của người kiểm đếm (bỏ dòng Chi tiết màu/size & tag Chờ kiểm đếm lại để sửa sạch sẽ). */
+export function stripMetadataFromKiemDemNote(ghiChu?: string): string {
+  return String(ghiChu || "")
+    .replaceAll(PENDING_RECOUNT_TAG, "")
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith("Chi tiết màu/size:"))
+    .join("\n")
+    .trim();
+}
+
+/** Khôi phục chính xác số Đạt/Lỗi từng màu & từng size từ biên bản đã lưu để nhân sự chỉnh sửa lại sau khi kiểm đếm xong. */
+export function extractKiemDemColorSizeRowsFromRecord(args: {
+  record: KiemDemRecord;
+  lc: LenhCat;
+  slCanStage: number;
+}): KiemDemColorInspectionRow[] {
+  const { record, lc, slCanStage } = args;
+  const noteStr = String(record.ghiChu || "");
+  const detailLine = noteStr
+    .split(/\r?\n/)
+    .find((line) => line.trim().startsWith("Chi tiết màu/size:"));
+
+  if (!detailLine) {
+    return buildKiemDemColorSizeRows({
+      lc,
+      stage: record.congDoan,
+      slCanStage,
+      initialDat: record.slDat,
+      initialLoi: record.slLoi,
+    });
+  }
+
+  const rows = buildKiemDemColorSizeRows({
+    lc,
+    stage: record.congDoan,
+    slCanStage,
+    initialDat: 0,
+    initialLoi: 0,
+  });
+  if (rows.length === 0) return rows;
+
+  const segments = detailLine
+    .replace(/^.*Chi tiết màu\/size:\s*/i, "")
+    .split(/\s*\|\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const usedRowIdx = new Set<number>();
+
+  for (const seg of segments) {
+    const idxMatch = seg.match(/\(#(\d+)/);
+    let targetRow: KiemDemColorInspectionRow | undefined;
+
+    if (idxMatch) {
+      const idx = Math.max(0, Number(idxMatch[1]) - 1);
+      if (rows[idx] && !usedRowIdx.has(idx)) {
+        targetRow = rows[idx];
+      }
+    }
+
+    if (!targetRow) {
+      const namePrefix = seg.split(/\s*(?:\[|:\s*Đủ)/i)[0]?.trim().toLowerCase() || "";
+      targetRow = rows.find(
+        (r, i) => !usedRowIdx.has(i) && namePrefix.startsWith(r.tenMau.toLowerCase())
+      );
+    }
+
+    if (!targetRow) continue;
+    usedRowIdx.add(rows.indexOf(targetRow));
+
+    const bracketMatch = seg.match(/\[([^\]]+)\]/);
+    if (bracketMatch) {
+      const items = bracketMatch[1].split(/\s*•\s*/);
+      for (const item of items) {
+        const m = item.match(/^([^:]+):\s*(\d+)\s*\/\s*(\d+)(?:\s*\(([^)]+)\))?/);
+        if (!m) continue;
+        const sizeName = m[1].trim().toLowerCase();
+        const dat = Math.max(0, Number(m[2]) || 0);
+        const flagStr = m[4] || "";
+        const loiM = flagStr.match(/Lỗi\s+(\d+)/i);
+        const loi = loiM ? Math.max(0, Number(loiM[1]) || 0) : 0;
+        const szObj = targetRow.sizes.find((z) => z.size.trim().toLowerCase() === sizeName);
+        if (szObj) {
+          szObj.slDat = dat;
+          szObj.slLoi = loi;
+        }
+      }
+      continue;
+    }
+
+    const parenMatch = seg.match(/:\s*Đủ\s+\d+\/\d+\s*\(([^)]+)\)/i);
+    if (parenMatch) {
+      const pairs = parenMatch[1].split(/\s*,\s*/);
+      for (const pair of pairs) {
+        const pm = pair.match(/^([^:]+):(\d+)$/);
+        if (!pm) continue;
+        const sizeName = pm[1].trim().toLowerCase();
+        const dat = Math.max(0, Number(pm[2]) || 0);
+        const szObj = targetRow.sizes.find((z) => z.size.trim().toLowerCase() === sizeName);
+        if (szObj) {
+          szObj.slDat = dat;
+          szObj.slLoi = 0;
+        }
+      }
+    }
+  }
+
+  // Fallback an toàn nếu parse không khớp được tổng trên record
+  const sumDat = rows.reduce((s, r) => s + r.sizes.reduce((a, z) => a + z.slDat, 0), 0);
+  const sumLoi = rows.reduce((s, r) => s + r.sizes.reduce((a, z) => a + z.slLoi, 0), 0);
+  if (sumDat !== record.slDat || sumLoi !== record.slLoi) {
+    return buildKiemDemColorSizeRows({
+      lc,
+      stage: record.congDoan,
+      slCanStage,
+      initialDat: record.slDat,
+      initialLoi: record.slLoi,
+    });
+  }
+
+  return rows;
 }

@@ -25,9 +25,13 @@ import { resolveLenhCatImage } from "@/components/ui/LenhCatTableView";
 import {
   KIEM_DEM_STAGE_KEYS,
   KIEM_DEM_STAGE_LABELS,
+  PENDING_RECOUNT_TAG,
   buildKiemDemColorSizeRows,
+  extractKiemDemColorSizeRowsFromRecord,
   extractKyDoiSoat,
   formatKiemDemColorSizeBreakdownNote,
+  isRecordPendingRecount,
+  stripMetadataFromKiemDemNote,
   type KiemDemColorInspectionRow,
   type KiemDemOrderSummary,
   type KiemDemQrPrefill,
@@ -42,9 +46,31 @@ interface NhanHangGiaCongModalProps {
   summary: KiemDemOrderSummary | null;
   initialStage?: KiemDemStageKey;
   qrPrefill?: KiemDemQrPrefill | null;
+  editRecord?: KiemDemRecord | null;
   currentUser: { maNV?: string; name: string };
   addRecord: (
     rec: Omit<KiemDemRecord, "createdAt" | "updatedAt" | "trangThai">
+  ) => Promise<{ ok: boolean; synced: boolean; error?: string }>;
+  updateRecord?: (
+    id: string,
+    patch: Partial<
+      Pick<
+        KiemDemRecord,
+        | "ngayGiaoThucTe"
+        | "kyDoiSoat"
+        | "slDat"
+        | "slLoi"
+        | "chotHoanTat"
+        | "lyDoChot"
+        | "nguoiGiao"
+        | "maNvNhan"
+        | "tenNvNhan"
+        | "hinhAnhUrls"
+        | "chuKyNguoiGiaoUrl"
+        | "chuKyNguoiNhanUrl"
+        | "ghiChu"
+      >
+    >
   ) => Promise<{ ok: boolean; synced: boolean; error?: string }>;
   onSaved?: (savedInfo?: {
     stage: KiemDemStageKey;
@@ -57,6 +83,8 @@ interface NhanHangGiaCongModalProps {
     chotHoanTat: boolean;
     imgUrls: string[];
     fromQr: boolean;
+    isEdit: boolean;
+    isPendingRecount: boolean;
   }) => void | Promise<void>;
 }
 
@@ -76,8 +104,10 @@ export function NhanHangGiaCongModal({
   summary,
   initialStage,
   qrPrefill,
+  editRecord,
   currentUser,
   addRecord,
+  updateRecord,
   onSaved,
 }: NhanHangGiaCongModalProps) {
   const [stage, setStage] = useState<KiemDemStageKey>("may_ao");
@@ -86,6 +116,7 @@ export function NhanHangGiaCongModal({
   const [colorRows, setColorRows] = useState<KiemDemColorInspectionRow[]>([]);
   const [manualSlDatStr, setManualSlDatStr] = useState<string>("");
   const [manualSlLoiStr, setManualSlLoiStr] = useState<string>("0");
+  const [pendingRecount, setPendingRecount] = useState<boolean>(false);
   const [chotHoanTat, setChotHoanTat] = useState<boolean>(false);
   const [lyDoChot, setLyDoChot] = useState<string>("");
   const [ghiChu, setGhiChu] = useState<string>("");
@@ -95,8 +126,47 @@ export function NhanHangGiaCongModal({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [zoomSwatch, setZoomSwatch] = useState<{ url: string; alt: string } | null>(null);
 
+  const isEditMode = Boolean(editRecord);
+
   useEffect(() => {
     if (!open || !summary) return;
+
+    if (editRecord) {
+      const chosen = editRecord.congDoan;
+      const stSummary = summary.stages[chosen];
+      setStage(chosen);
+      setNgayGiao(editRecord.ngayGiaoThucTe || getLocalDateTimeInputValue());
+      setNguoiGiao(editRecord.nguoiGiao || stSummary.tenXuong || "");
+      setColorRows(
+        extractKiemDemColorSizeRowsFromRecord({
+          record: editRecord,
+          lc: summary.lenhCat,
+          slCanStage: stSummary.slCanGiao,
+        })
+      );
+      setManualSlDatStr(String(Math.max(0, editRecord.slDat)));
+      setManualSlLoiStr(String(Math.max(0, editRecord.slLoi)));
+      setPendingRecount(false);
+      setChotHoanTat(Boolean(editRecord.chotHoanTat));
+      setLyDoChot(editRecord.lyDoChot || "");
+      setGhiChu(stripMetadataFromKiemDemNote(editRecord.ghiChu));
+      setUploadedFiles(
+        (editRecord.hinhAnhUrls || []).map((url, idx) => ({
+          id: `existing-img-${editRecord.id}-${idx}`,
+          name: `Anh_kiem_dem_${idx + 1}.jpg`,
+          type: "image/jpeg",
+          size: 0,
+          dataUrl: url,
+          category: "kiem-dem-gia-cong",
+          uploadedAt: editRecord.createdAt || new Date().toISOString(),
+        }))
+      );
+      setChuKyGiao(editRecord.chuKyNguoiGiaoUrl || "");
+      setChuKyNhan(editRecord.chuKyNguoiNhanUrl || "");
+      setSubmitting(false);
+      return;
+    }
+
     const applicableKeys = KIEM_DEM_STAGE_KEYS.filter(
       (k) => summary.stages[k].apDung
     );
@@ -131,6 +201,8 @@ export function NhanHangGiaCongModal({
     );
     setManualSlDatStr(hasQrForChosen && initDat > 0 ? String(initDat) : "");
     setManualSlLoiStr(hasQrForChosen ? String(initLoi) : "0");
+    // Khi quét QR nhận hàng: mặc định ở chế độ Tạm nhận đủ để hàng vào kho, sau kiểm đếm lại sẽ vào Sửa SL
+    setPendingRecount(hasQrForChosen);
     setChotHoanTat(false);
     setLyDoChot("");
     setGhiChu(hasQrForChosen ? qrPrefill!.ghiChu : "");
@@ -152,7 +224,7 @@ export function NhanHangGiaCongModal({
     setChuKyGiao("");
     setChuKyNhan("");
     setSubmitting(false);
-  }, [open, summary, initialStage, qrPrefill]);
+  }, [open, summary, initialStage, qrPrefill, editRecord]);
 
   const stageSummary = useMemo(() => {
     if (!summary) return null;
@@ -204,12 +276,20 @@ export function NhanHangGiaCongModal({
 
   const slDatNum = matrixTotals.totalDat;
   const slLoiNum = matrixTotals.totalLoi;
-  const tongDatSauDot = stageSummary.tongDat + slDatNum;
+  const alreadyDatOtherBatches = isEditMode && editRecord
+    ? Math.max(0, stageSummary.tongDat - Math.max(0, editRecord.slDat))
+    : stageSummary.tongDat;
+  const alreadyLoiOtherBatches = isEditMode && editRecord
+    ? Math.max(0, stageSummary.tongLoi - Math.max(0, editRecord.slLoi))
+    : stageSummary.tongLoi;
+  const remainingNeedBeforeBatch = Math.max(0, stageSummary.slCanGiao - alreadyDatOtherBatches);
+  const tongDatSauDot = alreadyDatOtherBatches + slDatNum;
   const conThieuSauDot = Math.max(0, stageSummary.slCanGiao - tongDatSauDot);
   const isCloseShortfallOnly = chotHoanTat && slDatNum === 0 && slLoiNum === 0;
   const productThumb = resolveLenhCatImage(summary.lenhCat) || summary.hinhAnh || "";
 
   const handleStageSwitch = (nextStage: KiemDemStageKey) => {
+    if (isEditMode) return;
     if (!summary.stages[nextStage].apDung) return;
     const nextSummary = summary.stages[nextStage];
     const hasQrForNext = Boolean(qrPrefill && qrPrefill.congDoan === nextStage);
@@ -290,7 +370,7 @@ export function NhanHangGiaCongModal({
         lc: summary.lenhCat,
         stage,
         slCanStage: stageSummary.slCanGiao,
-        initialDat: stageSummary.conThieu > 0 ? stageSummary.conThieu : stageSummary.slCanGiao,
+        initialDat: remainingNeedBeforeBatch > 0 ? remainingNeedBeforeBatch : stageSummary.slCanGiao,
         initialLoi: 0,
       })
     );
@@ -344,19 +424,19 @@ export function NhanHangGiaCongModal({
     const breakdownText = hasColorMatrix
       ? formatKiemDemColorSizeBreakdownNote(colorRows)
       : "";
-    const trimmedNote = ghiChu.trim();
-    const finalNote =
-      breakdownText && !trimmedNote.includes("Chi tiết màu/size:")
-        ? trimmedNote
-          ? `${trimmedNote}\n${breakdownText}`
-          : breakdownText
-        : trimmedNote;
+    const cleanedFreeNote = stripMetadataFromKiemDemNote(ghiChu);
+    const noteLines = [
+      pendingRecount ? PENDING_RECOUNT_TAG : "",
+      cleanedFreeNote,
+      breakdownText,
+    ].filter(Boolean);
+    const finalNote = noteLines.join("\n");
 
     setSubmitting(true);
     try {
-      const stamp = Date.now();
-      const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
-      const recordId = `KD-${stamp}-${rand}`;
+      const recordId = isEditMode && editRecord
+        ? editRecord.id
+        : `KD-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
       const basePath = `${summary.lenhCatId}/${stage}/${recordId}`;
 
       const [imgUrls, signGiaoUrl, signNhanUrl] = await Promise.all([
@@ -373,35 +453,56 @@ export function NhanHangGiaCongModal({
       ]);
 
       const uploadedCleanUrls = imgUrls.filter(Boolean);
-      const res = await addRecord({
-        id: recordId,
-        lenhCatId: summary.lenhCatId,
-        maSP: summary.maSP,
-        tenSP: summary.tenSP,
-        loaiSP: String(summary.loaiSP),
-        congDoan: stage,
-        maXuong: stageSummary.maXuong,
-        tenXuong: stageSummary.tenXuong,
-        ngayGiaoThucTe: ngayGiao,
-        kyDoiSoat: extractKyDoiSoat(ngayGiao),
-        slDat: slDatNum,
-        slLoi: slLoiNum,
-        chotHoanTat: chotHoanTat && conThieuSauDot > 0,
-        lyDoChot: chotHoanTat ? lyDoChot.trim() : "",
-        nguoiGiao: nguoiGiao.trim() || stageSummary.tenXuong,
-        maNvNhan: currentUser.maNV || "",
-        tenNvNhan: currentUser.name,
-        hinhAnhUrls: uploadedCleanUrls,
-        chuKyNguoiGiaoUrl: signGiaoUrl,
-        chuKyNguoiNhanUrl: signNhanUrl,
-        ghiChu: finalNote,
-      });
+      const res =
+        isEditMode && editRecord && updateRecord
+          ? await updateRecord(editRecord.id, {
+              ngayGiaoThucTe: ngayGiao,
+              kyDoiSoat: extractKyDoiSoat(ngayGiao),
+              slDat: slDatNum,
+              slLoi: slLoiNum,
+              chotHoanTat: chotHoanTat && conThieuSauDot > 0,
+              lyDoChot: chotHoanTat ? lyDoChot.trim() : "",
+              nguoiGiao: nguoiGiao.trim() || stageSummary.tenXuong,
+              maNvNhan: currentUser.maNV || editRecord.maNvNhan || "",
+              tenNvNhan: currentUser.name,
+              hinhAnhUrls: uploadedCleanUrls,
+              chuKyNguoiGiaoUrl: signGiaoUrl,
+              chuKyNguoiNhanUrl: signNhanUrl,
+              ghiChu: finalNote,
+            })
+          : await addRecord({
+              id: recordId,
+              lenhCatId: summary.lenhCatId,
+              maSP: summary.maSP,
+              tenSP: summary.tenSP,
+              loaiSP: String(summary.loaiSP),
+              congDoan: stage,
+              maXuong: stageSummary.maXuong,
+              tenXuong: stageSummary.tenXuong,
+              ngayGiaoThucTe: ngayGiao,
+              kyDoiSoat: extractKyDoiSoat(ngayGiao),
+              slDat: slDatNum,
+              slLoi: slLoiNum,
+              chotHoanTat: chotHoanTat && conThieuSauDot > 0,
+              lyDoChot: chotHoanTat ? lyDoChot.trim() : "",
+              nguoiGiao: nguoiGiao.trim() || stageSummary.tenXuong,
+              maNvNhan: currentUser.maNV || "",
+              tenNvNhan: currentUser.name,
+              hinhAnhUrls: uploadedCleanUrls,
+              chuKyNguoiGiaoUrl: signGiaoUrl,
+              chuKyNguoiNhanUrl: signNhanUrl,
+              ghiChu: finalNote,
+            });
 
       if (res.ok) {
         toast.success(
-          res.synced
-            ? `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} (${summary.maSP}) & đồng bộ lên cloud.`
-            : `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} tại máy (sẽ đồng bộ khi có mạng).`
+          isEditMode
+            ? res.synced
+              ? `Đã cập nhật kết quả kiểm đếm ${KIEM_DEM_STAGE_LABELS[stage]} (${summary.maSP}) & đồng bộ Supabase.`
+              : `Đã cập nhật kiểm đếm tại máy (sẽ đồng bộ khi có mạng).`
+            : res.synced
+              ? `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} (${summary.maSP}) & đồng bộ lên cloud.`
+              : `Đã lưu biên bản nhận ${KIEM_DEM_STAGE_LABELS[stage]} tại máy (sẽ đồng bộ khi có mạng).`
         );
         await onSaved?.({
           stage,
@@ -409,11 +510,13 @@ export function NhanHangGiaCongModal({
           slDatDotNay: slDatNum,
           slLoiDotNay: slLoiNum,
           tongDatSauDot,
-          tongLoiSauDot: stageSummary.tongLoi + slLoiNum,
+          tongLoiSauDot: alreadyLoiOtherBatches + slLoiNum,
           conThieuSauDot,
           chotHoanTat: chotHoanTat && conThieuSauDot > 0,
           imgUrls: uploadedCleanUrls,
           fromQr: Boolean(qrPrefill && qrPrefill.congDoan === stage),
+          isEdit: isEditMode,
+          isPendingRecount: pendingRecount,
         });
         onClose();
       } else {
@@ -449,8 +552,17 @@ export function NhanHangGiaCongModal({
               </div>
             )}
             <div className="min-w-0">
-              <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-tight truncate">
-                Nhận Hàng Gia Công &amp; Ký Xác Nhận
+              <div className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-tight truncate flex items-center gap-2">
+                <span>
+                  {isEditMode
+                    ? "Cập Nhật Số Lượng Sau Kiểm Đếm"
+                    : "Nhận Hàng Gia Công & Ký Xác Nhận"}
+                </span>
+                {isEditMode && editRecord && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-400/30">
+                    Chỉnh sửa · {KIEM_DEM_STAGE_LABELS[stage]}
+                  </span>
+                )}
               </div>
               <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                 <span className="font-mono font-bold text-slate-700 dark:text-slate-200">
@@ -472,7 +584,26 @@ export function NhanHangGiaCongModal({
         }
       >
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-5">
-          {qrPrefill && (
+          {isEditMode && editRecord && (
+            <div className="rounded-2xl border border-indigo-300 dark:border-indigo-500/35 bg-indigo-50/90 dark:bg-indigo-950/30 p-3.5 flex items-start gap-2.5">
+              <PackageCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <div className="min-w-0 text-xs leading-relaxed">
+                <div className="font-extrabold text-indigo-900 dark:text-indigo-200 flex flex-wrap items-center gap-2">
+                  <span>Đang chỉnh sửa số lượng kiểm đếm thực tế cho biên bản {editRecord.id}</span>
+                  {isRecordPendingRecount(editRecord) && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10.5px] font-bold">
+                      Trước đó tạm nhận đủ để kiểm lại
+                    </span>
+                  )}
+                </div>
+                <div className="text-indigo-800 dark:text-indigo-300 mt-0.5">
+                  Chỉnh lại đúng số <strong>Đạt / Lỗi</strong> ở từng size bên dưới, thêm ảnh hàng lỗi (nếu có) và bấm lưu — chữ ký 2 bên ban đầu được giữ nguyên.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!isEditMode && qrPrefill && (
             <div className="rounded-2xl border border-emerald-300 dark:border-emerald-500/35 bg-emerald-50/90 dark:bg-emerald-950/30 p-3.5 flex items-start gap-2.5">
               <QrCode className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <div className="min-w-0 text-xs leading-relaxed">
@@ -505,10 +636,10 @@ export function NhanHangGiaCongModal({
                   <button
                     key={key}
                     type="button"
-                    disabled={!st.apDung}
+                    disabled={!st.apDung || (isEditMode && !isSelected)}
                     onClick={() => handleStageSwitch(key)}
                     className={`text-left p-2.5 sm:p-3 rounded-xl border transition-all ${
-                      !st.apDung
+                      !st.apDung || (isEditMode && !isSelected)
                         ? "opacity-45 cursor-not-allowed bg-slate-100/70 dark:bg-white/[0.02] border-slate-200 dark:border-white/5"
                         : isSelected
                           ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 shadow-sm ring-1 ring-emerald-500/40"
@@ -551,15 +682,19 @@ export function NhanHangGiaCongModal({
                 </div>
               </div>
               <div className="rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 px-3 py-2">
-                <div className="text-[10.5px] font-bold uppercase text-slate-400">Đã đạt trước</div>
+                <div className="text-[10.5px] font-bold uppercase text-slate-400">
+                  {isEditMode ? "Đợt khác đã đạt" : "Đã đạt trước"}
+                </div>
                 <div className="text-sm font-black text-emerald-600 dark:text-emerald-400 mt-0.5 tabular-nums">
-                  {stageSummary.tongDat.toLocaleString("vi-VN")} SP
+                  {alreadyDatOtherBatches.toLocaleString("vi-VN")} SP
                 </div>
               </div>
               <div className="rounded-xl bg-white dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 px-3 py-2">
-                <div className="text-[10.5px] font-bold uppercase text-slate-400">Còn thiếu</div>
-                <div className={`text-sm font-black mt-0.5 tabular-nums ${stageSummary.conThieu > 0 ? "text-amber-600" : "text-emerald-600"}`}>
-                  {stageSummary.conThieu.toLocaleString("vi-VN")} SP
+                <div className="text-[10.5px] font-bold uppercase text-slate-400">
+                  {isEditMode ? "Cần đạt đợt này" : "Còn thiếu"}
+                </div>
+                <div className={`text-sm font-black mt-0.5 tabular-nums ${remainingNeedBeforeBatch > 0 ? "text-amber-600" : "text-emerald-600"}`}>
+                  {remainingNeedBeforeBatch.toLocaleString("vi-VN")} SP
                 </div>
               </div>
               <div className="col-span-2 lg:col-span-1">
@@ -592,6 +727,42 @@ export function NhanHangGiaCongModal({
 
           {/* KHỐI 2: KIỂM ĐẾM CHI TIẾT THEO MÀU SẮC & SIZE ÁO */}
           <section className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.02] p-3.5 sm:p-4 space-y-3.5">
+            {/* Chọn nhanh trạng thái kiểm đếm của phiếu này */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingRecount(true)}
+                className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                  pendingRecount
+                    ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/15 ring-1 ring-indigo-500/40"
+                    : "border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] hover:border-indigo-300"
+                }`}
+              >
+                <div className="text-xs font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5">
+                  <span>⏳ Tạm nhận đủ hàng tới kho (Kiểm đếm lại sau)</span>
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                  Xác nhận hàng đã giao đến công ty đủ SL; sau khi khui kiểm từng cái sẽ vào <strong>Chỉnh sửa</strong> để nhập số Đạt/Lỗi thực tế.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingRecount(false)}
+                className={`text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer ${
+                  !pendingRecount
+                    ? "border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 ring-1 ring-emerald-500/40"
+                    : "border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] hover:border-emerald-300"
+                }`}
+              >
+                <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                  <span>✅ Đã kiểm đếm xong số lượng thực tế</span>
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                  Chốt số lượng Đạt / Lỗi / Thiếu chính xác theo từng màu &amp; từng size sau khi đã đếm kỹ.
+                </div>
+              </button>
+            </div>
+
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-extrabold uppercase tracking-wide text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
@@ -609,7 +780,7 @@ export function NhanHangGiaCongModal({
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-2xs cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  Điền đủ ({stageSummary.conThieu > 0 ? stageSummary.conThieu : stageSummary.slCanGiao})
+                  Điền đủ ({remainingNeedBeforeBatch > 0 ? remainingNeedBeforeBatch : stageSummary.slCanGiao})
                 </button>
                 <button
                   type="button"
@@ -1008,7 +1179,11 @@ export function NhanHangGiaCongModal({
                 ) : (
                   <>
                     <CheckCircle2 className="w-4 h-4" />
-                    Lưu Biên Bản Nhận Hàng
+                    {isEditMode
+                      ? "Lưu Kết Quả Sau Kiểm Đếm"
+                      : pendingRecount
+                        ? "Xác Nhận Hàng Đã Tới (Chờ Kiểm Lại)"
+                        : "Lưu Biên Bản Nhận Hàng"}
                   </>
                 )}
               </button>

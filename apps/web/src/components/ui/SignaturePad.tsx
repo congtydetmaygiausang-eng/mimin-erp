@@ -59,6 +59,9 @@ export function SignaturePad({
     }
 
     const img = new Image();
+    if (/^https?:\/\//i.test(value)) {
+      img.crossOrigin = "anonymous";
+    }
     img.onload = () => {
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
