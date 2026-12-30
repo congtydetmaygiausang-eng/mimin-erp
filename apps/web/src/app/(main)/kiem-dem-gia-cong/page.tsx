@@ -186,34 +186,49 @@ function StageCell({
       workflowStatus === "dang_lam" ||
       (workflowReportedQty || 0) > 0);
 
+  const isUnassignedWorkshop =
+    !stage.tenXuong || stage.tenXuong.toLowerCase().includes("chưa gán");
+
   return (
     <div
-      className={`rounded-xl border p-2.5 space-y-1.5 min-w-[178px] transition-all ${
+      className={`rounded-xl border p-2.5 space-y-2 min-w-[195px] transition-all ${
         highlighted
           ? "border-teal-400 bg-teal-50/40 dark:bg-teal-950/20 ring-1 ring-teal-300/60"
           : "border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.02]"
       }`}
     >
-      <div className="flex items-start justify-between gap-1.5">
+      {/* Dòng 1: Tên đầy đủ Xưởng / Người gia công phụ trách (không cắt chữ) */}
+      <div className="flex items-start gap-1.5 min-h-[30px]">
+        <Factory
+          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+            isUnassignedWorkshop ? "text-amber-500" : "text-teal-600 dark:text-teal-400"
+          }`}
+        />
         <span
-          className="text-[11px] font-bold text-slate-800 dark:text-slate-200 truncate max-w-[115px]"
-          title={stage.tenXuong}
+          className={`text-[11.5px] font-extrabold leading-snug break-words ${
+            isUnassignedWorkshop
+              ? "text-amber-700 dark:text-amber-300 italic"
+              : "text-slate-900 dark:text-white"
+          }`}
         >
           {stage.tenXuong}
         </span>
-        {badge}
       </div>
 
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
-          {stage.tongDat.toLocaleString("vi-VN")}/
-          {stage.slCanGiao.toLocaleString("vi-VN")}
-        </span>
-        {stage.tongLoi > 0 && (
-          <span className="text-rose-600 dark:text-rose-400 font-bold tabular-nums">
-            Lỗi: {stage.tongLoi}
+      {/* Dòng 2: Số lượng Đạt/Cần giao + Badge trạng thái */}
+      <div className="flex items-center justify-between gap-1.5 text-[11px]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono font-extrabold text-slate-900 dark:text-white tabular-nums">
+            {stage.tongDat.toLocaleString("vi-VN")}/
+            {stage.slCanGiao.toLocaleString("vi-VN")}
           </span>
-        )}
+          {stage.tongLoi > 0 && (
+            <span className="text-rose-600 dark:text-rose-400 font-bold tabular-nums">
+              · Lỗi {stage.tongLoi}
+            </span>
+          )}
+        </div>
+        {badge}
       </div>
 
       <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
@@ -1184,14 +1199,14 @@ export default function KiemDemGiaCongPage() {
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 dark:bg-white/[0.04] text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-white/10">
                     <tr>
-                      <th className="px-3 py-3 text-center w-10">#</th>
-                      <th className="px-3 py-3 text-left min-w-[290px]">Hình ảnh · Mã SP · Lệnh Cắt · Màu sắc</th>
-                      <th className="px-3 py-3 text-left min-w-[130px]">SL Cần Giao</th>
-                      <th className="px-3 py-3 text-left">Gia Công May Áo</th>
-                      <th className="px-3 py-3 text-left">Gia Công May Quần</th>
-                      <th className="px-3 py-3 text-left">Gia Công In / Thêu</th>
-                      <th className="px-3 py-3 text-left min-w-[150px]">Đối Soát Cuối</th>
-                      <th className="px-3 py-3 text-right min-w-[150px]">Thao Tác</th>
+                      <th className="px-3 py-3 text-center w-9">#</th>
+                      <th className="px-3 py-3 text-left min-w-[330px]">Hình ảnh · Mã SP · Lệnh Cắt · Màu sắc</th>
+                      <th className="px-2.5 py-3 text-left min-w-[115px]">SL Cần Giao</th>
+                      <th className="px-2.5 py-3 text-left min-w-[205px]">Gia Công May Áo</th>
+                      <th className="px-2.5 py-3 text-left min-w-[205px]">Gia Công May Quần</th>
+                      <th className="px-2.5 py-3 text-left min-w-[205px]">Gia Công In / Thêu</th>
+                      <th className="px-2.5 py-3 text-left min-w-[128px]">Đối Soát Cuối</th>
+                      <th className="px-3 py-3 text-right min-w-[140px]">Thao Tác</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-white/5">
@@ -1220,135 +1235,146 @@ export default function KiemDemGiaCongPage() {
                           </td>
 
                           <td className="px-3 py-3.5">
-                            <div className="flex items-start gap-3">
-                              {/* Ảnh sản phẩm phóng to được + nhãn Mã SP */}
-                              <div
-                                onClick={() =>
-                                  mainImg &&
-                                  setZoomImg({
-                                    url: mainImg,
-                                    alt: `[${spCode}] ${order.tenSP}`,
-                                    badge: isChuyenNhiet ? undefined : spCode,
-                                  })
-                                }
-                                style={{ width: "56px", height: "68px", minWidth: "56px" }}
-                                className="rounded-xl bg-slate-100 border border-slate-200 dark:border-white/15 overflow-hidden shrink-0 cursor-zoom-in relative group shadow-2xs"
-                                title="Bấm để phóng to ảnh mẫu kiểm hàng"
-                              >
-                                {mainImg ? (
-                                  <>
-                                    <img
-                                      src={mainImg}
-                                      alt={spCode}
-                                      className="w-full h-full object-cover object-top"
-                                    />
-                                    {spCode && !isChuyenNhiet && (
-                                      <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 py-0.5 px-1 text-center border-t border-amber-400/40">
-                                        <span className="font-mono font-black text-[9px] text-amber-300 block truncate leading-tight">
-                                          {spCode}
-                                        </span>
-                                      </div>
-                                    )}
-                                    <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
-                                      <Maximize2 className="w-3.5 h-3.5" />
-                                    </div>
-                                  </>
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-slate-400">
-                                    {spCode.slice(0, 5)}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="min-w-0 flex-1 space-y-1.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="font-mono font-black text-xs text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
-                                    {order.lenhCatId}
-                                  </span>
-                                  <span className="font-mono font-black text-xs text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200">
-                                    {spCode}
-                                  </span>
-                                  <span
-                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${loaiInfo.style}`}
-                                  >
-                                    {loaiInfo.label}
-                                  </span>
-                                  <BrandLogoBadge thuongHieu={order.lenhCat.thuongHieu} size="xs" />
-                                </div>
-
+                            <div className="space-y-2.5">
+                              {/* Tầng 1: Ảnh mẫu bên trái + Mã SP · Lệnh Cắt · Tên SP · Hạn giao bên phải */}
+                              <div className="flex items-start gap-3">
                                 <div
-                                  className="text-xs font-bold text-slate-800 dark:text-white line-clamp-1"
-                                  title={order.tenSP}
+                                  onClick={() =>
+                                    mainImg &&
+                                    setZoomImg({
+                                      url: mainImg,
+                                      alt: `[${spCode}] ${order.tenSP}`,
+                                      badge: isChuyenNhiet ? undefined : spCode,
+                                    })
+                                  }
+                                  style={{ width: "62px", height: "74px", minWidth: "62px" }}
+                                  className="rounded-xl bg-slate-100 border border-slate-200 dark:border-white/15 overflow-hidden shrink-0 cursor-zoom-in relative group shadow-2xs"
+                                  title="Bấm để phóng to ảnh mẫu kiểm hàng"
                                 >
-                                  {order.tenSP}
+                                  {mainImg ? (
+                                    <>
+                                      <img
+                                        src={mainImg}
+                                        alt={spCode}
+                                        className="w-full h-full object-cover object-top"
+                                      />
+                                      {spCode && !isChuyenNhiet && (
+                                        <div className="absolute bottom-0 inset-x-0 bg-slate-950/85 py-0.5 px-1 text-center border-t border-amber-400/40">
+                                          <span className="font-mono font-black text-[9px] text-amber-300 block truncate leading-tight">
+                                            {spCode}
+                                          </span>
+                                        </div>
+                                      )}
+                                      <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+                                        <Maximize2 className="w-3.5 h-3.5" />
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <div className="w-full h-full flex items-center justify-center text-[10px] font-bold text-slate-400">
+                                      {spCode.slice(0, 5)}
+                                    </div>
+                                  )}
                                 </div>
 
-                                {order.hanHoanThanh && (
-                                  <div
-                                    className={`text-[11px] flex items-center gap-1 font-semibold ${
-                                      isOverdue ? "text-rose-600" : "text-slate-500"
-                                    }`}
-                                  >
-                                    <Calendar className="w-3 h-3 shrink-0" />
-                                    <span>Hạn: <DateDisplay value={order.hanHoanThanh} format="dd/MM/yyyy" /></span>
-                                    {isOverdue && (
-                                      <span className="text-[9px] px-1 py-0.2 rounded bg-rose-50 border border-rose-200 font-black">
-                                        Trễ
-                                      </span>
-                                    )}
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  {/* Dòng 1: Mã SP nổi bật + Mã Lệnh Cắt */}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="font-mono font-black text-xs text-indigo-800 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-500/15 px-2 py-0.5 rounded-md border border-indigo-200 dark:border-indigo-500/30">
+                                      {spCode}
+                                    </span>
+                                    <span className="font-mono font-bold text-[11px] text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-500/15 px-2 py-0.5 rounded-md border border-teal-200 dark:border-teal-500/30">
+                                      {order.lenhCatId}
+                                    </span>
                                   </div>
-                                )}
 
-                                {/* Danh sách màu sắc + SL từng màu */}
-                                {colors.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                    {colors.slice(0, 4).map((m, mi) => {
-                                      const colorImg =
-                                        m.img && !m.img.includes("/phieu-cat/")
-                                          ? m.img
-                                          : mainImg || "";
-                                      const qty = Number(m.slThucTe || m.slDuKien || 0);
-                                      return (
-                                        <button
-                                          key={mi}
-                                          type="button"
-                                          onClick={() =>
-                                            colorImg &&
-                                            setZoomImg({
-                                              url: colorImg,
-                                              alt: `${spCode} · Màu ${m.ten || `#${mi + 1}`}`,
-                                              badge: m.ten || undefined,
-                                            })
-                                          }
-                                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-200 bg-slate-50 hover:border-teal-400 text-[10px] font-semibold text-slate-700 cursor-pointer"
-                                          title={`${m.ten || `Màu ${mi + 1}`} · ${qty.toLocaleString("vi-VN")} SP (bấm xem ảnh màu)`}
-                                        >
-                                          {colorImg && (
-                                            <img
-                                              src={colorImg}
-                                              alt={m.ten}
-                                              className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
-                                            />
-                                          )}
-                                          <span className="max-w-[70px] truncate">
-                                            {m.ten || `Màu ${mi + 1}`}
+                                  {/* Dòng 2: Tên sản phẩm */}
+                                  <div
+                                    className="text-[12.5px] font-extrabold text-slate-900 dark:text-white leading-snug line-clamp-1"
+                                    title={order.tenSP}
+                                  >
+                                    {order.tenSP}
+                                  </div>
+
+                                  {/* Dòng 3: Loại SP + Thương hiệu + Hạn hoàn thành */}
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span
+                                      className={`text-[10px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${loaiInfo.style}`}
+                                    >
+                                      {loaiInfo.label}
+                                    </span>
+                                    <BrandLogoBadge thuongHieu={order.lenhCat.thuongHieu} size="xs" />
+                                    {order.hanHoanThanh && (
+                                      <span
+                                        className={`text-[10.5px] inline-flex items-center gap-1 font-semibold ml-0.5 ${
+                                          isOverdue ? "text-rose-600" : "text-slate-500 dark:text-slate-400"
+                                        }`}
+                                      >
+                                        <Calendar className="w-3 h-3 shrink-0" />
+                                        <DateDisplay value={order.hanHoanThanh} format="dd/MM/yyyy" />
+                                        {isOverdue && (
+                                          <span className="text-[9px] px-1 rounded bg-rose-50 border border-rose-200 font-black">
+                                            Trễ
                                           </span>
-                                          {qty > 0 && (
-                                            <span className="font-mono font-bold text-teal-700">
-                                              {qty}
-                                            </span>
-                                          )}
-                                        </button>
-                                      );
-                                    })}
-                                    {colors.length > 4 && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
-                                        +{colors.length - 4} màu
+                                        )}
                                       </span>
                                     )}
                                   </div>
-                                )}
+                                </div>
                               </div>
+
+                              {/* Tầng 2: Dải Màu sắc & SL từng màu trải rộng toàn ô */}
+                              {colors.length > 0 && (
+                                <div className="pt-2 border-t border-slate-100 dark:border-white/10 flex flex-wrap items-center gap-1.5">
+                                  {colors.slice(0, 6).map((m, mi) => {
+                                    const colorImg =
+                                      m.img && !m.img.includes("/phieu-cat/")
+                                        ? m.img
+                                        : mainImg || "";
+                                    const qty = Number(m.slThucTe || m.slDuKien || 0);
+                                    return (
+                                      <button
+                                        key={mi}
+                                        type="button"
+                                        onClick={() =>
+                                          colorImg &&
+                                          setZoomImg({
+                                            url: colorImg,
+                                            alt: `${spCode} · Màu ${m.ten || `#${mi + 1}`}`,
+                                            badge: m.ten || undefined,
+                                          })
+                                        }
+                                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-white/15 bg-slate-50/90 dark:bg-white/[0.04] hover:border-teal-400 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                                        title={`${m.ten || `Màu ${mi + 1}`} · ${qty.toLocaleString("vi-VN")} SP (bấm xem ảnh màu)`}
+                                      >
+                                        {colorImg && (
+                                          <img
+                                            src={colorImg}
+                                            alt={m.ten}
+                                            className="w-3.5 h-3.5 rounded-xs object-cover shrink-0"
+                                          />
+                                        )}
+                                        <span>{m.ten || `Màu ${mi + 1}`}</span>
+                                        {qty > 0 && (
+                                          <span className="font-mono font-extrabold text-teal-700 dark:text-teal-300">
+                                            {qty}
+                                          </span>
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                  {colors.length > 6 && (
+                                    <span
+                                      className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/15"
+                                      title={colors
+                                        .slice(6)
+                                        .map((c) => `${c.ten}: ${Number(c.slThucTe || c.slDuKien || 0)}`)
+                                        .join(", ")}
+                                    >
+                                      +{colors.length - 6} màu
+                                    </span>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </td>
 
@@ -1649,8 +1675,9 @@ export default function KiemDemGiaCongPage() {
                                   {st.tongDat}/{st.slCanGiao}
                                 </span>
                               </div>
-                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                {st.tenXuong}
+                              <div className="flex items-start gap-1.5 text-[11.5px] font-semibold text-slate-700 dark:text-slate-200 leading-snug break-words">
+                                <Factory className="w-3.5 h-3.5 shrink-0 mt-0.5 text-teal-600" />
+                                <span>{st.tenXuong}</span>
                               </div>
                               <div className="flex items-center justify-between gap-2 pt-0.5">
                                 <span
