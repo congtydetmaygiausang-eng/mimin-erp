@@ -501,33 +501,36 @@ test("reconcileBoAndNutWithKhoVai preserves stock, cleans legacy/deleted #29-#39
   assert.equal(result.skusToDeleteRemote.includes("BO-29"), true);
   assert.equal(result.skusToDeleteRemote.includes("PL-099"), true);
 
-  // Missing color VAI-34 added cleanly with BO-34 SKU without duplicating VAI-31 (already PL-100)
+  // Missing color VAI-34 added cleanly with sequential BO-02 SKU without duplicating VAI-31 (already PL-100)
   assert.equal(result.addedBoCount, 1);
   const addedDo112 = result.nextInventory.find((i) => i.mauSac === "ĐỎ 112");
   assert.ok(addedDo112, "Expected missing fabric color ĐỎ 112 to be added to Bo Cổ");
-  assert.equal(addedDo112?.maVT, "BO-34");
+  assert.equal(addedDo112?.maVT, "BO-02");
   assert.equal(addedDo112?.loai, "Bo cổ");
   assert.equal(addedDo112?.tenVT, "Bo Cổ Trơn - ĐỎ 112");
   assert.equal(result.nextInventory.filter((i) => i.mauSac === "XANH LÁ").length, 1);
 });
 
-test("reconcileBoAndNutWithKhoVai keeps strictly active Kho Vai TP collars (incl. BO-20/28/36) and drops obsolete BO-05/07/19..42", () => {
+test("reconcileBoAndNutWithKhoVai renumbers active Kho Vai TP collars sequentially BO-01..BO-N while preserving live stock by color", () => {
   const currentInventory: KhoAccessoryItem[] = [
-    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
-    { maVT: "BO-05", tenVT: "Bo Cổ Trơn - ĐẬU (BEIGE SW7036)", loai: "Bo cổ", mauSac: "ĐẬU (BEIGE SW7036)", dvt: "bộ", donGia: 6000, tonKho: 160, tonToiThieu: 0 },
-    { maVT: "BO-07", tenVT: "Bo Cổ Trơn - BÒ 027", loai: "Bo cổ", mauSac: "BÒ 027", dvt: "bộ", donGia: 6000, tonKho: 500, tonToiThieu: 0 },
+    { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 5000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-05", tenVT: "Bo Cổ Trơn - ĐẬU (BEIGE SW7036)", loai: "Bo cổ", mauSac: "ĐẬU (BEIGE SW7036)", dvt: "bộ", donGia: 5000, tonKho: 160, tonToiThieu: 0 },
+    { maVT: "BO-06", tenVT: "Bo Cổ Trơn - XÁM 005", loai: "Bo cổ", mauSac: "XÁM 005", dvt: "bộ", donGia: 5000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-08", tenVT: "Bo Cổ Trơn - RÊU", loai: "Bo cổ", mauSac: "RÊU", dvt: "bộ", donGia: 5000, tonKho: 926, tonToiThieu: 0 },
     { maVT: "BO-20", tenVT: "Bo Cổ Trơn - XÁM CHÌ 066", loai: "Bo cổ", mauSac: "XÁM CHÌ 066", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
-    { maVT: "BO-24", tenVT: "Bo Cổ Trơn - KEM VÀNG", loai: "Bo cổ", mauSac: "KEM VÀNG", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
-    { maVT: "BO-28", tenVT: "Bo Cổ Trơn - TRẮNG IN", loai: "Bo cổ", mauSac: "TRẮNG IN", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
-    { maVT: "BO-36", tenVT: "Bo Cổ Trơn - XÁM GHI SALE", loai: "Bo cổ", mauSac: "XÁM GHI SALE", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
-    { maVT: "BO-40", tenVT: "Bo Cổ Trơn - KEM VÀM", loai: "Bo cổ", mauSac: "KEM VÀM", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-28", tenVT: "Bo Cổ Trơn - TRẮNG IN", loai: "Bo cổ", mauSac: "TRẮNG IN", dvt: "bộ", donGia: 5000, tonKho: 0, tonToiThieu: 0 },
+    { maVT: "BO-31", tenVT: "Bo Cổ Trơn - XANH LÁ 15", loai: "Bo cổ", mauSac: "XANH LÁ 15", dvt: "bộ", donGia: 5000, tonKho: 92, tonToiThieu: 0 },
+    { maVT: "BO-36", tenVT: "Bo Cổ Trơn - XÁM GHI SALE", loai: "Bo cổ", mauSac: "XÁM GHI SALE", dvt: "bộ", donGia: 5000, tonKho: 0, tonToiThieu: 0 },
     { maVT: "PL-130", tenVT: "Bo sale", loai: "Bo cổ", mauSac: "", dvt: "bộ", donGia: 5000, tonKho: 4910, tonToiThieu: 0 },
   ];
 
   const fabrics = [
     { sku: "VAI-01", ten_vt: "TRẮNG", mau_sac: "TRẮNG" },
+    { sku: "VAI-06", ten_vt: "XÁM 005", mau_sac: "XÁM 005" },
+    { sku: "VAI-08", ten_vt: "RÊU", mau_sac: "RÊU" },
     { sku: "VAI-20", ten_vt: "XÁM CHÌ 066", mau_sac: "XÁM CHÌ 066" },
     { sku: "VAI-28", ten_vt: "Vải TRẮNG 075", mau_sac: "TRẮNG 075" },
+    { sku: "VAI-31", ten_vt: "XANH LÁ 15", mau_sac: "XANH LÁ 15" },
     { sku: "VAI-36", ten_vt: "KEM VÀNG", mau_sac: "KEM VÀNG" },
   ];
 
@@ -538,17 +541,23 @@ test("reconcileBoAndNutWithKhoVai keeps strictly active Kho Vai TP collars (incl
   });
 
   const skus = res.nextInventory.map((i) => i.maVT);
-  assert.deepEqual(skus.filter((s) => s.startsWith("BO-")), ["BO-01", "BO-20", "BO-28", "BO-36"]);
+  assert.deepEqual(skus.filter((s) => s.startsWith("BO-")), ["BO-01", "BO-02", "BO-03", "BO-04", "BO-05", "BO-06", "BO-07"]);
   assert.equal(skus.includes("PL-130"), true);
-  assert.equal(res.skusToDeleteRemote.includes("BO-05"), true);
-  assert.equal(res.skusToDeleteRemote.includes("BO-07"), true);
-  assert.equal(res.skusToDeleteRemote.includes("BO-24"), true);
-  assert.equal(res.skusToDeleteRemote.includes("BO-40"), true);
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-28")?.mauSac, "TRẮNG 075");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-28")?.hinhAnh, "/company/bo-co/bo-01.png");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-36")?.mauSac, "KEM VÀNG");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-36")?.hinhAnh, "/company/bo-co/bo-04.png");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-20")?.hinhAnh, "/company/bo-co/bo-10.png");
+  // RÊU moved from BO-08 -> BO-03 while preserving tonKho=926! XANH LÁ 15 moved BO-31 -> BO-06 preserving tonKho=92!
+  const reu = res.nextInventory.find((i) => i.maVT === "BO-03");
+  assert.equal(reu?.mauSac, "RÊU");
+  assert.equal(reu?.tonKho, 926);
+  const xanhLa = res.nextInventory.find((i) => i.maVT === "BO-06");
+  assert.equal(xanhLa?.mauSac, "XANH LÁ 15");
+  assert.equal(xanhLa?.tonKho, 92);
+  assert.equal(xanhLa?.hinhAnh, "/company/bo-co/bo-31.png");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-05")?.mauSac, "TRẮNG 075");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-05")?.hinhAnh, "/company/bo-co/bo-01.png");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-07")?.mauSac, "KEM VÀNG");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-07")?.hinhAnh, "/company/bo-co/bo-04.png");
+  assert.equal(res.skusToDeleteRemote.includes("BO-08"), true);
+  assert.equal(res.skusToDeleteRemote.includes("BO-20"), true);
+  assert.equal(res.skusToDeleteRemote.includes("BO-31"), true);
 });
 
 test("legacy PL-001..PL-039 old BO items (#29-#67) are purged while synced BO-31+ & custom PL items survive F5", () => {

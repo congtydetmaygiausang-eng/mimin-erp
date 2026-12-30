@@ -881,20 +881,29 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
     if (upper) knownSkus.add(upper);
   }
 
-  const nextSyncedBoSku = (fabricSku: string): string => {
-    const match = (fabricSku || "").trim().toUpperCase().match(/^VAI-(\d+)$/);
-    if (match) {
-      const candidate = `BO-${String(Number(match[1])).padStart(2, "0")}`;
-      if (!deletedSet.has(candidate)) {
-        return candidate;
+  const nextSequentialBoSku = (() => {
+    let seq = 1;
+    return (): string => {
+      while (deletedSet.has(`BO-${String(seq).padStart(2, "0")}`)) {
+        seq += 1;
       }
-    }
-    let seq = 29;
-    while (knownSkus.has(`BO-${String(seq).padStart(2, "0")}`)) {
+      const sku = `BO-${String(seq).padStart(2, "0")}`;
       seq += 1;
+      return sku;
+    };
+  })();
+
+  const existingBoByColor = new Map<string, T>();
+  for (const item of currentInventory) {
+    const sku = (item.maVT || "").trim().toUpperCase();
+    if (!/^BO-\d+$/i.test(sku) || deletedSet.has(sku) || isLegacyReplacedAccessory(item)) continue;
+    const key = normalizeAccessoryColorKey(item.mauSac || item.tenVT);
+    if (!key) continue;
+    const prev = existingBoByColor.get(key);
+    if (!prev || (Number(item.tonKho) || 0) > (Number(prev.tonKho) || 0)) {
+      existingBoByColor.set(key, item);
     }
-    return `BO-${String(seq).padStart(2, "0")}`;
-  };
+  }
 
   const syncedBo: T[] = [];
   const addedBoItems: T[] = [];
@@ -906,28 +915,37 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
   }
 
   if (fabrics.length > 0) {
-    // Nguồn chuẩn tuyệt đối: Chỉ giữ & đồng bộ đúng các mã Bo cổ khớp với Kho Vải Thành Phẩm hiện có.
+    // Nguồn chuẩn tuyệt đối: Chỉ giữ & đánh số tuần tự BO-01..BO-NN theo đúng danh sách Kho Vải Thành Phẩm hiện có.
+    const sortedFabrics = [...fabrics].sort((a, b) =>
+      String(a.sku || "").localeCompare(String(b.sku || ""), undefined, { numeric: true })
+    );
     const coveredBoColors = new Set<string>();
 
-    for (const fabric of fabrics) {
+    for (const fabric of sortedFabrics) {
       const colorName = resolveFabricSyncColorName(fabric);
       const colorKey = normalizeAccessoryColorKey(colorName);
       if (!colorKey || coveredBoColors.has(colorKey)) continue;
 
-      const canonicalSku = nextSyncedBoSku(fabric.sku);
-      const existingByCanonical = existingBySku.get(canonicalSku);
-      // Nếu màu này đã có mã PL-* riêng trong kho và chưa có mã BO-XX tương ứng thì không tạo trùng
-      if (!existingByCanonical && customBoColors.has(colorKey)) {
+      const byColor = existingBoByColor.get(colorKey);
+      // Nếu màu này đã có mã PL-* riêng trong kho và chưa có mã BO-XX cùng màu thì không tạo trùng
+      if (!byColor && customBoColors.has(colorKey)) {
         coveredBoColors.add(colorKey);
         continue;
       }
 
+      const canonicalSku = nextSequentialBoSku();
       coveredBoColors.add(colorKey);
       claimedBoSkus.add(canonicalSku);
       knownSkus.add(canonicalSku);
 
       const fallback = standardBySku.get(canonicalSku);
-      const existing = existingByCanonical;
+      const candidateBySku = existingBySku.get(canonicalSku);
+      const sameColorBySku =
+        candidateBySku && normalizeAccessoryColorKey(candidateBySku.mauSac || candidateBySku.tenVT) === colorKey
+          ? candidateBySku
+          : undefined;
+      // Luôn ưu tiên bản ghi cùng màu (hoặc cùng mã nếu màu khớp) để bảo toàn tồn kho & đơn giá khi đánh số lại BO-01..BO-27
+      const existing = byColor || sameColorBySku;
       const fabricImg =
         fabric.hinh_anh || parseAccessoryNote(fabric.ghi_chu).imageUrl || "";
       const catalogBoImg = resolveBoCoCatalogImage({
@@ -964,7 +982,7 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
         ghiChu: `Đồng bộ từ vải ${fabric.sku} (${colorName})`,
       } as T;
 
-      if (existing) {
+      if (candidateBySku) {
         updatedCount += 1;
         syncedBo.push(builtItem);
       } else {
@@ -972,7 +990,7 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
       }
     }
 
-    // Mọi mã BO-\d+ không thuộc danh sách Kho Vải Thành Phẩm (VD: BO-05, BO-07, BO-19, BO-29..42 thừa/trùng) bị dọn sạch
+    // Mọi mã BO-\d+ thừa/trùng/vượt ngoài dãy BO-01..BO-NN bị dọn sạch
     for (const item of currentInventory) {
       const upper = (item.maVT || "").trim().toUpperCase();
       if (/^BO-\d+$/i.test(upper) && !claimedBoSkus.has(upper)) {
@@ -1081,17 +1099,20 @@ export function reconcileBoAndNutWithKhoVai<T extends KhoAccessoryItem>(params: 
     }
   }
 
+  const sortedSyncedAndAddedBo = [...syncedBo, ...addedBoItems].sort((a, b) =>
+    a.maVT.localeCompare(b.maVT, undefined, { numeric: true })
+  );
+
   const effectiveStandardCatalog =
     fabrics.length > 0
       ? [
           ...standardCatalog.filter((item) => !/^BO-\d+$/i.test((item.maVT || "").trim())),
-          ...syncedBo,
-          ...addedBoItems,
+          ...sortedSyncedAndAddedBo,
         ]
       : standardCatalog;
 
   const combined = mergeAccessoryInventory(
-    [...syncedBo, ...syncedNut, ...preservedOthers, ...addedBoItems],
+    [...sortedSyncedAndAddedBo, ...syncedNut, ...preservedOthers],
     effectiveStandardCatalog,
     mergeExcludedSkus
   );
