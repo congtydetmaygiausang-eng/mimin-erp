@@ -116,6 +116,14 @@ test("resolveMauCongDoanIdForLoaiSP & buildDefaultGiaCongForModal map and clone 
   assert.equal(resolveMauCongDoanIdForLoaiSP("AoPolo"), "MCD-AO-TRU");
   assert.equal(resolveMauCongDoanIdForLoaiSP("BoCoTron"), "MCD-BO-TRON");
   assert.equal(resolveMauCongDoanIdForLoaiSP("BoTru"), "MCD-BO-TRU");
+  assert.equal(resolveMauCongDoanIdForLoaiSP("Quan"), "MCD-QUAN");
+
+  const quanStages = buildDefaultGiaCongForModal("Quan");
+  assert.deepEqual(
+    quanStages.map((s) => s.id),
+    ["cat", "in_theu", "may_quan", "qc", "ui", "dong_goi", "nhap_kho"]
+  );
+  assert.equal(quanStages.some((s) => s.id === "may_ao"), false);
 
   const cloned = buildDefaultGiaCongForModal("BoCoTron");
   cloned[0].donGia = 99999;
@@ -193,6 +201,13 @@ test("resolveMauCongDoanForLoaiSP matches AoTru from dsMauCongDoan verbatim with
     { id: "cd_custom_aotru", ten: "Áo trụ", giaCong: configuredAoTru },
   ];
   assert.equal(resolveMauCongDoanForLoaiSP(byNameOnly, "AoPolo")?.id, "cd_custom_aotru");
+
+  // Quan resolves cleanly to MCD-QUAN (May quần, no May áo) without polluting STANDARD_MAU_CONG_DOAN
+  const resolvedQuan = resolveMauCongDoanForLoaiSP(customList, "Quan");
+  assert.ok(resolvedQuan);
+  assert.equal(resolvedQuan!.id, "MCD-QUAN");
+  assert.equal(resolvedQuan!.giaCong.some((s) => s.id === "may_quan"), true);
+  assert.equal(resolvedQuan!.giaCong.some((s) => s.id === "may_ao"), false);
 
   // PhuKien does not force BoTru or AoTru template
   assert.equal(resolveMauCongDoanForLoaiSP(customList, "PhuKien"), null);

@@ -3117,7 +3117,8 @@ export function LenhCatListView({
 
                                 {onGiaCongClick && (() => {
                                   const isBo = (lc.loaiSP || "").toLowerCase().includes("bo");
-                                  const isAo = (lc.loaiSP || "").toLowerCase().includes("ao") || isBo || !lc.loaiSP;
+                                  const isQuanOnly = lc.loaiSP === "Quan" || ((lc.loaiSP || "").toLowerCase().includes("quan") && !isBo);
+                                  const isAo = !isQuanOnly && ((lc.loaiSP || "").toLowerCase().includes("ao") || isBo || !lc.loaiSP);
                                   return (
                                     <div className="flex items-center gap-2">
                                       {isAo && (
@@ -3128,7 +3129,7 @@ export function LenhCatListView({
                                           Gia công áo
                                         </button>
                                       )}
-                                      {isBo && (
+                                      {(isBo || isQuanOnly) && (
                                         <button
                                           onClick={() => onGiaCongClick(lc, "quan")}
                                           className="px-3 py-1.5 rounded-md bg-indigo-50 text-indigo-700 hover:bg-indigo-100 font-bold text-xs border border-indigo-200 transition-colors"

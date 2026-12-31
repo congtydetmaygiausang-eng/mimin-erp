@@ -136,16 +136,30 @@ export function cloneMauCongDoanItem<T extends StandardMauCongDoanItem>(template
   };
 }
 
+export const DEFAULT_QUAN_GIA_CONG: StandardCongDoanItem[] = [
+  { id: "cat", loaiNguoi: "noi_bo", tenCongDoan: "Cắt quần", nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", donGia: 1200, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra", catChiTiet: { nhanLieu: "cho_lam", traiVai: "cho_lam", catHang: "cho_lam", epNhan: "cho_lam", epKeo: "khong_can" } },
+  { id: "in_theu", loaiNguoi: "xuong_ngoai", tenCongDoan: "In/Thêu", nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", donGia: 1500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+  { id: "may_quan", loaiNguoi: "xuong_ngoai", tenCongDoan: "May quần", nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", donGia: 9500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+  { id: "qc", loaiNguoi: "noi_bo", tenCongDoan: "QC (Kiểm hàng)", nguoiMa: "TO_QC", nguoiTen: "Tổ QC", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+  { id: "ui", loaiNguoi: "noi_bo", tenCongDoan: "Ủi", nguoiMa: "TO_UI", nguoiTen: "Tổ Ủi", donGia: 900, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+  { id: "dong_goi", loaiNguoi: "noi_bo", tenCongDoan: "Đóng gói", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", donGia: 700, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+  { id: "nhap_kho", loaiNguoi: "noi_bo", tenCongDoan: "Nhập kho", nguoiMa: "KHO_THANH_PHAM", nguoiTen: "Kho thành phẩm", donGia: 500, soLuong: 0, thanhTien: 0, daThanhToan: 0, conLai: 0, trangThaiTT: "chua_tra" },
+];
+
 export function resolveMauCongDoanIdForLoaiSP(loaiSP?: string): string {
   const normalized = String(loaiSP || "").trim();
   if (normalized === "AoCoTron") return "MCD-AO-TRON";
   if (normalized === "AoTru" || normalized === "AoPolo") return "MCD-AO-TRU";
   if (normalized === "BoCoTron") return "MCD-BO-TRON";
+  if (normalized === "Quan") return "MCD-QUAN";
   return "MCD-BO-TRU";
 }
 
 export function buildDefaultGiaCongForModal(loaiSP?: string): StandardCongDoanItem[] {
   const targetId = resolveMauCongDoanIdForLoaiSP(loaiSP);
+  if (targetId === "MCD-QUAN") {
+    return cloneGiaCongStages(DEFAULT_QUAN_GIA_CONG);
+  }
   const found = STANDARD_MAU_CONG_DOAN.find((item) => item.id === targetId) || STANDARD_MAU_CONG_DOAN[3];
   return cloneGiaCongStages(found.giaCong);
 }
@@ -449,6 +463,7 @@ const LOAI_SP_TEMPLATE_SPEC: Record<string, { id: string; aliases: readonly stri
   AoPolo: { id: "MCD-AO-TRU", aliases: ["ao tru", "ao polo"] },
   BoCoTron: { id: "MCD-BO-TRON", aliases: ["bo tron", "bo co tron"] },
   BoTru: { id: "MCD-BO-TRU", aliases: ["bo tru", "bo co tru"] },
+  Quan: { id: "MCD-QUAN", aliases: ["quan", "may quan"] },
 };
 
 /**
@@ -462,7 +477,7 @@ export function resolveMauCongDoanForLoaiSP<T extends StandardMauCongDoanItem>(
 ): { id: string; template: T; giaCong: StandardCongDoanItem[] } | null {
   const key = String(loaiSP || "").trim();
   const spec = LOAI_SP_TEMPLATE_SPEC[key];
-  if (!spec || !Array.isArray(templates) || templates.length === 0) {
+  if (!spec || !Array.isArray(templates)) {
     return null;
   }
 
@@ -482,7 +497,17 @@ export function resolveMauCongDoanForLoaiSP<T extends StandardMauCongDoanItem>(
       return spec.aliases.some((alias) => normalizedName.includes(alias));
     });
 
-  if (!matched) return null;
+  if (!matched) {
+    if (key === "Quan") {
+      const giaCong = cloneGiaCongStages(DEFAULT_QUAN_GIA_CONG);
+      return {
+        id: "MCD-QUAN",
+        template: { id: "MCD-QUAN", ten: "Quần", giaCong } as T,
+        giaCong,
+      };
+    }
+    return null;
+  }
 
   return {
     id: matched.id,

@@ -11,6 +11,7 @@ const LOAI_SP_LABELS_MAP: Record<string, string> = {
   BoTru: "Bộ Trụ",
   BoCoTron: "Bộ Cổ Tròn",
   AoPolo: "Áo Polo",
+  Quan: "Quần",
   PhuKien: "Phụ Kiện",
 };
 
@@ -58,7 +59,8 @@ function normalizeLoaiSP(rawLoai?: string, tenSP = ""): string {
   if (checkStr.includes("áo trụ") || checkStr.includes("ao tru") || checkStr.includes("cổ trụ")) return "AoTru";
   if (checkStr.includes("áo tròn") || checkStr.includes("áo cổ tròn") || checkStr.includes("ao co tron")) return "AoCoTron";
   if (checkStr.includes("bộ tròn") || checkStr.includes("bộ cổ tròn") || checkStr.includes("bo tron")) return "BoCoTron";
-  if (checkStr.includes("phụ kiện") || checkStr.includes("quần")) return "PhuKien";
+  if (checkStr.includes("quần") || checkStr.includes("quan")) return "Quan";
+  if (checkStr.includes("phụ kiện")) return "PhuKien";
   return "BoTru";
 }
 

@@ -407,6 +407,11 @@ function isBoOrder(loaiSP?: string): boolean {
   return s === "botru" || s === "bocotron" || s.includes("bo");
 }
 
+function isQuanOnlyOrder(loaiSP?: string): boolean {
+  const s = normalizeSearchText(loaiSP || "");
+  return s === "quan" || (s.includes("quan") && !isBoOrder(loaiSP));
+}
+
 /** Phân loại 1 công đoạn trên lệnh cắt thành 1 trong 3 nhóm gia công ngoài (hoặc null nếu là nội bộ). */
 export function classifyOutsourceStage(
   cd: CongDoanItem,
@@ -451,6 +456,10 @@ export function classifyOutsourceStage(
     return "may_quan";
   }
 
+  if (isQuanOnlyOrder(loaiSP) && (id === "may" || name === "may")) {
+    return "may_quan";
+  }
+
   if (
     id === "may_ao" ||
     id === "may" ||
@@ -463,7 +472,7 @@ export function classifyOutsourceStage(
   }
 
   if (name.includes("may")) {
-    return name.includes("quan") ? "may_quan" : "may_ao";
+    return name.includes("quan") || isQuanOnlyOrder(loaiSP) ? "may_quan" : "may_ao";
   }
 
   return null;

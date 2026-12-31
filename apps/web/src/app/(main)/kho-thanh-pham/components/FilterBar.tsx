@@ -227,7 +227,8 @@ export function FilterBar({
             <option value="AoPolo">Áo Polo</option>
             <option value="AoTru">Áo Trụ</option>
             <option value="AoCoTron">Áo Cổ Tròn</option>
-            <option value="PhuKien">Quần / Phụ Kiện</option>
+            <option value="Quan">Quần</option>
+            <option value="PhuKien">Phụ Kiện</option>
           </select>
         </div>
 

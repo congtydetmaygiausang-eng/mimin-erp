@@ -75,6 +75,7 @@ import {
   LOAI_SP_LABELS,
   THUONG_HIEU_LABELS,
   CO_CHE_MAN_PJ_LABELS,
+  isQuanOnlyProduct,
   useLenhCat,
   generateLenhCatId,
 } from "@/lib/data/lenh-cat-store";
@@ -499,6 +500,7 @@ export const applyAutoGiaCong = (
 
   const asg = EXCEL_GIA_CONG_MAPPINGS[mappedCode];
   const isBo = (loaiSPKey || "").toLowerCase().includes("bo");
+  const isQuanOnly = isQuanOnlyProduct(loaiSPKey);
   const isTru = (loaiSPKey || "").toLowerCase().includes("tru") || (loaiSPKey || "").toLowerCase().includes("polo");
 
   return stages.map(item => {
@@ -509,29 +511,29 @@ export const applyAutoGiaCong = (
     const cd = (item.tenCongDoan || "").toLowerCase();
 
     if (id === "cat" || cd.includes("cắt")) {
-      return { ...item, nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", loaiNguoi: "noi_bo", donGia: item.donGia || (isBo ? 2300 : 1400) };
+      return { ...item, nguoiMa: "XUONG_NHA", nguoiTen: "Xưởng nhà", loaiNguoi: "noi_bo", donGia: item.donGia || (isBo ? 2300 : isQuanOnly ? 1200 : 1400) };
     }
     if (asg) {
       if (id === "in_theu" || cd.includes("in") || cd.includes("thêu")) {
         return { ...item, nguoiMa: asg.inTheu.ma, nguoiTen: asg.inTheu.ten, loaiNguoi: "xuong_ngoai", donGia: item.donGia || asg.inTheu.gia };
       }
-      if (id === "may_ao" || (cd.includes("may") && (cd.includes("áo") || !isBo))) {
-        return { ...item, nguoiMa: asg.mayAo.ma, nguoiTen: asg.mayAo.ten, loaiNguoi: "xuong_ngoai", donGia: item.donGia || asg.mayAo.gia };
-      }
-      if (id === "may_quan" || (cd.includes("may") && cd.includes("quần"))) {
+      if (id === "may_quan" || (cd.includes("may") && (cd.includes("quần") || isQuanOnly))) {
         return { ...item, nguoiMa: asg.mayQuan.ma, nguoiTen: asg.mayQuan.ten, loaiNguoi: "xuong_ngoai", donGia: item.donGia || asg.mayQuan.gia };
+      }
+      if (id === "may_ao" || (cd.includes("may") && (cd.includes("áo") || (!isBo && !isQuanOnly)))) {
+        return { ...item, nguoiMa: asg.mayAo.ma, nguoiTen: asg.mayAo.ten, loaiNguoi: "xuong_ngoai", donGia: item.donGia || asg.mayAo.gia };
       }
     } else {
       if (id === "in_theu" || cd.includes("in") || cd.includes("thêu")) {
         return { ...item, nguoiMa: "GC-IN-007", nguoiTen: "Xưởng in anh Trung Nha Trang", loaiNguoi: "xuong_ngoai", donGia: item.donGia || 1500 };
       }
-      if (id === "may_ao" || (cd.includes("may") && (cd.includes("áo") || !isBo))) {
+      if (id === "may_quan" || (cd.includes("may") && (cd.includes("quần") || isQuanOnly))) {
+        return { ...item, nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", loaiNguoi: "xuong_ngoai", donGia: item.donGia || 9500 };
+      }
+      if (id === "may_ao" || (cd.includes("may") && (cd.includes("áo") || (!isBo && !isQuanOnly)))) {
         return isTru
           ? { ...item, nguoiMa: "GC-TRU-006", nguoiTen: "Xưởng may trụ cô Cúc", loaiNguoi: "xuong_ngoai", donGia: item.donGia || 15000 }
           : { ...item, nguoiMa: "GC-TRON-001", nguoiTen: "Xưởng may tròn anh Trai", loaiNguoi: "xuong_ngoai", donGia: item.donGia || 13000 };
-      }
-      if (id === "may_quan" || (cd.includes("may") && cd.includes("quần"))) {
-        return { ...item, nguoiMa: "GC-QUAN-001", nguoiTen: "Xưởng may quần chị Dung", loaiNguoi: "xuong_ngoai", donGia: item.donGia || 9500 };
       }
     }
     if (id === "qc" || cd.includes("qc") || cd.includes("kiểm")) {
@@ -773,9 +775,12 @@ const isQuanStage = (tenCongDoan: string) => {
 };
 const getVisibleStages = (stages: PhanCongGiaCong, loaiSP: LoaiSP, congDoanInTheu: string = "") => {
   const isBo = loaiSP?.toLowerCase().includes("bo") || false;
+  const isQuanOnly = isQuanOnlyProduct(loaiSP);
   return stages.filter(stage => {
     if (!congDoanInTheu && isInTheuStage(stage.tenCongDoan)) return false;
-    return isBo || !isQuanStage(stage.tenCongDoan);
+    if (isBo) return true;
+    if (isQuanOnly) return !isMayAoStageEntry(stage);
+    return !isQuanStage(stage.tenCongDoan);
   });
 };
 
@@ -3826,7 +3831,11 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 setShowProductDropdown(false);
                                 setMaSP(sp.id || "");
                                 setTenSP(sp.tenSP || "");
-                                if (sp.loaiSP) setLoaiSP(sp.loaiSP);
+                                if (sp.loaiSP === "PhuKien" && /quần|quan/i.test(`${sp.id || ""} ${sp.tenSP || ""}`)) {
+                                  setLoaiSP("Quan");
+                                } else if (sp.loaiSP) {
+                                  setLoaiSP(sp.loaiSP);
+                                }
                                 if (sp.tiLeSize) {
                                   setTiLeSize(sp.tiLeSize);
                                   let initSizes: string[] = [];
@@ -3934,7 +3943,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       else if (lowerVal.includes("áo tròn") || lowerVal.includes("áo cổ tròn") || lowerVal.includes("cổ tròn")) setLoaiSP("AoCoTron");
                       else if (lowerVal.includes("bộ tròn") || lowerVal.includes("bộ cổ tròn")) setLoaiSP("BoCoTron");
                       else if (lowerVal.includes("bộ trụ") || lowerVal.includes("bo tru")) setLoaiSP("BoTru");
-                      else if (lowerVal.includes("phụ kiện") || lowerVal.includes("quần") || lowerVal.includes("quan")) setLoaiSP("PhuKien");
+                      else if (lowerVal.includes("quần") || lowerVal.includes("quan")) setLoaiSP("Quan");
+                      else if (lowerVal.includes("phụ kiện") || lowerVal.includes("phu kien")) setLoaiSP("PhuKien");
                     }} 
                     placeholder="VD: Áo Polo Cổ Trụ" 
                   />
@@ -4985,7 +4995,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
             {/* THÔNG TIN GIA CÔNG MAY (ÁO / QUẦN) */}
             <div className="flex flex-col md:flex-row gap-4 mb-4">
-              {/* Box Áo */}
+              {/* Box Áo (Ẩn khi Phân loại SP là Quần) */}
+              {!isQuanOnlyProduct(loaiSP) && (
               <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                 <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG ÁO:</span>
                 {(() => {
@@ -5042,9 +5053,10 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                   <span className="text-xs font-bold text-emerald-700">đ</span>
                 </div>
               </div>
+              )}
 
-              {/* Box Quần (Chỉ hiện nếu là hàng Bộ) */}
-              {loaiSP?.toLowerCase().includes("bo") && (
+              {/* Box Quần (Hiện khi là hàng Bộ hoặc Phân loại SP là Quần) */}
+              {(loaiSP?.toLowerCase().includes("bo") || isQuanOnlyProduct(loaiSP)) && (
                 <div className="flex-1 bg-emerald-50/80 border-2 border-emerald-400 p-3 rounded-lg grid grid-cols-1 md:grid-cols-[auto_1fr_auto] items-start md:items-center gap-3 shadow-sm min-w-0">
                   <span className="text-sm font-black text-emerald-800 whitespace-nowrap shrink-0">GIA CÔNG QUẦN:</span>
                   {(() => {
@@ -5108,6 +5120,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
             <div className="grid grid-cols-1 gap-4 md:gap-6 mb-6">
               {dsMau.map((mau, idx) => {
                 const isBo = loaiSP?.toLowerCase().includes("bo");
+                const isQuanOnly = isQuanOnlyProduct(loaiSP);
                 const accent = MAU_CARD_ACCENT[idx % MAU_CARD_ACCENT.length];
                 return (
                 <div key={idx} className={`bg-[#D7ECE7] ${accent.ring} w-full min-w-0 rounded-lg shadow-md p-2 sm:p-3 md:p-5 grid grid-cols-1 md:grid-cols-[280px_minmax(0,1fr)] gap-3 md:gap-5 border border-[#A6CEC3] border-l-4 border-l-[#2B4C3E] focus-within:ring-2 transition-shadow`}>
@@ -5117,7 +5130,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     <div className="flex items-center justify-between gap-2 border-b border-blue-300 pb-1.5">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full ${accent.badge} text-white text-xs font-black shrink-0`}>{idx + 1}</span>
-                        <span className="text-sm font-bold text-blue-800 uppercase tracking-wide truncate">Ảnh màu áo</span>
+                        <span className="text-sm font-bold text-blue-800 uppercase tracking-wide truncate">{isQuanOnly ? "Ảnh màu quần" : "Ảnh màu áo"}</span>
                       </div>
                       <button
                         type="button"
@@ -5209,7 +5222,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                         ) : (
                           <div className="flex flex-col items-center text-center px-3">
                             <Plus className="w-8 h-8 text-[#2B4C3E] opacity-60 group-hover:opacity-100 transition-opacity" />
-                            <span className="text-xs mt-2 text-slate-700 font-bold">Tải ảnh {isBo ? "ÁO" : "màu áo"}</span>
+                            <span className="text-xs mt-2 text-slate-700 font-bold">Tải ảnh {isBo ? "ÁO" : isQuanOnly ? "QUẦN" : "màu áo"}</span>
                             <span className="text-[10px] mt-0.5 text-slate-500">Rê chuột nhấn <kbd className="px-1 py-0.5 bg-slate-100 border border-slate-300 rounded text-[9px] font-bold">Ctrl+V</kbd> từ Zalo</span>
                           </div>
                         )}
@@ -5330,9 +5343,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
                     return (
                       <div className={`flex-1 min-w-0 grid grid-cols-1 ${isBo ? 'md:grid-cols-[minmax(0,380px)_minmax(0,1fr)]' : ''} gap-4 md:gap-5`}>
-                        {/* CỘT 1: Áo và Thông tin dùng chung */}
+                        {/* CỘT 1: Áo / Quần và Thông tin dùng chung */}
                         <div className="flex flex-col gap-2 min-w-0 min-h-[300px] rounded-lg border-2 border-blue-300 bg-white/95 p-2 text-xs shadow-sm [&_input]:py-1 [&_select]:py-1 [&_textarea]:py-1">
-                          <div className="text-[10px] font-black uppercase tracking-wider text-blue-700 border-b border-blue-200 pb-2">Thông tin áo</div>
+                          <div className="text-[10px] font-black uppercase tracking-wider text-blue-700 border-b border-blue-200 pb-2">{isQuanOnly ? "Thông tin quần" : "Thông tin áo"}</div>
                           <div>
                             <label className="text-[10px] font-bold text-slate-500 mb-1 block">Mã SKU Biến Thể</label>
                             <input 
@@ -6305,7 +6318,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                       userEditedPhanCongRef.current = true;
                       setMauCongDoan(nextId);
                       const nextStages = cloneGiaCongStages(
-                        (dsMauCongDoan.find(x => x.id === nextId)?.giaCong || []) as any[]
+                        nextId === "MCD-QUAN" && !dsMauCongDoan.some(x => x.id === "MCD-QUAN")
+                          ? buildDefaultGiaCongForModal("Quan")
+                          : ((dsMauCongDoan.find(x => x.id === nextId)?.giaCong || []) as any[])
                       );
                       const mergedStages =
                         !prevTemplateId && userEditedOutsourceManuallyRef.current
@@ -6319,6 +6334,9 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                     }}
                   >
                     <option value="">-- Chọn mẫu công đoạn --</option>
+                    {!dsMauCongDoan.some(m => m.id === "MCD-QUAN") && (
+                      <option value="MCD-QUAN">Mẫu: Quần</option>
+                    )}
                     {dsMauCongDoan.map(m => <option key={m.id} value={m.id}>Mẫu: {m.ten}</option>)}
                   </select>
 <button
