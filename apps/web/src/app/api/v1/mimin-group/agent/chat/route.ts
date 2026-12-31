@@ -43,6 +43,11 @@ const TOOLS = [
             enum: ["factory", "supplier", "customer"],
             description: "factory = xưởng gia công (may/cắt/in/thêu/giặt/nhuộm/đóng gói); supplier = nhà cung cấp vật tư/nguyên phụ liệu/bao bì; customer = khách hàng/đầu ra sản xuất",
           },
+          role: {
+            type: "string",
+            enum: ["SATELLITE_PROCESSOR", "MATERIAL_SUPPLIER", "PACKAGING_FINISHER", "CUSTOMER"],
+            description: "Vai trò chính xác nếu đã rõ (SATELLITE_PROCESSOR = xưởng gia công, MATERIAL_SUPPLIER = nguồn nguyên phụ liệu, PACKAGING_FINISHER = xưởng ủi/đóng gói/hoàn thiện, CUSTOMER = khách hàng B2B)",
+          },
           specialty: { type: "string", description: "Chuyên môn/năng lực cần tìm, ví dụ: may áo polo, cắt laser, vải cotton, dây kéo" },
           product: { type: "string", description: "Sản phẩm cụ thể nếu người dùng nêu, ví dụ: áo polo" },
           location: { type: "string", description: "Khu vực tìm kiếm, ví dụ: TP.HCM, Quận 12, Bình Dương" },
@@ -222,17 +227,20 @@ export async function POST(req: NextRequest) {
     let activeUrl = deepseekKey ? "https://api.deepseek.com/v1/chat/completions" : "https://api.minimax.io/v1/chat/completions";
     let activeModel = deepseekKey ? "deepseek-chat" : "MiniMax-Text-01";
 
+    const activeRole = typeof body.activeRole === "string" ? body.activeRole.trim() : "";
+    const activeRoleHint = activeRole ? `\n\n[NGỮ CẢNH HIỆN TẠI]: Người dùng đang mở tab vai trò ${activeRole}. Nếu câu hỏi không nêu rõ loại đối tác khác, hãy ưu tiên tìm theo role ${activeRole}.` : "";
+
     const [agentConfig, activeProfiles] = await Promise.all([
       getAgentConfig(auth.client),
       listActiveProfiles(auth.client),
     ]);
-    const systemPrompt = `${BASE_SYSTEM_PROMPT}${agentConfigToPromptContext(agentConfig)}${profilesToPromptContext(activeProfiles)}`;
+    const systemPrompt = `${BASE_SYSTEM_PROMPT}${activeRoleHint}${agentConfigToPromptContext(agentConfig)}${profilesToPromptContext(activeProfiles)}`;
 
     const baseBody = {
       model: activeModel,
       messages: [{ role: "system", content: systemPrompt }, ...history],
       temperature: 0.3,
-      max_tokens: 1024,
+      max_tokens: 1500,
       tools: TOOLS,
       tool_choice: "auto",
     };

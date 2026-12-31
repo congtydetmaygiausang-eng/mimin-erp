@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildAgentChatMessages } from "./agent-chat-contract";
+import { buildAgentChatMessages, safeParseStreamedJson } from "./agent-chat-contract";
 
 test("agent chat request includes the current user message", () => {
   assert.deepEqual(buildAgentChatMessages([], "  Tìm nhà cung cấp vải cotton  "), [
@@ -23,4 +23,12 @@ test("agent chat request keeps only bounded history before the current message",
 
 test("agent chat request rejects an empty current message", () => {
   assert.deepEqual(buildAgentChatMessages([], "   "), []);
+});
+
+test("safeParseStreamedJson handles keepalive leading spaces and valid payloads", () => {
+  const padded = "     \n  {\"message\":{\"role\":\"assistant\",\"content\":\"OK\"}}\n  ";
+  const parsed = safeParseStreamedJson<{ message?: { content?: string } }>(padded);
+  assert.equal(parsed?.message?.content, "OK");
+  assert.equal(safeParseStreamedJson("   "), null);
+  assert.equal(safeParseStreamedJson("not json at all"), null);
 });
