@@ -7,10 +7,8 @@ export interface TokenStatus {
   message: string;
 }
 
-export async function checkAllTokens(): Promise<string> {
-  const results: TokenStatus[] = [];
-
-  const checks = [
+export async function collectAllTokenStatuses(): Promise<TokenStatus[]> {
+  return Promise.all([
     checkDeepSeek(),
     checkMiniMax(),
     checkOpenAI(),
@@ -19,11 +17,12 @@ export async function checkAllTokens(): Promise<string> {
     checkJina(),
     checkBrave(),
     checkSerper(),
-    checkGoogleMaps()
-  ];
+    checkGoogleMaps(),
+  ]);
+}
 
-  const statuses = await Promise.all(checks);
-  statuses.forEach(s => results.push(s));
+export async function checkAllTokens(): Promise<string> {
+  const results = await collectAllTokenStatuses();
 
   // Build markdown table
   let md = `### 🔍 Báo cáo Trạng thái API Token\n\n`;

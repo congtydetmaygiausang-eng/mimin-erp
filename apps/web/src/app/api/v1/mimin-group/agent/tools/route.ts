@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import {
   ALLOWED_APP_ROLES,
+  ROLES,
   runSourcingSearch,
   type SourcingSearchAuth,
 } from "@/lib/sourcing/search-engine";
@@ -50,7 +51,10 @@ async function authenticateChatUser(req: NextRequest): Promise<ChatAuth | null> 
   return { user: data.user, client, role, sourcingAuth: { user: data.user, client, token, url, key } };
 }
 
-function partnerTypeToRoles(partnerType: unknown): ProductionPartnerRole[] {
+function partnerTypeToRoles(partnerType: unknown, explicitRole?: unknown): ProductionPartnerRole[] {
+  if (typeof explicitRole === "string" && ROLES.has(explicitRole)) {
+    return [explicitRole as ProductionPartnerRole];
+  }
   if (partnerType === "factory") return ["SATELLITE_PROCESSOR"];
   if (partnerType === "customer") return ["CUSTOMER"];
   return ["MATERIAL_SUPPLIER", "PACKAGING_FINISHER"];
@@ -80,6 +84,8 @@ interface ToolSearchResults {
   candidates: Array<DirectSearchCandidate & { role: ProductionPartnerRole; roleLabel: string; resultIndex: number }>;
   diagnostics: unknown[];
   provider: string[];
+  center?: unknown;
+  radiusKm?: number;
 }
 
 async function executeToolCall(
@@ -101,7 +107,7 @@ async function executeToolCall(
     const product = typeof args.product === "string" ? args.product.trim() : "";
     const radiusKm = typeof args.radius_km === "number" ? args.radius_km : undefined;
     const limit = typeof args.limit === "number" ? Math.min(Math.max(Math.round(args.limit), 1), 100) : 50;
-    const roles = partnerTypeToRoles(args.partner_type);
+    const roles = partnerTypeToRoles(args.partner_type, args.role);
     const queryText = [specialty, product].filter(Boolean).join(", ");
 
     let internalMatches: AgentPartnerDetail[] = [];
@@ -132,9 +138,13 @@ async function executeToolCall(
     const merged: TurnResult[] = [];
     const diagnosticsList: unknown[] = [];
     const providerList: string[] = [];
+    let resolvedCenter: unknown = null;
+    let resolvedRadiusKm: number | undefined = radiusKm;
     for (let i = 0; i < roles.length; i += 1) {
       const result = searchResults[i];
       if (!result) continue;
+      if (!resolvedCenter && result.center) resolvedCenter = result.center;
+      if (typeof result.radiusKm === "number") resolvedRadiusKm = result.radiusKm;
       diagnosticsList.push(result.diagnostics);
       providerList.push(result.provider);
       const roleProfile = await getActiveProfile(auth.client, roles[i]);
@@ -178,6 +188,8 @@ async function executeToolCall(
 
     const payload = {
       candidates: limited.map((item, i) => ({ ...item.candidate, role: item.role, roleLabel: ROLE_LABELS[item.role], resultIndex: startIndex + i })),
+      center: resolvedCenter,
+      radiusKm: resolvedRadiusKm,
       diagnostics: [
         ...diagnosticsList,
         {

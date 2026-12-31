@@ -1,15 +1,12 @@
 "use client";
 
-// @codex MIMIN GROUP - shell 7 tab ngang, dùng chung cho toàn bộ phân hệ Mạng lưới đối tác.
+// @codex MIMIN GROUP - Thanh điều hướng 4 tab dùng chung cho phân hệ Mạng lưới sản xuất.
+// Bố cục không dùng `.card` sticky top-0 (gây lệch layer đè lên PageHeader khi cuộn).
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
-  Factory,
-  Boxes,
-  ShieldCheck,
-  Sparkles,
   Link2,
   Search,
   Building2,
@@ -26,26 +23,27 @@ export default function MiminGroupLayout({ children }: { children: React.ReactNo
   const pathname = usePathname();
 
   return (
-    <div className="space-y-5 animate-fade-in">
-      <div className="card p-1.5 sticky top-0 z-10">
-        <nav className="flex gap-1 overflow-x-auto">
+    <div className="space-y-4">
+      <div className="rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 p-1.5 shadow-xs">
+        <nav className="flex gap-1 overflow-x-auto no-scrollbar">
           {TABS.map((tab) => {
-            const isActive = tab.href === "/mang-luoi-san-xuat"
-              ? pathname === tab.href
-              : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+            const isActive =
+              tab.href === "/mang-luoi-san-xuat"
+                ? pathname === tab.href || pathname === `${tab.href}/`
+                : pathname === tab.href || pathname.startsWith(`${tab.href}/`);
             const Icon = tab.icon;
             return (
               <Link
                 key={tab.href}
                 href={tab.href}
-                className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-bold transition-all whitespace-nowrap ${
                   isActive
-                    ? "bg-brand-500 text-white shadow-sm"
-                    : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5"
+                    ? "bg-gradient-to-r from-teal-600 to-cyan-600 text-white shadow-xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {tab.label}
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{tab.label}</span>
               </Link>
             );
           })}
