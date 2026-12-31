@@ -1,6 +1,7 @@
 // @codex T3: bộ lọc xác định tên và địa chỉ doanh nghiệp; không suy đoán dữ liệu thiếu.
 
-const ARTICLE_NAME_PATTERN = /\b(?:danh\s*(?:bạ|sách)|điểm danh|khu chợ|tổng hợp|bài viết|top\s*\d+|là gì|ưu điểm|nhược điểm|bảng giá|giá sỉ|ở đâu|bán loại.+nào|các mẫu|hướng dẫn|quy trình|tuyển dụng|tìm việc|nhận gia công|tham quan|cung cấp.+ở\s+(?:quận|huyện|tp)|công ty.+(?:ở\s*)?tại\s+(?:quận|huyện|tp)|xưởng.+(?:ở\s*)?tại\s+(?:quận|huyện|tp))\b/i;
+const ARTICLE_NAME_PATTERN = /(?:(?:^|\b)(?:\d+\+|top\s*\d+)\s*(?:xưởng|công\s*ty|nhà\s*máy|đơn\s*vị|nơi|cơ\s*sở|địa\s*chỉ|nguồn)\b|\b(?:danh\s*(?:bạ|sách)|điểm danh|khu chợ|tổng hợp|bài viết|top\s*\d+|là gì|ưu điểm|nhược điểm|bảng giá|giá sỉ|ở đâu|bán loại.+nào|các mẫu|hướng dẫn|quy trình|tuyển dụng|tìm việc|nhận gia công|tham quan|theo yêu cầu(?:\s+tại|\s+ở)?|giá rẻ,?\s*uy tín|vốn\s+\d+\s*(?:tỷ|triệu)|tin nhanh chứng khoán|cung cấp.+ở\s+(?:quận|huyện|tp)|công ty.+(?:ở\s*)?tại\s+(?:quận|huyện|tp)|xưởng.+(?:ở\s*)?tại\s+(?:quận|huyện|tp))\b)/i;
+const NEWS_TITLE_SUFFIX_PATTERN = /\s*[|–—-]\s*(?:tin nhanh chứng khoán|vnexpress|cafef|báo đầu tư|thanh niên|tuổi trẻ|dân trí|vneconomy|vietstock|nhân dân|bnews|tạp chí công thương)\s*$/i;
 const BUSINESS_MARKER_PATTERN = /\b(?:công\s*ty|cty|tnhh|trách nhiệm hữu hạn|cổ phần|doanh nghiệp|nhà máy|xưởng|hộ kinh doanh|cửa hàng|supplier|manufacturer)\b/i;
 const ADDRESS_ADMIN_PATTERN = /\b(?:phường|p\.?\s*\d+|xã|quận|q\.?\s*\d+|huyện|thành phố|tp\.?\s*hcm|tỉnh|thị xã|thị trấn)\b/gi;
 const ADDRESS_ROUTE_PATTERN = /(?:đường|đ\.?\s*[a-zà-ỹ]|phố|ấp|thôn|khu phố|khu công nghiệp|kcn|cụm công nghiệp|lô|tổ)(?:\s|,)/i;
@@ -16,13 +17,13 @@ export function cleanCompanyLegalName(value:string):string{
     .replace(/[\[\]]/g,"")
     .replace(/^(?:image|hình)\s*\d+\s*[:.\-–—]*\s*/i,"")
     .replace(/^\d{10}(?:-\d{3})?\s*[-–—|:]\s*/,"")
-    .replace(/\s*[-–—|]\s*(?:masothue|mã số thuế)\s*$/i,"");
+    .replace(/\s*[-–—|]\s*(?:masothue|mã số thuế|facebook)\s*$/i,"");
   const hasMarketingSuffix=/\s[-–—|]\s.*\b(?:sản xuất|phân phối|giá sỉ|toàn quốc)\b/i.test(text);
-  if(/[?？]/.test(text)||/danh\s*(?:bạ|sách)/i.test(text)||ARTICLE_NAME_PATTERN.test(text)||hasMarketingSuffix)return"";
+  if(/[?？]/.test(text)||/danh\s*(?:bạ|sách)/i.test(text)||ARTICLE_NAME_PATTERN.test(text)||NEWS_TITLE_SUFFIX_PATTERN.test(text)||hasMarketingSuffix)return"";
   const embedded=text.match(/\b(?:công\s*ty|cty)\s+(?:tnhh|trách nhiệm hữu hạn|cổ phần|cp|một thành viên|mtv)?\s*[^|\n]{2,180}/i)?.[0];
   if(embedded)text=embedded;
   text=compact(text.split(/\s+(?:ngành|địa chỉ|mã số thuế|mst|điện thoại|hotline|website)\s*[:#-]/i)[0]??"",200)
-    .replace(/\s*[-–—|]\s*(?:masothue|trang vàng|yellow pages)\s*$/i,"");
+    .replace(/\s*[-–—|]\s*(?:masothue|trang vàng|yellow pages|facebook)\s*$/i,"");
   if(!text||text.length<3||/[?？]/.test(text)||ARTICLE_NAME_PATTERN.test(text))return"";
   const words=text.split(/\s+/).length;
   if(words>24||(/[.!?]{1,}/.test(text)&&!BUSINESS_MARKER_PATTERN.test(text)))return"";

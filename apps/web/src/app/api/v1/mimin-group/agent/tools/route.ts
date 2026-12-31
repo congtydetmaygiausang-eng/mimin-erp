@@ -125,7 +125,7 @@ async function executeToolCall(
     for (const role of roles) {
       try {
         const res = await runSourcingSearch(
-          { query: queryText, location, role, radiusKm, entryPoint: "AGENT_CHAT", rawQueryText: `[AI Agent] ${queryText} tại ${location}`, locationPriority: true },
+          { query: queryText, location, role, radiusKm, entryPoint: "AGENT_CHAT", rawQueryText: `[AI Agent] ${queryText} tại ${location}`, locationPriority: true, includeFacebookGroups: true },
           auth.sourcingAuth,
         );
         searchResults.push(res);
