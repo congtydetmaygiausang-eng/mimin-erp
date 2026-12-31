@@ -550,11 +550,11 @@ test("reconcileBoAndNutWithKhoVai renumbers active Kho Vai TP collars sequential
   const xanhLa = res.nextInventory.find((i) => i.maVT === "BO-06");
   assert.equal(xanhLa?.mauSac, "XANH LÁ 15");
   assert.equal(xanhLa?.tonKho, 92);
-  assert.equal(xanhLa?.hinhAnh, "/company/bo-co/bo-31.png");
+  assert.equal(xanhLa?.hinhAnh, "/company/bo-co/bo-23.png");
   assert.equal(res.nextInventory.find((i) => i.maVT === "BO-05")?.mauSac, "TRẮNG 075");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-05")?.hinhAnh, "/company/bo-co/bo-01.png");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-05")?.hinhAnh, "/company/bo-co/bo-22.png");
   assert.equal(res.nextInventory.find((i) => i.maVT === "BO-07")?.mauSac, "KEM VÀNG");
-  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-07")?.hinhAnh, "/company/bo-co/bo-04.png");
+  assert.equal(res.nextInventory.find((i) => i.maVT === "BO-07")?.hinhAnh, "/company/bo-co/bo-27.png");
   assert.equal(res.skusToDeleteRemote.includes("BO-08"), true);
   assert.equal(res.skusToDeleteRemote.includes("BO-20"), true);
   assert.equal(res.skusToDeleteRemote.includes("BO-31"), true);
@@ -609,25 +609,26 @@ test("legacy PL-001..PL-039 old BO items (#29-#67) are purged while synced BO-31
 test("resolveBoCoCatalogImage covers all 24 official collar colors, prioritizes color over misnamed SKU, and skips striped Bo soc", () => {
   assert.equal(BO_CO_OFFICIAL_CATALOG.length, 24);
 
-  // Color-first priority: BO-35 misnamed XANH LÁ 15 resolves to bo-31.png, NOT gray bo-35.png
+  // Color-first priority: BO-26 misnamed XANH LÁ 15 resolves to bo-23.png, NOT gray bo-26.png
   assert.equal(
     resolveBoCoCatalogImage({
-      maVT: "BO-35",
+      maVT: "BO-26",
       tenVT: "Bo Cổ Trơn - XANH LÁ 15",
       loai: "Bo cổ",
       mauSac: "XANH LÁ 15",
     }),
-    "/company/bo-co/bo-31.png"
+    "/company/bo-co/bo-23.png"
   );
 
-  // Official colors & aliases
+  // Official colors & aliases (sequential BO-01..BO-27)
   assert.equal(resolveBoCoCatalogImage({ maVT: "BO-03", tenVT: "Bo Cổ Trơn - KEM 029", mauSac: "KEM 029" }), "/company/bo-co/bo-03.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-13", tenVT: "Bo Cổ Trơn - ĐEN CM", mauSac: "ĐEN CM" }), "/company/bo-co/bo-13.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-17", tenVT: "Bo Cổ Trơn - CÀ PHÊ 03", mauSac: "CÀ PHÊ 03" }), "/company/bo-co/bo-17.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-25", tenVT: "Bo Cổ Trơn - XÁM NHẠT 05", mauSac: "XÁM NHẠT 05" }), "/company/bo-co/bo-25.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-33", tenVT: "Bo Cổ Trơn - BEGI", mauSac: "BEGI" }), "/company/bo-co/bo-33.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-34", tenVT: "Bo Cổ Trơn - ĐỎ ĐÔ - BM45", mauSac: "ĐỎ ĐÔ - BM45" }), "/company/bo-co/bo-34.png");
-  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-35", tenVT: "Bo Cổ Trơn - XÁM GHI", mauSac: "XÁM GHI" }), "/company/bo-co/bo-35.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-11", tenVT: "Bo Cổ Trơn - ĐEN CM", mauSac: "ĐEN CM" }), "/company/bo-co/bo-11.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-15", tenVT: "Bo Cổ Trơn - CÀ PHÊ 03", mauSac: "CÀ PHÊ 03" }), "/company/bo-co/bo-15.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-20", tenVT: "Bo Cổ Trơn - XÁM NHẠT 05", mauSac: "XÁM NHẠT 05" }), "/company/bo-co/bo-20.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-24", tenVT: "Bo Cổ Trơn - BEGI", mauSac: "BEGI" }), "/company/bo-co/bo-24.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-25", tenVT: "Bo Cổ Trơn - ĐỎ ĐÔ - BM45", mauSac: "ĐỎ ĐÔ - BM45" }), "/company/bo-co/bo-25.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-26", tenVT: "Bo Cổ Trơn - XÁM GHI", mauSac: "XÁM GHI" }), "/company/bo-co/bo-26.png");
+  assert.equal(resolveBoCoCatalogImage({ maVT: "BO-27", tenVT: "Bo Cổ Trơn - KEM VÀNG", mauSac: "KEM VÀNG" }), "/company/bo-co/bo-27.png");
 
   // Striped Bo soc must return null so its own striped SVG/uploaded image stays intact
   assert.equal(
@@ -644,28 +645,29 @@ test("resolveBoCoCatalogImage covers all 24 official collar colors, prioritizes 
   const phase1 = buildRemoteAccessoryRows({
     remoteRows: [
       { sku: "BO-01", ten_vt: "Bo Cổ Trơn - TRẮNG", loai_chi_tiet: "Bo cổ", mau_sac: "TRẮNG", dvt: "bộ", don_gia: 6000, ton_kho: 120 },
-      { sku: "BO-31", ten_vt: "Bo Cổ Trơn - XANH LÁ 15", loai_chi_tiet: "Bo cổ", mau_sac: "XANH LÁ 15", dvt: "bộ", don_gia: 6000, ton_kho: 92 },
+      { sku: "BO-23", ten_vt: "Bo Cổ Trơn - XANH LÁ 15", loai_chi_tiet: "Bo cổ", mau_sac: "XANH LÁ 15", dvt: "bộ", don_gia: 6000, ton_kho: 92 },
     ],
     standardCatalog: [
       { maVT: "BO-01", tenVT: "Bo Cổ Trơn - TRẮNG", loai: "Bo cổ", mauSac: "TRẮNG", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0, hinhAnh: "/company/bo-co/bo-01.png" },
+      { maVT: "BO-23", tenVT: "Bo Cổ Trơn - XANH LÁ 15", loai: "Bo cổ", mauSac: "XANH LÁ 15", dvt: "bộ", donGia: 6000, tonKho: 0, tonToiThieu: 0, hinhAnh: "/company/bo-co/bo-23.png" },
     ],
     cachedMap: new Map(),
     cachedImagesMap: {
       "BO-01": "https://ejcuqyaiwabfygyesvxj.supabase.co/storage/v1/object/public/san-pham-media/kho-vai-moi/swatch_VAI-01.jpg",
-      "BO-31": "/company/bo-co/bo-35.png",
+      "BO-23": "/company/bo-co/bo-35.png",
     },
   });
   assert.equal(phase1.find((i) => i.maVT === "BO-01")?.hinhAnh, "/company/bo-co/bo-01.png");
-  assert.equal(phase1.find((i) => i.maVT === "BO-31")?.hinhAnh, "/company/bo-co/bo-31.png");
+  assert.equal(phase1.find((i) => i.maVT === "BO-23")?.hinhAnh, "/company/bo-co/bo-23.png");
 
   const phase2 = hydrateAccessoryNotesIntoList(
     phase1,
-    new Set(["BO-01", "BO-31"]),
+    new Set(["BO-01", "BO-23"]),
     new Map([
       ["BO-01", { note: "Đồng bộ từ vải VAI-01 (TRẮNG)", imageUrl: "/swatches/vai-01.jpg" }],
-      ["BO-31", { note: "Đồng bộ từ vải VAI-31", imageUrl: "https://cdn.example.com/custom-real-bo31.jpg" }],
+      ["BO-23", { note: "Đồng bộ từ vải VAI-31", imageUrl: "https://cdn.example.com/custom-real-bo23.jpg" }],
     ])
   );
   assert.equal(phase2.find((i) => i.maVT === "BO-01")?.hinhAnh, "/company/bo-co/bo-01.png");
-  assert.equal(phase2.find((i) => i.maVT === "BO-31")?.hinhAnh, "https://cdn.example.com/custom-real-bo31.jpg");
+  assert.equal(phase2.find((i) => i.maVT === "BO-23")?.hinhAnh, "https://cdn.example.com/custom-real-bo23.jpg");
 });
