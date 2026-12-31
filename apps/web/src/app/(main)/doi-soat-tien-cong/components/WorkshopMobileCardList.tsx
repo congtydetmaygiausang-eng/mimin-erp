@@ -38,6 +38,7 @@ export interface WorkshopMobileTotals {
 export function WorkshopMobileCardList({
   workshops,
   period,
+  brandScope,
   expandedWorkshops,
   onToggleExpand,
   onOpenDetail,
@@ -230,6 +231,18 @@ export function WorkshopMobileCardList({
                 <div className="text-sm font-black font-mono tabular-nums text-emerald-700 dark:text-emerald-400 mt-0.5 break-words leading-tight">
                   {formatVND(w.tongTienChot)}
                 </div>
+                {brandScope === "all" && w.tongTienChotManPJ > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1 text-[9.5px] font-mono font-bold">
+                    {w.tongTienChotPolomimin > 0 && (
+                      <span className="px-1.5 py-[1px] rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                        Polo: {formatVND(w.tongTienChotPolomimin)}
+                      </span>
+                    )}
+                    <span className="px-1.5 py-[1px] rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                      Man PJ: {formatVND(w.tongTienChotManPJ)}
+                    </span>
+                  </div>
+                )}
                 <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
                   <span className="font-bold text-slate-700 dark:text-slate-300">
                     {w.tongSLDaChot.toLocaleString("vi-VN")} sp

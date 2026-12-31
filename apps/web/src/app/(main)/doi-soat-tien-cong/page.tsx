@@ -171,9 +171,9 @@ function DoiSoatTienCongContent() {
   const [showCharts, setShowCharts] = useState(true);
   const lastSyncMsRef = useRef(0);
 
-  // Kỳ đối soát tháng & phạm vi thương hiệu (mặc định tách riêng Man PJ khỏi chi ngày 10 Polomimin)
+  // Kỳ đối soát tháng & phạm vi thương hiệu (mặc định hiển thị Tất cả 2 hãng để không sót công thợ, đồng thời tách rõ Polo vs Man PJ)
   const [selectedKy, setSelectedKy] = useState<string>(() => getCurrentMonthKy());
-  const [brandScope, setBrandScope] = useState<BrandScope>("polomimin");
+  const [brandScope, setBrandScope] = useState<BrandScope>("all");
   const [stageFilter, setStageFilter] = useState<StageFilter>("all");
   const [auditFilter, setAuditFilter] = useState<AuditFilter>("all");
   const [createdMonthOnly, setCreatedMonthOnly] = useState(false);
@@ -812,13 +812,17 @@ function DoiSoatTienCongContent() {
                   Phạm vi thương hiệu:
                 </span>
                 {([
+                  {
+                    key: "all",
+                    label: `Tất cả (2 hãng)${totals.tongMaLenhDaChot + totals.tongMaLenhChuaChot > 0 ? ` · ${totals.tongMaLenhDaChot + totals.tongMaLenhChuaChot} mã` : ""}`,
+                    activeCls: "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-xs",
+                  },
                   { key: "polomimin", label: "Polomimin (Chi ngày 10)", activeCls: "bg-emerald-700 text-white border-emerald-700 shadow-xs" },
                   {
                     key: "manpj",
                     label: `Man PJ (Tách riêng)${manPjSummary.soMaLenhDaChot + manPjSummary.soMaLenhChuaChot > 0 ? ` · ${manPjSummary.soMaLenhDaChot + manPjSummary.soMaLenhChuaChot} mã` : ""}`,
                     activeCls: "bg-indigo-700 text-white border-indigo-700 shadow-xs",
                   },
-                  { key: "all", label: "Tất cả (2 hãng)", activeCls: "bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900 shadow-xs" },
                 ] as { key: BrandScope; label: string; activeCls: string }[]).map((opt) => (
                   <button
                     key={opt.key}
@@ -836,10 +840,10 @@ function DoiSoatTienCongContent() {
               </div>
               <span className="hidden sm:inline text-[11px] text-slate-500 dark:text-slate-400">
                 {brandScope === "polomimin"
-                  ? "Đang loại trừ toàn bộ lệnh Man PJ khỏi tổng chi ngày 10 của Polomimin."
+                  ? "Đang chỉ hiển thị lệnh Polomimin (đang ẩn lệnh Man PJ)."
                   : brandScope === "manpj"
                     ? "Chỉ hiển thị công nợ Man PJ (không cộng vào quỹ chi Polomimin)."
-                    : "Hiển thị cả 2 hãng nhưng luôn tách riêng số thực chi Polomimin."}
+                    : "Hiển thị đủ cả Polomimin + Man PJ để không sót công thợ, đồng thời tách rõ phần từng hãng."}
               </span>
             </div>
 
@@ -981,14 +985,14 @@ function DoiSoatTienCongContent() {
               }
             />
             <KPICard
-              label={`Còn chi ngày ${period.ngayPhatLuongLabel.slice(0, 5)}${brandScope === "polomimin" ? " (Polo)" : brandScope === "manpj" ? " (Man PJ)" : ""}`}
+              label={`Còn chi ngày ${period.ngayPhatLuongLabel.slice(0, 5)}${brandScope === "polomimin" ? " (Polo)" : brandScope === "manpj" ? " (Man PJ)" : " (2 hãng)"}`}
               value={formatVND(totals.tongConPhaiTraNgay10)}
               icon={<TrendingDown className="w-4 h-4 text-teal-700 dark:text-teal-300" />}
               iconBg="bg-teal-100 dark:bg-teal-950/60"
               valueClass="text-teal-700 dark:text-teal-300"
               sub={
                 brandScope === "all"
-                  ? `Polo thực chi: ${formatVND(totals.tongConPhaiTraNgay10Polomimin)}`
+                  ? `Polo: ${formatVND(totals.tongConPhaiTraNgay10Polomimin)} · Man PJ: ${formatVND(totals.tongTienChotManPJ)}`
                   : "= Chốt kỳ ± ĐC − Tạm ứng"
               }
             />
@@ -1478,7 +1482,19 @@ function DoiSoatTienCongContent() {
                                 </div>
                               </td>
                               <td className="py-3 px-3.5 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                {formatVND(w.tongTienChot)}
+                                <div>{formatVND(w.tongTienChot)}</div>
+                                {brandScope === "all" && w.tongTienChotManPJ > 0 && (
+                                  <div className="mt-1 flex flex-col items-end gap-0.5 text-[10px] font-semibold">
+                                    {w.tongTienChotPolomimin > 0 && (
+                                      <span className="px-1.5 py-[1px] rounded bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800">
+                                        Polo: {formatVND(w.tongTienChotPolomimin)}
+                                      </span>
+                                    )}
+                                    <span className="px-1.5 py-[1px] rounded bg-indigo-50 text-indigo-800 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">
+                                      Man PJ: {formatVND(w.tongTienChotManPJ)}
+                                    </span>
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-3 text-right font-mono text-xs text-amber-600 dark:text-amber-400">
                                 {w.tongTienDuKienChuaChot > 0
@@ -1662,6 +1678,7 @@ function DoiSoatTienCongContent() {
           workshop={selectedWorkshop}
           period={period}
           brandScope={brandScope}
+          onChangeBrandScope={setBrandScope}
           lastSyncedLabel={lastSyncedLabel}
           onAddAdjustment={handleAddAdjustment}
           onDeleteAdjustment={handleDeleteAdjustment}

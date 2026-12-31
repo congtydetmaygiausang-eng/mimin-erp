@@ -742,3 +742,81 @@ test("matchesPhraseBoundary không bắt nhầm 'Đồ ship anh Sang' thành xư
   const longW = rec.workshops.find((w) => w.maXuong === "GC-ALL-01");
   assert.equal(longW?.dsChiNghiTamUng.length ?? 0, 0);
 });
+
+test("chế độ 'all' hiển thị đủ PING-05 (Man PJ) cho xưởng Thông & tách rõ tiền Polo vs Man PJ, đồng thời cảnh báo khi lọc Polo", () => {
+  const orders: LenhCat[] = [
+    makeOrder({
+      id: "LC-2026-0383",
+      maSP: "A LONG 05",
+      loaiSP: "AoTru",
+      thuongHieu: "Polomimin",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-03",
+      tongSL: 432,
+      tongSLThucTe: 432,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-005", nguoiTen: "Xưởng may trụ anh Thông", donGia: 18000, soLuongDatCuoi: 432, ngayHoanThanh: "2026-12-09" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 432, ngayHoanThanh: "2026-12-09" }),
+      ],
+    }),
+    makeOrder({
+      id: "LC-2026-0387",
+      maSP: "A LONG 01 HÀNG DẶT",
+      loaiSP: "AoTru",
+      thuongHieu: "Polomimin",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-03",
+      tongSL: 648,
+      tongSLThucTe: 648,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-005", nguoiTen: "THÔNG THƯƠNG", donGia: 15000, soLuongDatCuoi: 648, ngayHoanThanh: "2026-12-09" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 648, ngayHoanThanh: "2026-12-09" }),
+      ],
+    }),
+    makeOrder({
+      id: "LC-2026-0403",
+      maSP: "PING-05",
+      loaiSP: "AoTru",
+      thuongHieu: "ManPJ",
+      coCheManPJ: "tinh-ho-khong-chi",
+      trangThai: "HoanThanh",
+      ngayTao: "2026-12-13",
+      tongSL: 800,
+      tongSLThucTe: 800,
+      phanCong: [
+        makeStage({ id: "may_ao", tenCongDoan: "May áo", nguoiMa: "GC-TRU-005", nguoiTen: "THÔNG THƯƠNG", donGia: 15000, soLuongDatCuoi: 800, ngayHoanThanh: "2026-12-29" }),
+        makeStage({ id: "dong_goi", tenCongDoan: "Đóng gói", loaiNguoi: "noi_bo", nguoiMa: "TO_DONG_GOI", nguoiTen: "Tổ Đóng Gói", trangThaiCD: "hoan_thanh", soLuongHoanThanh: 800, ngayHoanThanh: "2026-12-29" }),
+      ],
+    }),
+  ];
+
+  const allRes = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    brandScope: "all",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+  });
+  const thongAll = allRes.workshops.find((w) => w.maXuong === "GC-TRU-005");
+  assert.ok(thongAll);
+  assert.equal(thongAll.soMaLenhDaChot, 3);
+  assert.equal(thongAll.tongSLDaChot, 1880);
+  assert.equal(thongAll.tongTienChot, 29_496_000);
+  assert.equal(thongAll.tongTienChotPolomimin, 17_496_000);
+  assert.equal(thongAll.tongTienChotManPJ, 12_000_000);
+  assert.equal(thongAll.soMaLenhDaChotPolomimin, 2);
+  assert.equal(thongAll.soMaLenhDaChotManPJ, 1);
+  assert.ok(thongAll.linesDaChot.some((l) => l.lenhCatId === "LC-2026-0403" && l.maSP === "PING-05"));
+
+  const poloRes = buildMonthlyOutsourceReconciliation({
+    ky: "2026-12",
+    brandScope: "polomimin",
+    orders,
+    partners: DOI_TAC_GIA_CONG,
+  });
+  const thongPolo = poloRes.workshops.find((w) => w.maXuong === "GC-TRU-005");
+  assert.ok(thongPolo);
+  assert.equal(thongPolo.soMaLenhDaChot, 2);
+  assert.equal(thongPolo.tongTienChot, 17_496_000);
+  assert.equal(thongPolo.otherBrandSummary.manpj.soMaDaChot, 1);
+  assert.equal(thongPolo.otherBrandSummary.manpj.tongTienChot, 12_000_000);
+});
