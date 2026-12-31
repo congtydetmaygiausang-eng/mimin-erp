@@ -201,9 +201,22 @@ export interface WorkshopPayrollSummary {
   // Tiền & số lượng đã chốt (đủ điều kiện phát lương ngày 10)
   tongSLDaChot: number;
   tongTienChot: number;
+  tongTienChotPolomimin: number;
+  tongTienChotManPJ: number;
+  tongTienChotManPJTuChi: number;
+  tongTienChotManPJChiHo: number;
+  soMaLenhDaChotPolomimin: number;
+  soMaLenhDaChotManPJ: number;
   // Tiền & số lượng đang làm / chưa đóng gói nhập kho (chưa tính lương kỳ này)
   tongSLChuaChot: number;
   tongTienDuKienChuaChot: number;
+  tongTienChuaChotPolomimin: number;
+  tongTienChuaChotManPJ: number;
+  // Số liệu hãng khác đang bị ẩn khi lọc 1 hãng (Polo hoặc Man PJ) để cảnh báo không bỏ sót
+  otherBrandSummary: {
+    polomimin: { soMaDaChot: number; tongTienChot: number; soMaChuaChot: number; tongTienChuaChot: number };
+    manpj: { soMaDaChot: number; tongTienChot: number; soMaChuaChot: number; tongTienChuaChot: number };
+  };
   // Điều chỉnh cộng/trừ kỳ này
   tongCongThem: number;
   tongKhauTru: number;
@@ -734,8 +747,20 @@ function ensureWorkshopBucket(
     },
     tongSLDaChot: 0,
     tongTienChot: 0,
+    tongTienChotPolomimin: 0,
+    tongTienChotManPJ: 0,
+    tongTienChotManPJTuChi: 0,
+    tongTienChotManPJChiHo: 0,
+    soMaLenhDaChotPolomimin: 0,
+    soMaLenhDaChotManPJ: 0,
     tongSLChuaChot: 0,
     tongTienDuKienChuaChot: 0,
+    tongTienChuaChotPolomimin: 0,
+    tongTienChuaChotManPJ: 0,
+    otherBrandSummary: {
+      polomimin: { soMaDaChot: 0, tongTienChot: 0, soMaChuaChot: 0, tongTienChuaChot: 0 },
+      manpj: { soMaDaChot: 0, tongTienChot: 0, soMaChuaChot: 0, tongTienChuaChot: 0 },
+    },
     tongCongThem: 0,
     tongKhauTru: 0,
     tongDieuChinhNet: 0,
@@ -876,6 +901,38 @@ export function buildMonthlyOutsourceReconciliation(
   let manPjTienTuChi = 0;
   let manPjTienChiHo = 0;
   let manPjTienChuaChot = 0;
+
+  // Theo dõi hãng bị loại bởi brandScope cho từng xưởng để cảnh báo nếu người dùng đang lọc 1 hãng
+  const hiddenByBrandMap = new Map<
+    string,
+    {
+      poloSettledIds: Set<string>;
+      poloPendingIds: Set<string>;
+      poloSettledAmt: number;
+      poloPendingAmt: number;
+      manPjSettledIds: Set<string>;
+      manPjPendingIds: Set<string>;
+      manPjSettledAmt: number;
+      manPjPendingAmt: number;
+    }
+  >();
+  const getHiddenBrandTracker = (maXuong: string) => {
+    let entry = hiddenByBrandMap.get(maXuong);
+    if (!entry) {
+      entry = {
+        poloSettledIds: new Set<string>(),
+        poloPendingIds: new Set<string>(),
+        poloSettledAmt: 0,
+        poloPendingAmt: 0,
+        manPjSettledIds: new Set<string>(),
+        manPjPendingIds: new Set<string>(),
+        manPjSettledAmt: 0,
+        manPjPendingAmt: 0,
+      };
+      hiddenByBrandMap.set(maXuong, entry);
+    }
+    return entry;
+  };
 
   // Khởi tạo trước tất cả đối tác trong danh bạ (để thống kê cả xưởng chưa phát sinh nếu người dùng bỏ lọc)
   const workshopMap = new Map<string, WorkshopPayrollSummary>();
@@ -1023,9 +1080,29 @@ export function buildMonthlyOutsourceReconciliation(
         }
       }
 
-      // Lọc theo phạm vi thương hiệu đang xem (mặc định "polomimin" -> tách hẳn Man PJ)
-      if (brandScope === "polomimin" && thuongHieuNormalized === "ManPJ") continue;
-      if (brandScope === "manpj" && thuongHieuNormalized !== "ManPJ") continue;
+      // Lọc theo phạm vi thương hiệu đang xem & ghi nhận phần hãng bị ẩn cho từng xưởng
+      if (brandScope === "polomimin" && thuongHieuNormalized === "ManPJ") {
+        const tr = getHiddenBrandTracker(resolved.maXuong);
+        if (isSettledInPeriod) {
+          tr.manPjSettledIds.add(lc.id);
+          tr.manPjSettledAmt += thanhTien;
+        } else {
+          tr.manPjPendingIds.add(lc.id);
+          tr.manPjPendingAmt += thanhTien;
+        }
+        continue;
+      }
+      if (brandScope === "manpj" && thuongHieuNormalized !== "ManPJ") {
+        const tr = getHiddenBrandTracker(resolved.maXuong);
+        if (isSettledInPeriod) {
+          tr.poloSettledIds.add(lc.id);
+          tr.poloSettledAmt += thanhTien;
+        } else {
+          tr.poloPendingIds.add(lc.id);
+          tr.poloPendingAmt += thanhTien;
+        }
+        continue;
+      }
 
       const slLoi = Math.max(kdInfo?.tongLoi || 0, Math.max(0, Number(cd.soLuongLoi) || 0));
       const slPhePham = Math.max(0, Number(cd.soLuongPhePham) || 0);
@@ -1299,6 +1376,8 @@ export function buildMonthlyOutsourceReconciliation(
     bucket.dsChiNghiTamUng.sort((a, b) => b.ngay.localeCompare(a.ngay));
 
     const settledIds = new Set<string>();
+    const settledPoloIds = new Set<string>();
+    const settledManPjIds = new Set<string>();
     const pendingIds = new Set<string>();
     const stageOrderSets: Record<GiaCongStageCategory, Set<string>> = {
       may_ao: new Set<string>(),
@@ -1327,8 +1406,17 @@ export function buildMonthlyOutsourceReconciliation(
       st.tongTien += line.thanhTien;
       bucket.tongSLDaChot += line.soLuong;
       bucket.tongTienChot += line.thanhTien;
-      if (line.thuongHieuNormalized === "ManPJ") tongTienChotManPJ += line.thanhTien;
-      else tongTienChotPolomimin += line.thanhTien;
+      if (line.thuongHieuNormalized === "ManPJ") {
+        settledManPjIds.add(line.lenhCatId);
+        bucket.tongTienChotManPJ += line.thanhTien;
+        if (line.coCheManPJ === "chi-ho-thu-lai") bucket.tongTienChotManPJChiHo += line.thanhTien;
+        else bucket.tongTienChotManPJTuChi += line.thanhTien;
+        tongTienChotManPJ += line.thanhTien;
+      } else {
+        settledPoloIds.add(line.lenhCatId);
+        bucket.tongTienChotPolomimin += line.thanhTien;
+        tongTienChotPolomimin += line.thanhTien;
+      }
       if (line.thieuDonGia) bucket.soDongThieuDonGia += 1;
       tallyAuditFlags(line);
     }
@@ -1339,8 +1427,30 @@ export function buildMonthlyOutsourceReconciliation(
       globalPendingOrderIds.add(line.lenhCatId);
       bucket.tongSLChuaChot += line.soLuong;
       bucket.tongTienDuKienChuaChot += line.thanhTien;
+      if (line.thuongHieuNormalized === "ManPJ") bucket.tongTienChuaChotManPJ += line.thanhTien;
+      else bucket.tongTienChuaChotPolomimin += line.thanhTien;
       if (line.thieuDonGia) bucket.soDongThieuDonGia += 1;
       tallyAuditFlags(line);
+    }
+
+    bucket.soMaLenhDaChotPolomimin = settledPoloIds.size;
+    bucket.soMaLenhDaChotManPJ = settledManPjIds.size;
+    const hiddenTr = hiddenByBrandMap.get(bucket.maXuong);
+    if (hiddenTr) {
+      bucket.otherBrandSummary = {
+        polomimin: {
+          soMaDaChot: hiddenTr.poloSettledIds.size,
+          tongTienChot: hiddenTr.poloSettledAmt,
+          soMaChuaChot: hiddenTr.poloPendingIds.size,
+          tongTienChuaChot: hiddenTr.poloPendingAmt,
+        },
+        manpj: {
+          soMaDaChot: hiddenTr.manPjSettledIds.size,
+          tongTienChot: hiddenTr.manPjSettledAmt,
+          soMaChuaChot: hiddenTr.manPjPendingIds.size,
+          tongTienChuaChot: hiddenTr.manPjPendingAmt,
+        },
+      };
     }
 
     bucket.theoCongDoan.may_ao.soMaLenh = stageOrderSets.may_ao.size;

@@ -135,13 +135,13 @@ export function InventoryGrid({
 
               {/* Phần Thân thẻ: Ảnh + Tên + Quy cách */}
               <div className="p-3.5 space-y-3 flex-1 flex flex-col">
-                {/* Khối Ảnh Phụ Liệu Lớn */}
-                <div className="relative w-full aspect-4/3 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center group/img">
+                {/* Khối Ảnh Phụ Liệu Vuông Đồng Bộ 1:1 */}
+                <div className="relative w-full aspect-square rounded-xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center group/img">
                   {imageUrl ? (
                     <img
                       src={imageUrl}
                       alt={v.tenVT}
-                      className="w-full h-full object-cover cursor-zoom-in group-hover/img:scale-105 transition-transform duration-300"
+                      className="w-full h-full object-contain cursor-zoom-in group-hover/img:scale-[1.03] transition-transform duration-300"
                       onClick={() => setZoomImg({ src: imageUrl, alt: v.tenVT })}
                       onError={(e) => {
                         const target = e.currentTarget;

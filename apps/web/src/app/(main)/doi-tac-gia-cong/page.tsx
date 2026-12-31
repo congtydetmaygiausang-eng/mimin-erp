@@ -4,19 +4,28 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useMemo, useRef } from "react";
+import { useState, useMemo, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
   Users, Search, Phone, MapPin, Building2, CreditCard, FileText,
   CheckCircle2, XCircle, Briefcase, Scissors, Shirt,
   Hash, Banknote, Shield, AlertTriangle, X, Plus, Edit2, Trash2, Star,
-  Layers, Wallet, Eye, Printer, Download, ExternalLink, Clock, PackageCheck
+  Layers, Wallet, Eye, Printer, Download, ExternalLink, Clock, PackageCheck,
+  Calendar, Copy, Check, Factory
 } from "lucide-react";
 import { DOI_TAC_GIA_CONG, type DoiTacGiaCong, type LoaiDoiTac } from "@/lib/doi-tac-gia-cong";
 import { buildDoiTacA4PrintHtml } from "@/lib/doi-tac-a4-print";
 import { getActiveLoaiGiaCongOptions } from "@/lib/data/reference-master-store";
 import { formatVNDShort } from "@/lib/data/real-data";
-import { useLenhCat, type LenhCat, type CongDoanItem } from "@/lib/data/lenh-cat-store";
+import { useLenhCat } from "@/lib/data/lenh-cat-store";
+import {
+  buildPartnerCuttingLotsMap,
+  collectPartnerLotMonthOptions,
+  filterPartnerLotsByMonth,
+  formatMonthLabelVi,
+  summarizePartnerLots,
+  type PartnerCuttingLot,
+} from "@/lib/doi-tac-lots-utils";
 import { usePermission } from "@/components/PermissionGuard";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { EntityCard, EntityCardGrid } from "@/components/EntityCard";
@@ -122,64 +131,6 @@ async function compressPartnerAvatar(file: File, maxSize = 320, quality = 0.82):
   });
 }
 
-type PartnerCuttingLot = {
-  lc: LenhCat;
-  matchedStages: CongDoanItem[];
-  isReceiving: boolean;
-  tongSL: number;
-  hoanThanhSL: number;
-};
-
-function buildPartnerCuttingLotsMap(
-  partners: DoiTacGiaCong[],
-  orders: LenhCat[]
-): Map<string, PartnerCuttingLot[]> {
-  const result = new Map<string, PartnerCuttingLot[]>();
-  const activeOrders = orders;
-
-  for (const dt of partners) {
-    const partnerCode = dt.ma.trim().toUpperCase();
-    const partnerNameNorm = normalizeSearchText(dt.tenDonVi || "");
-    const lots: PartnerCuttingLot[] = [];
-
-    for (const lc of activeOrders) {
-      const matchedStages = (lc.phanCong || []).filter((cd) => {
-        const cdCode = (cd.nguoiMa || "").trim().toUpperCase();
-        const cdXuong = ("maXuong" in cd && cd.maXuong ? cd.maXuong : "").trim().toUpperCase();
-        if (cdCode === partnerCode || cdXuong === partnerCode) return true;
-        const isOutsourceStage = cd.loaiNguoi === "xuong_ngoai" || cdCode.startsWith("GC-");
-        if (isOutsourceStage && partnerNameNorm) {
-          return normalizeSearchText(cd.nguoiTen || "") === partnerNameNorm;
-        }
-        return false;
-      });
-
-      if (matchedStages.length === 0) continue;
-
-      const tongSL = lc.tongSLThucTe && lc.tongSLThucTe > 0 ? lc.tongSLThucTe : (lc.tongSL || 0);
-      const hoanThanhSL = matchedStages.reduce(
-        (maxVal, st) => Math.max(maxVal, st.soLuongDatCuoi ?? st.soLuongHoanThanh ?? 0),
-        0
-      );
-      const isReceiving =
-        lc.trangThai !== "HoanThanh" &&
-        matchedStages.some((st) => st.trangThaiCD !== "hoan_thanh");
-
-      lots.push({
-        lc,
-        matchedStages,
-        isReceiving,
-        tongSL,
-        hoanThanhSL,
-      });
-    }
-
-    result.set(partnerCode, lots);
-  }
-
-  return result;
-}
-
 export default function DoiTacGiaCongPage() {
   const { list: rawList, deletedCodes, themDoiTac, suaDoiTac, xoaDoiTac } = useDoiTac();
   const { dsLenhCat, capNhatCongDoan } = useLenhCat();
@@ -193,9 +144,20 @@ export default function DoiTacGiaCongPage() {
     [list, dsLenhCat]
   );
 
+  const currentMonthKey = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }, []);
+
+  const monthOptions = useMemo(
+    () => collectPartnerLotMonthOptions(partnerLotsMap, currentMonthKey),
+    [partnerLotsMap, currentMonthKey]
+  );
+
   const [search, setSearch] = useState("");
   const [loaiFilter, setLoaiFilter] = useState<PartnerFilterCategory>("ALL");
   const [trangThaiFilter, setTrangThaiFilter] = useState<"ALL" | "dang_hop_tac" | "ngung_hop_tac">("ALL");
+  const [selectedMonth, setSelectedMonth] = useState<string>("all");
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [selectedMa, setSelectedMa] = useState<string | null>(null);
   const [lotModalMa, setLotModalMa] = useState<string | null>(null);
@@ -247,6 +209,20 @@ export default function DoiTacGiaCongPage() {
   );
 
   const isListView = viewMode === "list" || viewMode === "table";
+
+  const filteredLotsStats = useMemo(() => {
+    let totalLots = 0;
+    let receivingLots = 0;
+    let currentMonthLots = 0;
+    for (const d of filtered) {
+      const all = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+      const monthFiltered = filterPartnerLotsByMonth(all, selectedMonth);
+      totalLots += monthFiltered.length;
+      receivingLots += monthFiltered.filter((l) => l.isReceiving).length;
+      currentMonthLots += filterPartnerLotsByMonth(all, currentMonthKey).length;
+    }
+    return { totalLots, receivingLots, currentMonthLots };
+  }, [filtered, partnerLotsMap, selectedMonth, currentMonthKey]);
 
   return (
     <div className="space-y-5 animate-fade-in pb-12 w-full max-w-full overflow-x-hidden">
@@ -480,7 +456,38 @@ export default function DoiTacGiaCongPage() {
             })}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Bộ lọc Số lô gia công theo tháng */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-teal-200 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/30 p-0.5">
+              <button
+                type="button"
+                onClick={() => setSelectedMonth(selectedMonth === currentMonthKey ? "all" : currentMonthKey)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer inline-flex items-center gap-1 ${
+                  selectedMonth === currentMonthKey
+                    ? "bg-teal-600 text-white shadow-2xs"
+                    : "text-teal-700 dark:text-teal-300 hover:bg-teal-100/70"
+                }`}
+                title="Bấm để lọc nhanh các lô trong tháng hiện tại"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Tháng này ({filteredLotsStats.currentMonthLots} lô)
+              </button>
+              <select
+                value={selectedMonth}
+                onChange={(e) => setSelectedMonth(e.target.value)}
+                aria-label="Lọc số lô gia công theo tháng"
+                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-teal-500 cursor-pointer"
+              >
+                <option value="all">📅 Tất cả các tháng</option>
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {formatMonthLabelVi(m)}
+                    {m === currentMonthKey ? " (Hiện tại)" : ""}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <select
               value={trangThaiFilter}
               onChange={(e) => setTrangThaiFilter(e.target.value as any)}
@@ -524,15 +531,20 @@ export default function DoiTacGiaCongPage() {
       {isListView && (
         <div className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden">
           <div className="px-4 sm:px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+            <div className="text-xs font-bold text-slate-600 dark:text-slate-300 flex items-center gap-2 flex-wrap">
               <span className="w-2 h-2 rounded-full bg-teal-600"></span>
               Danh sách xưởng & đối tác gia công
               <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200 font-mono text-[11px]">
                 {filtered.length} xưởng
               </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold inline-flex items-center gap-1">
+                <Layers className="w-3 h-3" />
+                {selectedMonth === "all" ? "Tất cả kỳ" : formatMonthLabelVi(selectedMonth)}: {filteredLotsStats.totalLots} lô
+                {filteredLotsStats.receivingLots > 0 ? ` · ${filteredLotsStats.receivingLots} đang nhận` : ""}
+              </span>
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Bấm vào dòng để xem hồ sơ chi tiết hoặc bấm <b className="text-slate-700 dark:text-slate-200">Sửa</b> để cập nhật nhanh
+              Bấm vào dòng để xem hồ sơ chi tiết hoặc bấm vào cột <b className="text-teal-700 dark:text-teal-300">Số lô</b> để lọc chi tiết lô theo tháng
             </div>
           </div>
 
@@ -546,7 +558,12 @@ export default function DoiTacGiaCongPage() {
                   <th className="py-3 px-3 font-bold">Chuyên môn</th>
                   <th className="py-3 px-3 font-bold">SĐT & Địa chỉ</th>
                   <th className="py-3 px-3 font-bold">Ngân hàng / MST</th>
-                  <th className="py-3 px-3 font-bold text-center">Số lô gia công</th>
+                  <th className="py-3 px-3 font-bold text-center">
+                    Số lô gia công
+                    <div className="text-[9.5px] font-semibold normal-case tracking-normal text-teal-700 dark:text-teal-400">
+                      {selectedMonth === "all" ? "(Tổng & Tháng này)" : `(${formatMonthLabelVi(selectedMonth)})`}
+                    </div>
+                  </th>
                   <th className="py-3 px-3 font-bold text-right">Công nợ</th>
                   <th className="py-3 px-3 font-bold text-center">Trạng thái</th>
                   <th className="py-3 pl-3 pr-5 font-bold text-right">Thao tác</th>
@@ -564,7 +581,9 @@ export default function DoiTacGiaCongPage() {
                     const tone = getSpecialtyTone(d);
                     const hasDebt = (d.congNo || 0) > 0;
                     const hasTax = d.maSoThue && d.maSoThue !== "---";
-                    const partnerLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                    const allPartnerLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                    const partnerLots = filterPartnerLotsByMonth(allPartnerLots, selectedMonth);
+                    const currentMonthCount = filterPartnerLotsByMonth(allPartnerLots, currentMonthKey).length;
                     const receivingCount = partnerLots.filter((l) => l.isReceiving).length;
                     return (
                       <tr
@@ -670,17 +689,27 @@ export default function DoiTacGiaCongPage() {
                               e.stopPropagation();
                               setLotModalMa(d.ma);
                             }}
-                            className={`inline-flex flex-col items-center px-2.5 py-1 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                            className={`inline-flex flex-col items-center px-2.5 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer min-w-[92px] ${
                               partnerLots.length > 0
                                 ? "bg-teal-50 hover:bg-teal-100 text-teal-700 border-teal-200"
                                 : "bg-slate-50 hover:bg-slate-100 text-slate-400 border-slate-200"
                             }`}
-                            title="Bấm để xem danh sách lệnh cắt gia công"
+                            title="Bấm để xem danh sách lệnh cắt gia công theo tháng"
                           >
-                            <span>{partnerLots.length > 0 ? `${partnerLots.length} lô` : "0 lô"}</span>
+                            <span>
+                              {partnerLots.length > 0 ? `${partnerLots.length} lô` : "0 lô"}
+                              {selectedMonth !== "all" && allPartnerLots.length !== partnerLots.length
+                                ? ` / ${allPartnerLots.length}`
+                                : ""}
+                            </span>
                             {receivingCount > 0 && (
                               <span className="text-[10px] font-semibold text-amber-600">
                                 {receivingCount} đang nhận
+                              </span>
+                            )}
+                            {selectedMonth === "all" && currentMonthCount > 0 && (
+                              <span className="mt-0.5 px-1.5 py-0.2 rounded bg-indigo-100/80 text-indigo-700 text-[9.5px] font-bold">
+                                T{currentMonthKey.slice(5)}: {currentMonthCount} lô
                               </span>
                             )}
                           </button>
@@ -793,8 +822,10 @@ export default function DoiTacGiaCongPage() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${tone.badge}`}>{d.chuyenMon}</span>
                       {(() => {
-                        const lots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                        const allLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+                        const lots = filterPartnerLotsByMonth(allLots, selectedMonth);
                         const rec = lots.filter((l) => l.isReceiving).length;
+                        const curMo = filterPartnerLotsByMonth(allLots, currentMonthKey).length;
                         return (
                           <button
                             type="button"
@@ -810,6 +841,7 @@ export default function DoiTacGiaCongPage() {
                           >
                             <Layers className="w-3 h-3" />
                             {lots.length} lô{rec > 0 ? ` (${rec} nhận)` : ""}
+                            {selectedMonth === "all" && curMo > 0 ? ` · T${currentMonthKey.slice(5)}: ${curMo}` : ""}
                           </button>
                         );
                       })()}
@@ -871,13 +903,17 @@ export default function DoiTacGiaCongPage() {
         ) : (
           <EntityCardGrid cols={4}>
             {filtered.map((d) => {
-              const partnerLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+              const allLots = partnerLotsMap.get(d.ma.trim().toUpperCase()) || [];
+              const partnerLots = filterPartnerLotsByMonth(allLots, selectedMonth);
               const receivingCount = partnerLots.filter((l) => l.isReceiving).length;
+              const curMoCount = filterPartnerLotsByMonth(allLots, currentMonthKey).length;
               const lotLabel =
                 partnerLots.length > 0
                   ? receivingCount > 0
                     ? `${partnerLots.length} lô (${receivingCount} đang nhận)`
-                    : `${partnerLots.length} lô`
+                    : selectedMonth === "all" && curMoCount > 0
+                      ? `${partnerLots.length} lô (T${currentMonthKey.slice(5)}: ${curMoCount})`
+                      : `${partnerLots.length} lô`
                   : "0 lô";
               return (
               <EntityCard
@@ -923,8 +959,12 @@ export default function DoiTacGiaCongPage() {
         <DoiTacDetail
           dt={selected}
           lots={partnerLotsMap.get(selected.ma.trim().toUpperCase()) || []}
-          onOpenLots={() => {
+          initialMonth={selectedMonth}
+          currentMonthKey={currentMonthKey}
+          monthOptions={monthOptions}
+          onOpenLots={(activeMonth) => {
             const ma = selected.ma;
+            if (activeMonth) setSelectedMonth(activeMonth);
             setSelectedMa(null);
             setLotModalMa(ma);
           }}
@@ -940,6 +980,9 @@ export default function DoiTacGiaCongPage() {
         <PartnerCuttingLotsModal
           dt={lotModalPartner}
           lots={partnerLotsMap.get(lotModalPartner.ma.trim().toUpperCase()) || []}
+          initialMonth={selectedMonth}
+          currentMonthKey={currentMonthKey}
+          monthOptions={monthOptions}
           onCompleteStages={async (lenhId, stageIds, qty) => {
             for (const stId of stageIds) {
               await capNhatCongDoan(lenhId, stId, {
@@ -1339,6 +1382,9 @@ function DoiTacFormModal({
 function DoiTacDetail({
   dt,
   lots = [],
+  initialMonth = "all",
+  currentMonthKey,
+  monthOptions = [],
   onOpenLots,
   onClose,
   onEdit,
@@ -1346,124 +1392,523 @@ function DoiTacDetail({
 }: {
   dt: DoiTacGiaCong;
   lots?: PartnerCuttingLot[];
-  onOpenLots?: () => void;
+  initialMonth?: string;
+  currentMonthKey: string;
+  monthOptions?: string[];
+  onOpenLots?: (activeMonth?: string) => void;
   onClose: () => void;
   onEdit?: (dt: DoiTacGiaCong) => void;
   onDelete?: (dt: DoiTacGiaCong) => void;
 }) {
-  const receivingCount = lots.filter((l) => l.isReceiving).length;
+  const [detailMonth, setDetailMonth] = useState<string>(initialMonth || "all");
+  const [lotTab, setLotTab] = useState<"all" | "receiving" | "done">("all");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const tone = getSpecialtyTone(dt);
+
+  useEffect(() => {
+    setDetailMonth(initialMonth || "all");
+  }, [initialMonth, dt.ma]);
+
+  const monthLots = useMemo(
+    () => filterPartnerLotsByMonth(lots, detailMonth),
+    [lots, detailMonth]
+  );
+  const monthSummary = useMemo(() => summarizePartnerLots(monthLots), [monthLots]);
+  const currentMonthSummary = useMemo(
+    () => summarizePartnerLots(filterPartnerLotsByMonth(lots, currentMonthKey)),
+    [lots, currentMonthKey]
+  );
+
+  const visibleInlineLots = useMemo(() => {
+    if (lotTab === "receiving") return monthLots.filter((l) => l.isReceiving);
+    if (lotTab === "done") return monthLots.filter((l) => !l.isReceiving);
+    return monthLots;
+  }, [monthLots, lotTab]);
+
+  const detailMonths = useMemo(() => {
+    const merged = new Set<string>(monthOptions);
+    for (const l of lots) {
+      if (l.monthKey) merged.add(l.monthKey);
+    }
+    return Array.from(merged).sort((a, b) => b.localeCompare(a));
+  }, [lots, monthOptions]);
+
+  const handleCopy = (key: string, text?: string) => {
+    if (!text) return;
+    try {
+      navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      toast.success("Đã sao chép");
+      setTimeout(() => setCopiedKey(null), 1600);
+    } catch {}
+  };
+
+  const conLai = dt.conLai ?? ((dt.congNo || 0) - (dt.daThanhToan || 0));
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in" onClick={onClose}>
-      <div className="w-full sm:w-[96%] sm:max-w-2xl rounded-t-3xl sm:rounded-3xl p-6 min-h-[85vh] sm:min-h-0 max-h-[97vh] sm:max-h-[90vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4 pb-3 border-b" style={{ borderColor: "var(--border)" }}>
-          <div className="flex items-center gap-3 min-w-0">
-            {dt.avatar && (
-              <img
-                src={dt.avatar}
-                alt={dt.tenDonVi}
-                className="w-12 h-12 rounded-2xl border border-slate-200 object-cover shrink-0"
-              />
-            )}
-            <div className="min-w-0">
-              <div className="text-xs font-mono text-brand-600">{dt.ma}</div>
-              <h3 className="text-lg font-bold truncate">{dt.tenDonVi}</h3>
-              <p className="text-sm text-slate-500 mt-0.5">Người liên hệ: <b className="text-slate-700">{dt.nguoiLienHe}</b></p>
+    <div
+      className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:w-[96%] sm:max-w-4xl rounded-t-3xl sm:rounded-3xl min-h-[85vh] sm:min-h-0 max-h-[97vh] sm:max-h-[92vh] flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Top Hero Header */}
+        <div className="bg-gradient-to-r from-slate-900 via-teal-900 to-teal-800 text-white p-5 sm:p-6 shrink-0">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0 flex-1">
+              {dt.avatar ? (
+                <img
+                  src={dt.avatar}
+                  alt={dt.tenDonVi}
+                  className="w-14 h-14 rounded-2xl border-2 border-white/25 object-cover shrink-0 shadow-md"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-2xl border border-white/25 bg-white/15 backdrop-blur-sm flex items-center justify-center font-black text-base text-white shrink-0">
+                  {getPartnerInitials(dt.tenDonVi)}
+                </div>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-md bg-white/15 border border-white/25 font-mono text-[11px] font-bold text-teal-100">
+                    {dt.ma}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-400/20 border border-emerald-300/35 text-[11px] font-bold text-emerald-100">
+                    {dt.chuyenMon}
+                  </span>
+                  {dt.trangThai === "dang_hop_tac" ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-300/40 text-[11px] font-bold text-emerald-100">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+                      Đang hợp tác
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/30 border border-rose-300/40 text-[11px] font-bold text-rose-100">
+                      Ngừng hợp tác
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-lg sm:text-xl font-black tracking-tight text-white mt-1.5 leading-snug break-words">
+                  {dt.tenDonVi}
+                </h3>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-teal-100/90 mt-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Users className="w-3.5 h-3.5 text-teal-200" />
+                    Người liên hệ: <b className="text-white">{dt.nguoiLienHe || "—"}</b>
+                  </span>
+                  {dt.sdt && (
+                    <a
+                      href={`tel:${dt.sdt}`}
+                      className="inline-flex items-center gap-1 font-mono font-bold text-emerald-200 hover:text-white underline-offset-2 hover:underline"
+                    >
+                      <Phone className="w-3.5 h-3.5" /> {dt.sdt}
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {dt.sdt && (
+                <a
+                  href={`tel:${dt.sdt}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold shadow-sm transition"
+                  title="Gọi điện nhanh"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Gọi ngay</span>
+                </a>
+              )}
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={() => onEdit(dt)}
+                  className="inline-flex items-center gap-1 px-3 py-2 bg-white/15 hover:bg-white/25 text-white border border-white/20 rounded-xl text-xs font-bold transition cursor-pointer"
+                >
+                  <Edit2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sửa</span>
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => onDelete(dt)}
+                  className="p-2 bg-rose-500/25 hover:bg-rose-500/40 text-rose-100 border border-rose-300/30 rounded-xl transition cursor-pointer"
+                  title="Xoá đối tác"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 bg-white/10 hover:bg-white/20 text-white rounded-xl transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            {onEdit && (
-              <button onClick={() => onEdit(dt)} className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg transition-colors">
-                <Edit2 className="w-4 h-4" />
-              </button>
-            )}
-            {onDelete && (
-              <button onClick={() => onDelete(dt)} className="p-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg transition-colors">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-            <button onClick={onClose} className="p-2 hover:bg-slate-100 rounded-lg transition-colors"><X className="w-5 h-5" /></button>
+
+          {/* 4 KPI Cards tổng quan */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-4">
+            <div className="rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2.5 backdrop-blur-sm">
+              <div className="text-[11px] text-teal-100 font-semibold flex items-center gap-1">
+                <Layers className="w-3.5 h-3.5 text-teal-200" />
+                {detailMonth === "all" ? "Tổng lô gia công" : formatMonthLabelVi(detailMonth)}
+              </div>
+              <div className="text-lg font-black text-white mt-0.5 tabular-nums">
+                {monthSummary.totalLots} lô
+              </div>
+              <div className="text-[10.5px] text-teal-100/85">
+                {monthSummary.receivingLots} đang nhận · {monthSummary.completedLots} xong
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2.5 backdrop-blur-sm">
+              <div className="text-[11px] text-teal-100 font-semibold flex items-center gap-1">
+                <Scissors className="w-3.5 h-3.5 text-amber-300" />
+                Sản lượng kỳ lọc
+              </div>
+              <div className="text-lg font-black text-white mt-0.5 tabular-nums">
+                {monthSummary.totalQty.toLocaleString("vi-VN")} SP
+              </div>
+              <div className="text-[10.5px] text-emerald-200">
+                Đạt: {monthSummary.completedQty.toLocaleString("vi-VN")} SP
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2.5 backdrop-blur-sm">
+              <div className="text-[11px] text-teal-100 font-semibold flex items-center gap-1">
+                <Banknote className="w-3.5 h-3.5 text-emerald-300" />
+                Công GC ước tính (kỳ)
+              </div>
+              <div className="text-lg font-black text-emerald-200 mt-0.5 tabular-nums">
+                {monthSummary.estimatedAmount.toLocaleString("vi-VN")} ₫
+              </div>
+              <div className="text-[10.5px] text-teal-100/85">
+                T{currentMonthKey.slice(5)}: {currentMonthSummary.totalLots} lô ({currentMonthSummary.totalQty.toLocaleString("vi-VN")} SP)
+              </div>
+            </div>
+
+            <div className="rounded-2xl bg-white/10 border border-white/15 px-3.5 py-2.5 backdrop-blur-sm">
+              <div className="text-[11px] text-teal-100 font-semibold flex items-center gap-1">
+                <Wallet className="w-3.5 h-3.5 text-rose-300" />
+                Công nợ ghi nhận
+              </div>
+              <div className={`text-lg font-black mt-0.5 tabular-nums ${conLai > 0 ? "text-amber-300" : "text-white"}`}>
+                {conLai.toLocaleString("vi-VN")} ₫
+              </div>
+              <div className="text-[10.5px] text-teal-100/85">
+                Đã TT: {(dt.daThanhToan || 0).toLocaleString("vi-VN")} ₫
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="space-y-3 text-sm">
-          <Section title="Phân loại">
-            <Field icon={Briefcase} label="Loại hình" value={dt.chuyenMon} />
-            <Field icon={Users} label="Loại đối tượng" value="Đối tác gia công" />
-            <Field icon={Shield} label="Trạng thái" value={dt.trangThai === "dang_hop_tac" ? "Đang hợp tác" : "Ngừng hợp tác"}
-              valueClass={dt.trangThai === "dang_hop_tac" ? "text-emerald-600" : "text-rose-600"} />
-          </Section>
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
+          {/* 2-Column Profile & Banking/Debt Grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Cột trái: Thông tin Xưởng & Liên hệ */}
+            <div className="rounded-2xl bg-white dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 p-4 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <Factory className="w-3.5 h-3.5 text-teal-600" />
+                  Hồ sơ xưởng & Liên hệ
+                </span>
+                <span className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${tone.badge}`}>
+                  {dt.chuyenMon}
+                </span>
+              </div>
 
-          <Section title="Liên hệ">
-            <Field icon={Phone} label="SĐT" value={dt.sdt || "—"} mono />
-            <Field icon={MapPin} label="Địa chỉ" value={dt.diaChi || "—"} />
-            <Field icon={FileText} label="Email" value={dt.email || "—"} />
-          </Section>
+              {dt.chuyenMonChiTiet && dt.chuyenMonChiTiet.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {dt.chuyenMonChiTiet.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
 
-          <Section title="Tài chính">
-            <Field icon={CreditCard} label="Số tài khoản" value={dt.soTaiKhoan || "—"} mono />
-            <Field icon={Banknote} label="Ngân hàng" value={dt.nganHang || "—"} />
-            <Field icon={Hash} label="Mã số thuế" value={dt.maSoThue || "—"} mono />
-          </Section>
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 inline-flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-emerald-600" /> Điện thoại:
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">{dt.sdt || "—"}</span>
+                    {dt.sdt && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy("sdt", dt.sdt)}
+                        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-400 hover:text-teal-600 cursor-pointer"
+                        title="Sao chép SĐT"
+                      >
+                        {copiedKey === "sdt" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-          <Section title="📦 Lệnh cắt & lô hàng gia công">
-            <div className="pl-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-slate-600 dark:text-slate-300">
-                Tổng lệnh cắt gắn xưởng: <b className="text-teal-700 font-bold">{lots.length} lô</b>
-                {receivingCount > 0 && (
-                  <span className="ml-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold">
-                    {receivingCount} đang nhận
+                <div className="flex items-start justify-between gap-3">
+                  <span className="text-slate-500 inline-flex items-center gap-1.5 shrink-0">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400" /> Địa chỉ:
+                  </span>
+                  <span className="font-medium text-slate-800 dark:text-slate-200 text-right leading-relaxed">
+                    {dt.diaChi || "—"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500 inline-flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-slate-400" /> Email:
+                  </span>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">{dt.email || "—"}</span>
+                </div>
+
+                {(dt.cccd || dt.ngayHopTac) && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    {dt.cccd && (
+                      <span>CCCD: <b className="font-mono text-slate-700 dark:text-slate-300">{dt.cccd}</b></span>
+                    )}
+                    {dt.ngayHopTac && (
+                      <span>Hợp tác từ: <b className="text-slate-700 dark:text-slate-300">{dt.ngayHopTac}</b></span>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Cột phải: Ngân hàng, MST & Công nợ */}
+            <div className="rounded-2xl bg-white dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 p-4 space-y-3 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-700 pb-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-indigo-600" />
+                  Tài khoản ngân hàng & Công nợ
+                </span>
+                {dt.rating !== undefined && (
+                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600">
+                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                    {(dt.rating || 0).toFixed(1)}/5
                   </span>
                 )}
               </div>
-              {onOpenLots && (
-                <button
-                  type="button"
-                  onClick={onOpenLots}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Xem danh sách lô ({lots.length})
-                </button>
-              )}
-            </div>
-          </Section>
 
-          {/* === P0/P1 - 2026-08-07 - Cong no gia cong === */}
-          <Section title="💰 Công nợ gia công">
-            <Field icon={Banknote} label="Công nợ hiện tại" value={`${(dt.congNo || 0).toLocaleString("vi-VN")} ₫`} mono valueClass={dt.congNo && dt.congNo > 0 ? "text-rose-600 font-bold" : "text-slate-600"} />
-            <Field icon={CheckCircle2} label="Đã thanh toán" value={`${(dt.daThanhToan || 0).toLocaleString("vi-VN")} ₫`} mono valueClass="text-emerald-600" />
-            <Field icon={AlertTriangle} label="Còn lại" value={`${(dt.conLai ?? ((dt.congNo || 0) - (dt.daThanhToan || 0))).toLocaleString("vi-VN")} ₫`} mono valueClass={(dt.conLai || 0) > 0 ? "text-rose-700 font-extrabold" : "text-emerald-600 font-bold"} />
-            {dt.hanMucNo !== undefined && dt.hanMucNo > 0 && (
-              <Field icon={Shield} label="Hạn mức cho nợ" value={`${dt.hanMucNo.toLocaleString("vi-VN")} ₫`} mono valueClass={(dt.congNo || 0) > dt.hanMucNo ? "text-rose-600 font-bold" : "text-slate-700"} />
-            )}
-            {dt.phuongThucTT && <Field icon={CreditCard} label="Phương thức TT" value={dt.phuongThucTT} />}
-            {dt.thoiHanThanhToan !== undefined && <Field icon={FileText} label="Thời hạn thanh toán" value={`${dt.thoiHanThanhToan} ngày`} />}
-            {dt.ngayHopTac && <Field icon={FileText} label="Bắt đầu hợp tác" value={dt.ngayHopTac} />}
-            {dt.rating !== undefined && (
-              <div className="flex items-center gap-2 pl-2">
-                <span className="text-[10px] text-slate-500">Đánh giá:</span>
-                <div className="flex items-center gap-0.5">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <Star key={s} className={`w-3.5 h-3.5 ${s <= Math.round(dt.rating || 0) ? "fill-amber-400 text-amber-400" : "text-slate-300"}`} />
-                  ))}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-700 p-2.5 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Ngân hàng:</span>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 text-right">{dt.nganHang || "Chưa cập nhật"}</span>
                 </div>
-                <span className="text-sm font-bold text-amber-600">{(dt.rating || 0).toFixed(1)}/5</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Số tài khoản:</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono font-extrabold text-indigo-700 dark:text-indigo-300">{dt.soTaiKhoan || "—"}</span>
+                    {dt.soTaiKhoan && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy("stk", dt.soTaiKhoan)}
+                        className="p-1 rounded hover:bg-white dark:hover:bg-slate-800 text-slate-400 hover:text-indigo-600 cursor-pointer"
+                        title="Sao chép số tài khoản"
+                      >
+                        {copiedKey === "stk" ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Mã số thuế:</span>
+                  <span className="font-mono text-slate-700 dark:text-slate-300">{dt.maSoThue && dt.maSoThue !== "---" ? dt.maSoThue : "—"}</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-xl bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-800/50 p-2">
+                  <div className="text-[10px] font-semibold text-slate-500">Công nợ</div>
+                  <div className="font-mono text-xs font-extrabold text-rose-600 mt-0.5 tabular-nums">
+                    {(dt.congNo || 0).toLocaleString("vi-VN")}₫
+                  </div>
+                </div>
+                <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 p-2">
+                  <div className="text-[10px] font-semibold text-slate-500">Đã trả</div>
+                  <div className="font-mono text-xs font-extrabold text-emerald-600 mt-0.5 tabular-nums">
+                    {(dt.daThanhToan || 0).toLocaleString("vi-VN")}₫
+                  </div>
+                </div>
+                <div className="rounded-xl bg-slate-100/80 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2">
+                  <div className="text-[10px] font-semibold text-slate-500">Còn lại</div>
+                  <div className={`font-mono text-xs font-extrabold mt-0.5 tabular-nums ${conLai > 0 ? "text-rose-700" : "text-emerald-600"}`}>
+                    {conLai.toLocaleString("vi-VN")}₫
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pt-1">
+                <span>TT: <b className="text-slate-700 dark:text-slate-300">{dt.phuongThucTT || "Chuyển khoản"}</b></span>
+                {dt.hanMucNo !== undefined && dt.hanMucNo > 0 && (
+                  <span>Hạn mức: <b className="font-mono text-slate-700 dark:text-slate-300">{dt.hanMucNo.toLocaleString("vi-VN")}₫</b></span>
+                )}
+                {dt.thoiHanThanhToan !== undefined && (
+                  <span>Kỳ hạn: <b className="text-slate-700 dark:text-slate-300">{dt.thoiHanThanhToan} ngày</b></span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {dt.ghiChu && (
+            <div className="rounded-2xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-800/50 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+              <b>Ghi chú hồ sơ:</b> {dt.ghiChu}
+            </div>
+          )}
+
+          {/* Danh sách Lô hàng gia công theo Tháng ngay trong Chi Tiết */}
+          <div className="rounded-2xl bg-white dark:bg-slate-800/70 border border-slate-200/90 dark:border-slate-700 p-4 space-y-3 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2 border-b border-slate-100 dark:border-slate-700">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                  <Layers className="w-4 h-4 text-teal-600" />
+                  Chi tiết lô hàng gia công ({monthLots.length} lô)
+                </span>
+                <select
+                  value={detailMonth}
+                  onChange={(e) => setDetailMonth(e.target.value)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold border border-teal-200 dark:border-teal-800 bg-teal-50/60 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 focus:outline-none cursor-pointer"
+                >
+                  <option value="all">📅 Tất cả các tháng ({lots.length})</option>
+                  {detailMonths.map((m) => {
+                    const cnt = filterPartnerLotsByMonth(lots, m).length;
+                    return (
+                      <option key={m} value={m}>
+                        {formatMonthLabelVi(m)} ({cnt} lô)
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { id: "all" as const, label: `Tất cả (${monthLots.length})` },
+                  { id: "receiving" as const, label: `Đang nhận (${monthSummary.receivingLots})` },
+                  { id: "done" as const, label: `Hoàn thành (${monthSummary.completedLots})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setLotTab(t.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                      lotTab === t.id
+                        ? "bg-teal-600 text-white"
+                        : "bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                {onOpenLots && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenLots(detailMonth)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-bold hover:opacity-90 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Mở rộng & Chốt nhanh
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {visibleInlineLots.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-700 py-6 text-center text-xs text-slate-500">
+                Không có lô gia công nào trong {detailMonth === "all" ? "danh sách" : formatMonthLabelVi(detailMonth)}.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200/80 dark:border-slate-700">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 dark:bg-slate-800/80 text-left text-[10.5px] uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-2 px-3 font-bold">Mã Lệnh / SP</th>
+                      <th className="py-2 px-3 font-bold">Công đoạn phụ trách</th>
+                      <th className="py-2 px-3 font-bold text-center">Kỳ / Hạn</th>
+                      <th className="py-2 px-3 font-bold text-right">Sản lượng</th>
+                      <th className="py-2 px-3 font-bold text-center">Trạng thái</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {visibleInlineLots.map(({ lc, matchedStages, isReceiving, tongSL, hoanThanhSL, monthKey }) => (
+                      <tr key={lc.id} className="hover:bg-teal-50/30 dark:hover:bg-slate-800/40">
+                        <td className="py-2.5 px-3 align-top">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-mono font-extrabold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/40 px-1.5 py-0.5 rounded border border-teal-200/80">
+                              {lc.id}
+                            </span>
+                            {lc.maSP && (
+                              <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                                {lc.maSP}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300 mt-0.5 line-clamp-1">
+                            {lc.tenSP}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 align-top">
+                          <div className="flex flex-wrap gap-1">
+                            {matchedStages.map((st, idx) => (
+                              <span
+                                key={`${st.id}-${idx}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold"
+                              >
+                                {st.tenCongDoan}
+                                {st.donGia > 0 && (
+                                  <span className="font-mono text-teal-700 dark:text-teal-300">
+                                    · {st.donGia.toLocaleString("vi-VN")}₫
+                                  </span>
+                                )}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 align-top text-center whitespace-nowrap">
+                          <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                            {formatMonthLabelVi(monthKey)}
+                          </div>
+                          {lc.hanHoanThanh && (
+                            <div className="text-[10.5px] text-slate-400">Hạn: {lc.hanHoanThanh}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 align-top text-right whitespace-nowrap tabular-nums">
+                          <div className="font-mono font-extrabold text-slate-900 dark:text-white">
+                            {tongSL.toLocaleString("vi-VN")} SP
+                          </div>
+                          {hoanThanhSL > 0 && (
+                            <div className="text-[10.5px] font-semibold text-emerald-600">
+                              Xong: {hoanThanhSL.toLocaleString("vi-VN")}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 align-top text-center whitespace-nowrap">
+                          {isReceiving ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10.5px] font-bold">
+                              <Clock className="w-3 h-3" /> Đang nhận
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10.5px] font-bold">
+                              <CheckCircle2 className="w-3 h-3" /> Hoàn thành
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
-          </Section>
-
-          {dt.cccd && (
-            <Section title="Giấy tờ tùy thân">
-              <Field icon={Shield} label="CCCD" value={dt.cccd} mono />
-              {dt.cccdNgayCap && <Field icon={FileText} label="Ngày cấp" value={dt.cccdNgayCap} />}
-            </Section>
-          )}
-
-      {dt.ghiChu && (
-            <div className="bg-slate-50 rounded-lg p-3 text-xs text-slate-600">
-              <b>Ghi chú:</b> {dt.ghiChu}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </div>
@@ -1488,22 +1933,47 @@ const STAGE_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 function PartnerCuttingLotsModal({
   dt,
   lots,
+  initialMonth = "all",
+  currentMonthKey,
+  monthOptions = [],
   onCompleteStages,
   onClose,
 }: {
   dt: DoiTacGiaCong;
   lots: PartnerCuttingLot[];
+  initialMonth?: string;
+  currentMonthKey: string;
+  monthOptions?: string[];
   onCompleteStages?: (lenhId: string, stageIds: string[], qty: number) => Promise<void>;
   onClose: () => void;
 }) {
+  const [lotMonth, setLotMonth] = useState<string>(initialMonth || "all");
   const [tab, setTab] = useState<"all" | "receiving" | "done">("all");
   const [expandedLotId, setExpandedLotId] = useState<string | null>(null);
   const [completingId, setCompletingId] = useState<string | null>(null);
-  const receivingLots = useMemo(() => lots.filter((l) => l.isReceiving), [lots]);
-  const doneLots = useMemo(() => lots.filter((l) => !l.isReceiving), [lots]);
-  const totalQty = useMemo(() => lots.reduce((sum, l) => sum + l.tongSL, 0), [lots]);
 
-  const visibleLots = tab === "receiving" ? receivingLots : tab === "done" ? doneLots : lots;
+  useEffect(() => {
+    setLotMonth(initialMonth || "all");
+  }, [initialMonth, dt.ma]);
+
+  const modalMonths = useMemo(() => {
+    const merged = new Set<string>(monthOptions);
+    if (currentMonthKey) merged.add(currentMonthKey);
+    for (const l of lots) {
+      if (l.monthKey) merged.add(l.monthKey);
+    }
+    return Array.from(merged).sort((a, b) => b.localeCompare(a));
+  }, [lots, monthOptions, currentMonthKey]);
+
+  const monthFilteredLots = useMemo(
+    () => filterPartnerLotsByMonth(lots, lotMonth),
+    [lots, lotMonth]
+  );
+  const receivingLots = useMemo(() => monthFilteredLots.filter((l) => l.isReceiving), [monthFilteredLots]);
+  const doneLots = useMemo(() => monthFilteredLots.filter((l) => !l.isReceiving), [monthFilteredLots]);
+  const totalQty = useMemo(() => monthFilteredLots.reduce((sum, l) => sum + l.tongSL, 0), [monthFilteredLots]);
+
+  const visibleLots = tab === "receiving" ? receivingLots : tab === "done" ? doneLots : monthFilteredLots;
 
   return (
     <div
@@ -1540,9 +2010,10 @@ function PartnerCuttingLotsModal({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 my-4">
           <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 p-3">
             <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-              <Layers className="w-3.5 h-3.5 text-teal-600" /> Tổng lệnh cắt
+              <Layers className="w-3.5 h-3.5 text-teal-600" />
+              {lotMonth === "all" ? "Tổng lệnh cắt" : formatMonthLabelVi(lotMonth)}
             </div>
-            <div className="text-xl font-black text-slate-900 dark:text-white mt-0.5">{lots.length} lô</div>
+            <div className="text-xl font-black text-slate-900 dark:text-white mt-0.5">{monthFilteredLots.length} lô</div>
           </div>
           <div className="rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800 p-3">
             <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
@@ -1566,9 +2037,21 @@ function PartnerCuttingLotsModal({
 
         {/* Filter tabs */}
         <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <select
+              value={lotMonth}
+              onChange={(e) => setLotMonth(e.target.value)}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold border border-teal-200 dark:border-teal-800 bg-teal-50/60 dark:bg-teal-950/30 text-teal-800 dark:text-teal-200 focus:outline-none cursor-pointer"
+            >
+              <option value="all">📅 Tất cả tháng ({lots.length} lô)</option>
+              {modalMonths.map((m) => (
+                <option key={m} value={m}>
+                  {formatMonthLabelVi(m)} ({filterPartnerLotsByMonth(lots, m).length} lô)
+                </option>
+              ))}
+            </select>
             {[
-              { id: "all" as const, label: `Tất cả (${lots.length})` },
+              { id: "all" as const, label: `Tất cả (${monthFilteredLots.length})` },
               { id: "receiving" as const, label: `Đang nhận (${receivingLots.length})` },
               { id: "done" as const, label: `Hoàn thành (${doneLots.length})` },
             ].map((item) => (
