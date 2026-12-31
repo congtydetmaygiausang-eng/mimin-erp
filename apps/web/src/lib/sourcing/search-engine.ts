@@ -15,6 +15,15 @@ import { getStaticCoordinate } from "@/lib/data/hcm-coordinates";
 import { recordSearchHistory, type SearchHistoryCandidateSnapshot } from "@/lib/sourcing/search-history";
 export type Api0OperationObservation = any;
 import { buildB2BQueryVariants, evaluateB2BCandidate } from "@/lib/sourcing/b2b-company-policy";
+import {
+  NEWS_AND_PORTAL_DOMAINS,
+  buildFacebookGroupQueries,
+  extractFacebookWorkshopName,
+  isAllowedFacebookB2BUrl,
+  isFacebookUrl,
+  isNewsOrAggregatorDomain,
+  isOffIndustryMismatch,
+} from "@/lib/sourcing/sourcing-quality";
 
 /**
  * Auth/session context the caller must resolve before invoking runSourcingSearch.
@@ -64,6 +73,8 @@ export interface SourcingSearchParams {
    * song song) - không ảnh hưởng caller hiện tại (form nâng cao qua route.ts cũ).
    */
   locationPriority?: boolean;
+  /** Cho phép quét thêm các bài đăng / bình luận công khai trên Hội nhóm & Fanpage Facebook (qua chỉ mục Google/Serper/Brave/Tavily). */
+  includeFacebookGroups?: boolean;
 }
 
 export interface SourcingSearchResult {
@@ -91,11 +102,12 @@ const BLOCKED_SOURCE_DOMAINS = [
   "muaban.net", "vieclamtot.com", "chotot.com", "vieclam24h.vn", "topcv.vn",
   "careerbuilder.vn", "vietnamworks.com", "jobsgo.vn", "timviec365.vn", "indeed.com",
   "glints.com", "rongbay.com", "raovat.net", "pinterest.com", "youtube.com", "tiktok.com",
-  "shopee.vn", "lazada.vn", "tiki.vn", "sendo.vn", "facebook.com"
+  "shopee.vn", "lazada.vn", "tiki.vn", "sendo.vn", "facebook.com",
+  ...NEWS_AND_PORTAL_DOMAINS,
 ] as const;
 const ROLE_EVIDENCE_TERMS: Record<string, string[]> = {
   CUSTOMER: ["thương hiệu", "thời trang", "đặt may", "đồng phục", "đặt sỉ"],
-  SATELLITE_PROCESSOR: ["xưởng may", "gia công", "may mặc", "cắt", "thêu", "in", "quần", "áo", "trụ", "tròn"],
+  SATELLITE_PROCESSOR: ["xưởng may", "gia công may", "may gia công", "may mặc", "cắt may", "cắt vải", "xưởng cắt", "in lụa", "in pet", "in chuyển nhiệt", "in áo", "thêu vi tính", "xưởng thêu", "thêu nổi", "thêu xù", "wash", "nhuộm", "may quần", "may áo", "áo thun", "áo polo", "đồng phục"],
   MATERIAL_SUPPLIER: ["vải", "dệt", "sợi", "nhuộm", "cotton", "thun", "phụ liệu", "nguyên liệu", "bo", "cúc", "chỉ", "dây kéo", "polyester", "keo dựng", "mếch", "nhãn", "ren", "bao bì", "túi pe", "carton", "móc", "khuy bấm", "đinh tán"],
   PACKAGING_FINISHER: ["ủi", "đóng gói", "hoàn thiện", "bao bì", "kiểm hàng", "gấp xếp"],
 };
@@ -110,7 +122,7 @@ type CandidateEntityType = "HOUSEHOLD_BUSINESS" | "COMPANY" | "INDIVIDUAL_SELLER
 type QualificationTier = "QUALIFIED" | "NEEDS_VERIFICATION" | "INCOMPLETE";
 interface CandidateQualificationSignals { hasPhone: boolean; hasAddress: boolean; hasTaxCode: boolean; isFormalEntity: boolean; hasB2BCapability: boolean }
 interface CandidateSource { url:string;title:string;sourceType?:SourceEvidenceType;sourceProvider?:string;excerpt?:string;rawContent?:string;relevanceScore?:number;searchQuery?:string }
-interface SourceResult { title: string; url: string; content: string; rawContent?: string; latitude?: number; longitude?: number; score?:number; sourceType?:SourceEvidenceType; provider?:string; searchQuery?:string }
+interface SourceResult { title: string; url: string; content: string; rawContent?: string; latitude?: number; longitude?: number; phone?: string; website?: string; score?:number; sourceType?:SourceEvidenceType; provider?:string; searchQuery?:string }
 interface CompanyReaderFieldDecision { field?:unknown;status?:unknown;selected_value?:unknown;confidence?:unknown;evidence?:Array<{source_url?:unknown;excerpt?:unknown}> }
 interface CompanyReaderProfile { status?:unknown;fields?:CompanyReaderFieldDecision[];source_count?:unknown }
 interface CompanyReaderSourceReport {
@@ -176,7 +188,9 @@ function domainOf(value: string): string {
   catch { return ""; }
 }
 
-function blockedSource(value: string): boolean {
+function blockedSource(value: string, allowFacebook = false): boolean {
+  if (isNewsOrAggregatorDomain(value)) return true;
+  if (isFacebookUrl(value)) return allowFacebook ? !isAllowedFacebookB2BUrl(value) : true;
   const domain = domainOf(value);
   return BLOCKED_SOURCE_DOMAINS.some((blocked) => domain === blocked || domain.endsWith(`.${blocked}`));
 }
@@ -220,7 +234,7 @@ function classifySource(url:string,title:string,content:string):SourceEvidenceTy
 function candidateSource(source:SourceResult):CandidateSource{return{url:canonicalSourceUrl(source.url),title:source.title,sourceType:source.sourceType??classifySource(source.url,source.title,source.content),sourceProvider:source.provider??"WEB",excerpt:source.content.slice(0,4_000),rawContent:source.rawContent?.slice(0,50_000),relevanceScore:source.score,searchQuery:source.searchQuery}}
 
 function noiseListing(value: string): boolean {
-  return /\b(?:tuyển dụng|tìm việc|việc làm|lương cao|cần tuyển|ứng tuyển|nhận may tại nhà|rao vặt|mua bán|thanh lý|đăng tin)\b/i.test(value);
+  return /\b(?:tuyển dụng|tìm việc|việc làm|lương cao|cần tuyển|ứng tuyển|nhận may tại nhà|rao vặt|mua bán|thanh lý|đăng tin|tin nhanh chứng khoán|thông cáo báo chí|top\s*\d+\s*(?:xưởng|công ty)|\d+\+\s*(?:xưởng|công ty))\b/i.test(value);
 }
 
 function digits(value: string): string { return value.replace(/\D/g, ""); }
@@ -639,18 +653,19 @@ function isGenericCompanyName(value: string): boolean {
   return Array.from(tokenSet(name)).filter((token)=>!genericTokens.has(token)).length===0;
 }
 
-function isVerifiedBusinessCandidate(candidate: Candidate, role: string, query: string): boolean {
-  if (blockedSource(candidate.sourceUrl) || isGenericCompanyName(candidate.legalName) || noiseListing(candidate.sourceTitle)) return false;
+function isVerifiedBusinessCandidate(candidate: Candidate, role: string, query: string, allowFacebook = false): boolean {
+  if (blockedSource(candidate.sourceUrl, allowFacebook) || isGenericCompanyName(candidate.legalName) || noiseListing(candidate.sourceTitle)) return false;
   const identityText = `${candidate.legalName} ${candidate.capabilities.join(" ")} ${candidate.sourceTitle}`;
-  const roleRelevant = (ROLE_EVIDENCE_TERMS[role] ?? []).some((term) => normalized(identityText).includes(normalized(term)));
   const evidenceTextValue = `${identityText} ${(candidate.businessLines ?? []).join(" ")} ${candidate.companyIntroduction ?? ""} ${(candidate.sources ?? []).map((source) => `${source.title} ${source.excerpt ?? ""}`).join(" ")}`;
+  if (isOffIndustryMismatch(candidate.legalName, evidenceTextValue, candidate.sourceTitle)) return false;
   const queryTokens = tokenSet(query);
   const evidenceTokens = tokenSet(evidenceTextValue);
+  const roleRelevant = (ROLE_EVIDENCE_TERMS[role] ?? []).some((term) => normalized(identityText).includes(normalized(term)));
   const genericCapabilityTokens = new Set(["vai", "det", "soi", "may", "nguyen", "phu", "lieu", "cung", "cap", "san", "xuat", "cong", "ty", "xuong"]);
   const distinctiveTokens = Array.from(queryTokens).filter((token) => !genericCapabilityTokens.has(token));
   const distinctiveMatch = distinctiveTokens.length === 0 || distinctiveTokens.some((token) => evidenceTokens.has(token));
   const queryRelevant = overlapRatio(queryTokens, evidenceTokens) >= 0.5 && distinctiveMatch;
-  if (!roleRelevant || !queryRelevant) return false;
+  if ((!roleRelevant && !distinctiveMatch) || !queryRelevant) return false;
   const b2bDecision = evaluateB2BCandidate({
     legalName: candidate.legalName,
     entityType: candidate.entityType,
@@ -661,19 +676,25 @@ function isVerifiedBusinessCandidate(candidate: Candidate, role: string, query: 
     ],
     taxCode: candidate.taxCode,
   });
-  if (!b2bDecision.accepted) return false;
-  const businessName = /\b(?:công ty|tnhh|cổ phần|doanh nghiệp|nhà máy|xưởng|supplier|manufacturer)\b/i.test(candidate.legalName);
+  const isFacebookSocialLead = allowFacebook && isFacebookUrl(candidate.sourceUrl) && Boolean(candidate.phone);
+  if (!b2bDecision.accepted && !isFacebookSocialLead) return false;
   const identityEvidence = [candidate.address, candidate.phone, candidate.email, candidate.website, candidate.taxCode].filter(Boolean).length;
-  const officialWebsite = Boolean(candidate.website && !blockedSource(candidate.website));
-  return identityEvidence >= 2 || Boolean(candidate.taxCode) || (businessName && identityEvidence >= 1) || (officialWebsite && identityEvidence >= 1);
+  const officialWebsite = Boolean(candidate.website && !blockedSource(candidate.website, false) && !isFacebookUrl(candidate.website));
+  const hasDirectContact = Boolean(candidate.phone || candidate.email || validTaxCode(candidate.taxCode));
+  // Không đưa bài báo/tiêu đề SEO chung chung (thiếu cả SĐT, email, MST, website thật) vào Đúng năng lực (EXACT).
+  return (hasDirectContact && (Boolean(candidate.address) || Boolean(validTaxCode(candidate.taxCode)) || officialWebsite || identityEvidence >= 2))
+    || (officialWebsite && Boolean(candidate.address) && identityEvidence >= 2)
+    || isFacebookSocialLead;
 }
 
-function isRelatedBusinessCandidate(candidate: Candidate, role: string, query: string): boolean {
-  if (blockedSource(candidate.sourceUrl) || isGenericCompanyName(candidate.legalName) || noiseListing(candidate.sourceTitle)) return false;
+function isRelatedBusinessCandidate(candidate: Candidate, role: string, query: string, allowFacebook = false): boolean {
+  if (blockedSource(candidate.sourceUrl, allowFacebook) || isGenericCompanyName(candidate.legalName) || noiseListing(candidate.sourceTitle)) return false;
+  const evidenceRaw = `${candidate.legalName} ${candidate.capabilities.join(" ")} ${(candidate.businessLines ?? []).join(" ")} ${candidate.companyIntroduction ?? ""} ${candidate.sourceTitle}`;
+  if (isOffIndustryMismatch(candidate.legalName, evidenceRaw, candidate.sourceTitle)) return false;
   const businessName = /\b(?:công ty|tnhh|cổ phần|doanh nghiệp|nhà máy|xưởng|supplier|manufacturer)\b/i.test(candidate.legalName);
   const identityEvidence = [candidate.address, candidate.phone, candidate.email, candidate.website, candidate.taxCode].filter(Boolean).length;
   if (identityEvidence < 2 && !candidate.taxCode && !(businessName && identityEvidence >= 1)) return false;
-  const evidence = normalized(`${candidate.legalName} ${candidate.capabilities.join(" ")} ${(candidate.businessLines ?? []).join(" ")} ${candidate.companyIntroduction ?? ""} ${candidate.sourceTitle}`);
+  const evidence = normalized(evidenceRaw);
   const b2bDecision = evaluateB2BCandidate({
     legalName: candidate.legalName,
     entityType: candidate.entityType,
@@ -684,11 +705,12 @@ function isRelatedBusinessCandidate(candidate: Candidate, role: string, query: s
     ],
     taxCode: candidate.taxCode,
   });
-  if (!b2bDecision.accepted) return false;
+  const isFacebookSocialLead = allowFacebook && isFacebookUrl(candidate.sourceUrl) && Boolean(candidate.phone);
+  if (!b2bDecision.accepted && !isFacebookSocialLead) return false;
   const roleRelevant = (ROLE_EVIDENCE_TERMS[role] ?? []).some((term) => evidence.includes(normalized(term)));
   const queryTokens = tokenSet(query);
   const evidenceTokens = tokenSet(evidence);
-  return roleRelevant && overlapRatio(queryTokens, evidenceTokens) >= 0.2;
+  return (roleRelevant || overlapRatio(queryTokens, evidenceTokens) >= 0.4) && overlapRatio(queryTokens, evidenceTokens) >= 0.2;
 }
 
 function candidateGeocodeQueries(candidate: Candidate, searchLocation: string): string[] {
@@ -918,24 +940,28 @@ function isDirectorySearchQuery(value: string): boolean {
   return /\bsite:(?:www\.)?(?:trangvangvietnam\.com|nhungtrangvang\.com)\b/i.test(value);
 }
 
-function balanceSearchQueries(queries: string[], fallback: string[], budget: number): string[] {
+function balanceSearchQueries(queries: string[], fallback: string[], budget: number, includeFacebookGroups = false, fbQueries: string[] = []): string[] {
   const unique = Array.from(new Set([...queries, ...fallback].map((item) => item.trim()).filter(Boolean)));
   const official = unique.filter((item) => !isDirectorySearchQuery(item));
   const directories = unique.filter(isDirectorySearchQuery).slice(0, 2);
-  return [...official, ...directories].slice(0, budget);
+  const social = includeFacebookGroups ? fbQueries.slice(0, 3) : [];
+  const coreSlots = Math.max(4, budget - social.length);
+  return [...[...official, ...directories].slice(0, coreSlots), ...social].slice(0, budget);
 }
 
-function fallbackQueryPlan(query: string, location: string, role: string, radiusKm: number): string[] {
+function fallbackQueryPlan(query: string, location: string, role: string, radiusKm: number, includeFacebookGroups = false): string[] {
   const budget = queryBudgetForRadius(radiusKm);
   const queries = buildB2BQueryVariants(query, location, role);
-  return balanceSearchQueries(queries, [], budget);
+  const fbQueries = includeFacebookGroups ? buildFacebookGroupQueries(query, location, role) : [];
+  return balanceSearchQueries(queries, [], budget, includeFacebookGroups, fbQueries);
 }
 
-async function buildQueryPlan(query: string, location: string, role: string, learning: LearningProfile, radiusKm: number): Promise<string[]> {
+async function buildQueryPlan(query: string, location: string, role: string, learning: LearningProfile, radiusKm: number, includeFacebookGroups = false): Promise<string[]> {
   const budget = queryBudgetForRadius(radiusKm);
   const learnedQueries = learning.applied ? learning.preferredTerms.slice(0, 3).map((term) => `${query} ${term} ${location}`) : [];
   const searchAreas = [location]; // Chỉ dùng location chính cho truy vấn ban đầu để tránh lan man sang quận khác
-  const fallback = balanceSearchQueries([...fallbackQueryPlan(query, location, role, radiusKm), ...learnedQueries], [], budget);
+  const fbQueries = includeFacebookGroups ? buildFacebookGroupQueries(query, location, role) : [];
+  const fallback = balanceSearchQueries([...fallbackQueryPlan(query, location, role, radiusKm, includeFacebookGroups), ...learnedQueries], [], budget, includeFacebookGroups, fbQueries);
   const minimaxKey = process.env.MINIMAX_API_KEY?.trim();
   const deepseekKey = process.env.DEEPSEEK_API_KEY?.trim();
   const key = minimaxKey || deepseekKey;
@@ -970,7 +996,7 @@ async function buildQueryPlan(query: string, location: string, role: string, lea
       .map((item) => item.trim().slice(0, 180))
       .filter((item) => item.length >= 4);
     const b2bOnly = aiQueries.filter((item) => !/\b(?:cửa hàng|bán lẻ|theo mét|giá rẻ|tuyển dụng|rao vặt)\b/i.test(item));
-    return balanceSearchQueries(b2bOnly, fallback, budget);
+    return balanceSearchQueries(b2bOnly, fallback, budget, includeFacebookGroups, fbQueries);
   } catch {
     return fallback;
   }
@@ -1227,15 +1253,18 @@ async function loadLearningProfile(client: SupabaseClient, role: string): Promis
   } catch { return empty; }
 }
 
-async function searchTavily(queries: string[]): Promise<SourceResult[]> {
+async function searchTavily(queries: string[], includeFacebookGroups = false): Promise<SourceResult[]> {
   const key = process.env.TAVILY_API_KEY;
   if (!key) return [];
+  const excludedDomains = includeFacebookGroups
+    ? BLOCKED_SOURCE_DOMAINS.filter((domain) => domain !== "facebook.com")
+    : [...BLOCKED_SOURCE_DOMAINS];
   const batches = await Promise.allSettled(queries.slice(0, 16).map(async (searchQuery, index) => {
     const advanced=index>=3;
     const response = await fetch("https://api.tavily.com/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ api_key: key, query: `${searchQuery} Việt Nam`, topic:"general", country:"vietnam", search_depth:advanced?"advanced":"basic", max_results: advanced ? 10 : 20, chunks_per_source: advanced ? 5 : undefined, include_raw_content:advanced?"text":false, include_answer:false, exclude_domains:[...BLOCKED_SOURCE_DOMAINS] }),
+      body: JSON.stringify({ api_key: key, query: `${searchQuery} Việt Nam`, topic:"general", country:"vietnam", search_depth:advanced?"advanced":"basic", max_results: advanced ? 10 : 20, chunks_per_source: advanced ? 5 : undefined, include_raw_content:advanced?"text":false, include_answer:false, exclude_domains:excludedDomains }),
       signal: AbortSignal.timeout(25_000),
     });
     if (!response.ok) {
@@ -1695,18 +1724,31 @@ interface GooglePlaceNewResult {
   formattedAddress?: string;
   businessStatus?: string;
   location?: { latitude?: number; longitude?: number };
+  nationalPhoneNumber?: string;
+  internationalPhoneNumber?: string;
+  websiteUri?: string;
 }
 
 function googlePlaceSource(place: GooglePlaceNewResult): SourceResult | null {
   const title = place.displayName?.text?.trim() ?? "";
   const placeId = place.id?.trim() ?? "";
   if (!title || !placeId || place.businessStatus === "CLOSED_PERMANENTLY") return null;
+  const rawPhone = place.nationalPhoneNumber?.trim() || place.internationalPhoneNumber?.trim() || "";
+  const phone = rawPhone ? (normalizeVietnamPhone(rawPhone) || rawPhone) : "";
+  const website = place.websiteUri?.trim() ?? "";
+  const contentParts = [
+    place.formattedAddress ? `Địa chỉ: ${place.formattedAddress}` : "",
+    phone ? `Điện thoại: ${phone}` : "",
+    website ? `Website: ${website}` : "",
+  ].filter(Boolean);
   return {
     title,
     url: `https://www.google.com/maps/place/?q=place_id:${encodeURIComponent(placeId)}`,
-    content: place.formattedAddress ?? "",
+    content: contentParts.join("\n"),
     latitude: place.location?.latitude,
     longitude: place.location?.longitude,
+    phone: phone || undefined,
+    website: website || undefined,
     provider: "GOOGLE_PLACES",
     sourceType: "MAP",
   };
@@ -1717,7 +1759,7 @@ async function searchGooglePlaces(query: string, location: string, queries: stri
   if (!key) return [];
   const placeQueries = Array.from(new Set([
     `${query} ${location}`,
-    ...queries.slice(0, 2),
+    ...queries.filter((q) => !/\bsite:/i.test(q)).slice(0, 2),
   ])).slice(0, 3);
   const batches = await Promise.allSettled(placeQueries.map(async (searchQuery) => {
     const modernResponse = await fetch("https://places.googleapis.com/v1/places:searchText", {
@@ -1725,7 +1767,7 @@ async function searchGooglePlaces(query: string, location: string, queries: stri
       headers: {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": key,
-        "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.businessStatus,places.location",
+        "X-Goog-FieldMask": "places.id,places.displayName,places.formattedAddress,places.businessStatus,places.location,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri",
       },
       body: JSON.stringify({ textQuery: `${searchQuery}, Việt Nam`, languageCode: "vi", regionCode: "VN", maxResultCount: 20 }),
       signal: AbortSignal.timeout(20_000),
@@ -1875,17 +1917,18 @@ function api0DiscoveryOperations(
 // "Search Router Phase 1" - mục đích tiết kiệm API call cho câu hỏi có yếu tố khu vực rõ.
 const LOCATION_PRIORITY_SUFFICIENT_SOURCES = 8;
 
-function dedupeSources(sources: SourceResult[]): SourceResult[] {
-  return Array.from(new Map(sources.filter((item) => !blockedSource(item.url) && !noiseListing(`${item.title} ${item.content}`)).map((item) => [canonicalSourceUrl(item.url), { ...item, url: canonicalSourceUrl(item.url) }])).values());
+function dedupeSources(sources: SourceResult[], allowFacebook = false): SourceResult[] {
+  return Array.from(new Map(sources.filter((item) => !blockedSource(item.url, allowFacebook) && !noiseListing(`${item.title} ${item.content}`)).map((item) => [canonicalSourceUrl(item.url), { ...item, url: canonicalSourceUrl(item.url) }])).values());
 }
 
 async function searchSources(
   query: string,
   location: string,
   queries: string[],
-  options?: { locationPriority?: boolean },
+  options?: { locationPriority?: boolean; includeFacebookGroups?: boolean },
 ): Promise<{ provider: string; items: SourceResult[]; providerHealth: ProviderHealthEntry[]; api0Operations: Api0OperationObservation[] }> {
   const locationPriority = options?.locationPriority ?? false;
+  const includeFacebookGroups = options?.includeFacebookGroups ?? false;
   const api0Durations = new Map<string, number>();
   const api0PlannedRequests: Record<string, number> = {
     Tavily: process.env.TAVILY_API_KEY ? Math.min(queries.length, 16) : 0,
@@ -1897,16 +1940,11 @@ async function searchSources(
     OpenStreetMap: 1,
   };
 
-  // Search Router Phase 1: khi câu hỏi có yếu tố vị trí (search_partners luôn có location bắt
-  // buộc), thử Google Places trước - nếu đã đủ ứng viên thì KHÔNG gọi 4 nguồn web-discovery
-  // còn lại (tiết kiệm chi phí thật, không phải tối ưu giả định). Đường gọi cũ (form nâng cao
-  // qua /api/v1/sourcing/search) không truyền locationPriority nên hành vi giữ nguyên y hệt
-  // trước đây - luôn fan-out cả 5 nguồn song song.
   if (locationPriority) {
     const placesSettled = await Promise.allSettled([observeApi0Call("Google Places", api0Durations, () => searchGooglePlaces(query, location, queries))]);
     const googlePlaces = placesSettled[0];
     const placesItems = googlePlaces.status === "fulfilled" ? googlePlaces.value : [];
-    const placesUnique = dedupeSources(placesItems);
+    const placesUnique = dedupeSources(placesItems, includeFacebookGroups);
     const placesHealth: ProviderHealthEntry = {
       name: "Google Places",
       status: !process.env.GOOGLE_MAPS_API_KEY ? "DISABLED" : googlePlaces.status === "rejected" ? "ERROR" : placesItems.length ? "OK" : "EMPTY",
@@ -1914,7 +1952,8 @@ async function searchSources(
       code: googlePlaces.status === "rejected" ? providerErrorCode(googlePlaces.reason) : undefined,
     };
 
-    if (placesUnique.length >= LOCATION_PRIORITY_SUFFICIENT_SOURCES) {
+    const fbOnlyQueries = includeFacebookGroups ? queries.filter((item) => /\bsite:(?:www\.|m\.)?facebook\.com\b/i.test(item)) : [];
+    if (placesUnique.length >= LOCATION_PRIORITY_SUFFICIENT_SOURCES && !fbOnlyQueries.length) {
       const skipped = (name: string): ProviderHealthEntry => ({ name, status: "SKIPPED", count: 0, code: "SUFFICIENT_LOCATION_RESULTS" });
       const providerHealth = [placesHealth, skipped("Tavily"), skipped("Brave"), skipped("Gemini"), skipped("OpenAI"), skipped("Serper (Google)")];
       const items = placesUnique.slice(0, MAX_DISCOVERY_SOURCES);
@@ -1926,16 +1965,53 @@ async function searchSources(
       };
     }
 
+    if (placesUnique.length >= LOCATION_PRIORITY_SUFFICIENT_SOURCES && fbOnlyQueries.length) {
+      // Đủ nguồn Google Places -> chỉ chạy thêm đúng các truy vấn Hội nhóm Facebook trên Serper/Tavily/Brave
+      const [fbSerper, fbTavily, fbBrave] = await Promise.allSettled([
+        observeApi0Call("Serper (Google)", api0Durations, () => searchSerper(fbOnlyQueries)),
+        observeApi0Call("Tavily", api0Durations, () => searchTavily(fbOnlyQueries, true)),
+        observeApi0Call("Brave", api0Durations, () => searchBrave(fbOnlyQueries)),
+      ]);
+      const fbSources = [
+        ...placesUnique,
+        ...(fbSerper.status === "fulfilled" ? fbSerper.value : []),
+        ...(fbTavily.status === "fulfilled" ? fbTavily.value : []),
+        ...(fbBrave.status === "fulfilled" ? fbBrave.value : []),
+      ];
+      const items = dedupeSources(fbSources, true).slice(0, MAX_DISCOVERY_SOURCES);
+      const skipped = (name: string): ProviderHealthEntry => ({ name, status: "SKIPPED", count: 0, code: "SUFFICIENT_LOCATION_RESULTS" });
+      const providerHealth: ProviderHealthEntry[] = [
+        placesHealth,
+        { name: "Tavily", status: !process.env.TAVILY_API_KEY ? "DISABLED" : fbTavily.status === "rejected" ? "ERROR" : fbTavily.value.length ? "OK" : "EMPTY", count: fbTavily.status === "fulfilled" ? fbTavily.value.length : 0 },
+        { name: "Brave", status: !process.env.BRAVE_SEARCH_API_KEY ? "DISABLED" : fbBrave.status === "rejected" ? "ERROR" : fbBrave.value.length ? "OK" : "EMPTY", count: fbBrave.status === "fulfilled" ? fbBrave.value.length : 0 },
+        skipped("Gemini"),
+        skipped("OpenAI"),
+        { name: "Serper (Google)", status: !process.env.SERPER_API_KEY ? "DISABLED" : fbSerper.status === "rejected" ? "ERROR" : fbSerper.value.length ? "OK" : "EMPTY", count: fbSerper.status === "fulfilled" ? fbSerper.value.length : 0 },
+      ];
+      const providers = [
+        "GOOGLE_PLACES",
+        fbSerper.status === "fulfilled" && fbSerper.value.length ? "SERPER" : "",
+        fbTavily.status === "fulfilled" && fbTavily.value.length ? "TAVILY" : "",
+        fbBrave.status === "fulfilled" && fbBrave.value.length ? "BRAVE" : "",
+      ].filter(Boolean);
+      return {
+        provider: providers.join("+") || "GOOGLE_PLACES",
+        items,
+        providerHealth,
+        api0Operations: api0DiscoveryOperations(providerHealth, items, api0Durations, api0PlannedRequests),
+      };
+    }
+
     // Chưa đủ - fan-out phần còn lại như bình thường, gộp với Places đã có.
     const [tavily, brave, gemini, openai, serper] = await Promise.allSettled([
-      observeApi0Call("Tavily", api0Durations, () => searchTavily(queries)),
+      observeApi0Call("Tavily", api0Durations, () => searchTavily(queries, includeFacebookGroups)),
       observeApi0Call("Brave", api0Durations, () => searchBrave(queries)),
       observeApi0Call("Gemini", api0Durations, () => searchGemini(query, location, queries)),
       observeApi0Call("OpenAI", api0Durations, () => searchOpenAI(query, location, queries)),
       observeApi0Call("Serper (Google)", api0Durations, () => searchSerper(queries)),
     ]);
     const sources = [...placesUnique, ...(tavily.status === "fulfilled" ? tavily.value : []), ...(brave.status === "fulfilled" ? brave.value : []), ...(gemini.status === "fulfilled" ? gemini.value : []), ...(openai.status === "fulfilled" ? openai.value : []), ...(serper.status === "fulfilled" ? serper.value : [])];
-    const unique = dedupeSources(sources);
+    const unique = dedupeSources(sources, includeFacebookGroups);
     const providers = [
       "GOOGLE_PLACES",
       tavily.status === "fulfilled" && tavily.value.length ? "TAVILY" : "",
@@ -1963,7 +2039,7 @@ async function searchSources(
 
   // Hành vi mặc định (giữ nguyên y hệt trước Phase 1) - luôn fan-out cả 5 nguồn song song.
   const [tavily, brave, gemini, googlePlaces, openai, serper] = await Promise.allSettled([
-    observeApi0Call("Tavily", api0Durations, () => searchTavily(queries)),
+    observeApi0Call("Tavily", api0Durations, () => searchTavily(queries, includeFacebookGroups)),
     observeApi0Call("Brave", api0Durations, () => searchBrave(queries)),
     observeApi0Call("Gemini", api0Durations, () => searchGemini(query, location, queries)),
     observeApi0Call("Google Places", api0Durations, () => searchGooglePlaces(query, location, queries)),
@@ -1978,7 +2054,7 @@ async function searchSources(
     ...(openai.status === "fulfilled" ? openai.value : []),
     ...(serper.status === "fulfilled" ? serper.value : []),
   ];
-  const unique = dedupeSources(sources);
+  const unique = dedupeSources(sources, includeFacebookGroups);
   const providers = [
     tavily.status === "fulfilled" && tavily.value.length ? "TAVILY" : "",
     brave.status === "fulfilled" && brave.value.length ? "BRAVE" : "",
@@ -2006,9 +2082,34 @@ async function searchSources(
 
 function fallbackCandidates(query: string, sources: SourceResult[]): Candidate[] {
   return sources.flatMap((source) => {
-    const legalName = cleanCompanyLegalName(source.title);
+    const isFb = isFacebookUrl(source.url);
+    const legalName = isFb ? extractFacebookWorkshopName(source.title, source.content, query) : cleanCompanyLegalName(source.title);
     if (!legalName || isGenericCompanyName(legalName)) return [];
-    return [{ legalName, address: postalAddress(source.content), province: "", district: "", phone: "", email: "", taxCode: "", website: "", latitude: source.latitude ?? null, longitude: source.longitude ?? null, capabilities: [query], sourceUrl: source.url, sourceTitle: source.title, sources:[candidateSource(source)], confidence: 50, verifiedFields: source.latitude !== undefined ? ["coordinates"] : [], verificationStatus: "UNVERIFIED" as const, lastVerifiedAt: new Date().toISOString() }];
+    const phone = firstVietnamPhone(source.phone ?? `${source.title}\n${source.content}`);
+    const website = source.website && !isFacebookUrl(source.website) ? source.website : "";
+    return [{
+      legalName,
+      address: postalAddress(source.content),
+      province: "",
+      district: "",
+      phone,
+      phones: phone ? [phone] : [],
+      zaloPhone: isFb ? phone : "",
+      email: "",
+      taxCode: "",
+      website,
+      facebookUrl: isFb ? canonicalSourceUrl(source.url) : "",
+      latitude: source.latitude ?? null,
+      longitude: source.longitude ?? null,
+      capabilities: [query],
+      sourceUrl: source.url,
+      sourceTitle: source.title,
+      sources:[candidateSource(source)],
+      confidence: 50,
+      verifiedFields: [source.latitude !== undefined ? "coordinates" : "", phone ? "phone" : "", website ? "website" : ""].filter(Boolean),
+      verificationStatus: "UNVERIFIED" as const,
+      lastVerifiedAt: new Date().toISOString(),
+    }];
   }).slice(0, 20);
 }
 
@@ -2018,34 +2119,48 @@ function fallbackCandidates(query: string, sources: SourceResult[]): Candidate[]
  * vì model bỏ qua nó trong một batch lớn. Bộ trích xuất này chỉ nhận nguồn có:
  * tên doanh nghiệp, bằng chứng đúng năng lực và ít nhất một neo nhận diện.
  */
-function deterministicSourceCandidates(query: string, role: string, sources: SourceResult[]): Candidate[] {
+function deterministicSourceCandidates(query: string, role: string, sources: SourceResult[], allowFacebook = false): Candidate[] {
   const queryTokens = tokenSet(query);
   const roleTerms = ROLE_EVIDENCE_TERMS[role] ?? [];
   return sources.flatMap((source) => {
-    if (blockedSource(source.url) || noiseListing(`${source.title} ${source.content}`)) return [];
-    const legalName = cleanCompanyLegalName(source.title);
-    // Không dùng tiêu đề bài viết chung làm tên công ty. Các thương hiệu/xưởng
-    // không có tên pháp lý rõ ràng vẫn được DeepSeek xử lý ở tầng chính.
-    const hasFormalIdentity = /\b(?:công\s*ty|cty|tnhh|trách nhiệm hữu hạn|cổ phần|doanh nghiệp tư nhân|dntn|hộ kinh doanh)\b/i.test(legalName);
-    if (isGenericCompanyName(legalName) || !hasFormalIdentity) return [];
+    if (blockedSource(source.url, allowFacebook) || noiseListing(`${source.title} ${source.content}`)) return [];
     const body = `${source.title}\n${source.content}\n${source.rawContent ?? ""}`;
-    const bodyTokens = tokenSet(body);
-    const queryRelevant = overlapRatio(queryTokens, bodyTokens) >= 0.5;
-    const roleRelevant = roleTerms.some((term) => normalized(body).includes(normalized(term)));
-    if (!queryRelevant || !roleRelevant) return [];
+    const isFb = allowFacebook && isFacebookUrl(source.url);
+    const isMap = source.sourceType === "MAP";
+    const legalName = isFb
+      ? extractFacebookWorkshopName(source.title, body, query)
+      : cleanCompanyLegalName(source.title);
+    if (!legalName || isGenericCompanyName(legalName) || isOffIndustryMismatch(legalName, body, source.title)) return [];
 
-    const phone = firstVietnamPhone(body);
+    const hasFormalIdentity = /\b(?:công\s*ty|cty|tnhh|trách nhiệm hữu hạn|cổ phần|doanh nghiệp tư nhân|dntn|hộ kinh doanh)\b/i.test(legalName);
+    const hasWorkshopIdentity = /\b(?:xưởng|nhà\s*may|cơ\s*sở)\b/i.test(legalName);
+    if (!hasFormalIdentity && !isMap && !(isFb && (hasWorkshopIdentity || Boolean(firstVietnamPhone(body))))) return [];
+
+    const bodyTokens = tokenSet(body);
+    const queryRelevant = overlapRatio(queryTokens, bodyTokens) >= (isFb || isMap ? 0.3 : 0.5);
+    const roleRelevant = roleTerms.some((term) => normalized(body).includes(normalized(term)));
+    if (!queryRelevant && !roleRelevant) return [];
+    if (isFb && !roleRelevant) return [];
+
+    const phone = firstVietnamPhone(source.phone ?? body);
+    if (isFb && !phone) return [];
+
     const email = body.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/i)?.[0]?.toLowerCase() ?? "";
     const taxCode = body.match(/(?:mã số thuế|mst|tax code)\s*[:#-]?\s*(\d{10}(?:-?\d{3})?)/i)?.[1] ?? "";
     const address = postalAddress(body);
-    // Không suy domain của trang nguồn thành website công ty: một bài báo hoặc
-    // danh bạ có thể chứa nhiều doanh nghiệp và sẽ làm gộp nhầm theo domain.
-    const website = "";
-    const verifiedFields = [address ? "address" : "", phone ? "phone" : "", email ? "email" : "", taxCode ? "taxCode" : "", source.latitude !== undefined && source.longitude !== undefined ? "coordinates" : ""].filter(Boolean);
-    const identityEvidence = [address, phone, email, taxCode].filter(Boolean).length;
-    if (identityEvidence < 2 && !taxCode) return [];
-    const matchedCapability = Array.from(queryTokens).filter((token) => bodyTokens.has(token)).join(" ");
-    if (!matchedCapability) return [];
+    const website = isMap && source.website && !isFacebookUrl(source.website) ? source.website : "";
+    const facebookUrl = isFb ? canonicalSourceUrl(source.url) : "";
+    const verifiedFields = [
+      address ? "address" : "",
+      phone ? "phone" : "",
+      email ? "email" : "",
+      taxCode ? "taxCode" : "",
+      website ? "website" : "",
+      source.latitude !== undefined && source.longitude !== undefined ? "coordinates" : "",
+    ].filter(Boolean);
+    const identityEvidence = [address, phone, email, taxCode, website].filter(Boolean).length;
+    if (!isFb && identityEvidence < 2 && !taxCode && !(isMap && (phone || website) && address)) return [];
+    const matchedCapability = Array.from(queryTokens).filter((token) => bodyTokens.has(token)).join(" ") || query;
     const sourceLink = candidateSource(source);
     return [{
       legalName,
@@ -2054,17 +2169,19 @@ function deterministicSourceCandidates(query: string, role: string, sources: Sou
       district: "",
       phone,
       phones: phone ? [phone] : [],
+      zaloPhone: isFb ? phone : "",
       email,
       taxCode,
       website,
-      entityType: "COMPANY",
+      facebookUrl,
+      entityType: hasFormalIdentity ? "COMPANY" : hasWorkshopIdentity ? "HOUSEHOLD_BUSINESS" : isFb ? "INDIVIDUAL_SELLER" : "HOUSEHOLD_BUSINESS",
       latitude: source.latitude ?? null,
       longitude: source.longitude ?? null,
       capabilities: [matchedCapability],
       sourceUrl: source.url,
       sourceTitle: source.title,
       sources: [sourceLink],
-      confidence: Math.max(55, Math.min(78, Math.round((source.score ?? 0.55) * 100))),
+      confidence: Math.max(55, Math.min(82, Math.round((source.score ?? (isMap ? 0.72 : 0.58)) * 100))),
       verifiedFields,
       verificationStatus: verificationStatus(verifiedFields, 1),
       lastVerifiedAt: new Date().toISOString(),
@@ -2430,10 +2547,11 @@ export async function runSourcingSearch(params: SourcingSearchParams, auth: Sour
   // output is passed into resolveCenter/buildQueryPlan/searchSources.
 
   try {
+    const includeFacebookGroups = Boolean(params.includeFacebookGroups);
     const center = await resolveCenter(location, params.center ?? undefined);
     if (!center) throw new SourcingSearchError("Không xác minh được vị trí trung tâm. Hãy nhập đầy đủ quận/huyện, tỉnh/thành phố hoặc dùng Vị trí hiện tại.", 422);
     const learning = await loadLearningProfile(auth.client, role);
-    let searchQueries = await observeApi0Call("DeepSeek Query Planner", api0ProcessingDurations, () => buildQueryPlan(query, location, role, learning, radiusKm));
+    let searchQueries = await observeApi0Call("DeepSeek Query Planner", api0ProcessingDurations, () => buildQueryPlan(query, location, role, learning, radiusKm, includeFacebookGroups));
     api0Operations.push({
       name: "DeepSeek Query Planner", role: "QUERY_PLANNING",
       status: process.env.DEEPSEEK_API_KEY ? "OK" : "DISABLED",
@@ -2442,13 +2560,13 @@ export async function runSourcingSearch(params: SourcingSearchParams, auth: Sour
       rawItems: searchQueries.length, uniqueItems: new Set(searchQueries).size,
       code: process.env.DEEPSEEK_API_KEY ? "AI_OR_SAFE_FALLBACK" : "SAFE_FALLBACK",
     });
-    const source = await searchSources(query, location, searchQueries, { locationPriority: params.locationPriority ?? false });
+    const source = await searchSources(query, location, searchQueries, { locationPriority: params.locationPriority ?? false, includeFacebookGroups });
     api0Operations.push(...source.api0Operations);
     let discoverySeed = source.items;
     let expansionHealth: ProviderHealthEntry[] = [];
     let discoveryExpanded = false;
     let discoveryExpansionRadiusKm: number | null = null;
-    const preliminaryCandidates = deterministicSourceCandidates(query, role, discoverySeed);
+    const preliminaryCandidates = deterministicSourceCandidates(query, role, discoverySeed, includeFacebookGroups);
     if (locationMode === "PREFER" && preliminaryCandidates.length < 10) {
       const expansionPlan = buildExpansionQueries(query, location, role, radiusKm, searchQueries);
       if (expansionPlan) {
@@ -2456,7 +2574,7 @@ export async function runSourcingSearch(params: SourcingSearchParams, auth: Sour
         expansionHealth = expanded.health;
         api0Operations.push(...expanded.operations);
         const beforeCount = discoverySeed.length;
-        discoverySeed = dedupeSources([...discoverySeed, ...expanded.items]).slice(0, MAX_DISCOVERY_SOURCES);
+        discoverySeed = dedupeSources([...discoverySeed, ...expanded.items], includeFacebookGroups).slice(0, MAX_DISCOVERY_SOURCES);
         discoveryExpanded = discoverySeed.length > beforeCount;
         discoveryExpansionRadiusKm = expansionPlan.radiusKm;
         searchQueries = Array.from(new Set([...searchQueries, ...expansionPlan.queries]));
@@ -2499,7 +2617,7 @@ export async function runSourcingSearch(params: SourcingSearchParams, auth: Sour
       },
     );
 
-    const supplementalCandidates = deterministicSourceCandidates(query, role, discoverySources);
+    const supplementalCandidates = deterministicSourceCandidates(query, role, discoverySources, includeFacebookGroups);
     const normalizationPool = [...directoryCandidates, ...normalizedCandidates, ...supplementalCandidates];
     const readerMerge = enrichCandidatesFromReadSources(normalizationPool, companyReader.items);
     api0Operations.push({
@@ -2521,11 +2639,11 @@ export async function runSourcingSearch(params: SourcingSearchParams, auth: Sour
       plannedRequests: geminiApiKeys().length ? Math.min(enrichment.candidates.filter((candidate) => !candidate.phone || !candidate.address).length, 10) : 0,
       rawItems: enrichment.candidates.length, uniqueItems: geminiEnrichment.enrichedCount,
     });
-    const cleanedCandidates=geminiEnrichment.candidates.map((candidate)=>({...candidate,legalName:cleanCompanyLegalName(candidate.legalName),address:postalAddress(candidate.address)})).filter((candidate)=>Boolean(candidate.legalName));
-    const exactCandidates = cleanedCandidates.filter((candidate) => isVerifiedBusinessCandidate(candidate, role ?? "", query));
+    const cleanedCandidates=geminiEnrichment.candidates.map((candidate)=>({...candidate,legalName:isFacebookUrl(candidate.sourceUrl)&&includeFacebookGroups?extractFacebookWorkshopName(candidate.legalName,candidate.companyIntroduction??"",query):cleanCompanyLegalName(candidate.legalName),address:postalAddress(candidate.address)})).filter((candidate)=>Boolean(candidate.legalName));
+    const exactCandidates = cleanedCandidates.filter((candidate) => isVerifiedBusinessCandidate(candidate, role ?? "", query, includeFacebookGroups));
     const exactKeys = new Set(exactCandidates.map((candidate) => `${candidate.sourceUrl}|${normalized(candidate.legalName)}`));
     const relatedCandidates = cleanedCandidates.filter((candidate) =>
-      !exactKeys.has(`${candidate.sourceUrl}|${normalized(candidate.legalName)}`) && isRelatedBusinessCandidate(candidate, role ?? "", query),
+      !exactKeys.has(`${candidate.sourceUrl}|${normalized(candidate.legalName)}`) && isRelatedBusinessCandidate(candidate, role ?? "", query, includeFacebookGroups),
     );
     const businessCandidates = [
       ...exactCandidates.map((candidate) => ({ ...candidate, resultTier: "EXACT" as const })),

@@ -13,6 +13,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Compass,
   ExternalLink,
   Factory,
@@ -31,6 +32,7 @@ import {
   Sparkles,
   Trash2,
   User as UserIcon,
+  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -53,6 +55,7 @@ import { runCompanyReaderShadow } from "@/lib/company-reader-shadow";
 import { buildAgentChatMessages } from "@/lib/sourcing/agent-chat-contract";
 import { runAgentConversationTurn } from "@/lib/sourcing/agent-client";
 import { normalizeAgentSearchPayload } from "@/lib/sourcing/gate4-agent-company-contract";
+import { parseFacebookGroupPosts } from "@/lib/sourcing/sourcing-quality";
 
 // ============ Markdown Renderer cho AI Agent ============
 export function SimpleMarkdown({ content }: { content: string }) {
@@ -148,7 +151,7 @@ const ROLE_SAMPLE_PROMPTS: Record<ProductionPartnerRole, string[]> = {
 
 const SEARCH_CACHE_KEY = "mimin:sourcing-search:v4";
 
-type SearchWorkspaceMode = "form" | "chat";
+type SearchWorkspaceMode = "form" | "chat" | "fb-paste";
 
 interface SearchCriteriaSnapshot {
   query: string;
@@ -366,6 +369,8 @@ export function AiDiscoveryTab({
   const [radiusKm, setRadiusKm] = useState(20);
   const [locationMode, setLocationMode] = useState<"PREFER" | "STRICT">("PREFER");
   const [center, setCenter] = useState<{ latitude: number; longitude: number; accuracy?: number } | null>(null);
+  const [includeFacebookGroups, setIncludeFacebookGroups] = useState(true);
+  const [fbPasteText, setFbPasteText] = useState("");
   const lastDistrictLocation = useRef("TP.HCM");
   const gpsRequestId = useRef(0);
   const shadowRequestId = useRef(0);
@@ -586,6 +591,7 @@ export function AiDiscoveryTab({
           entryPoint: "ADVANCED_FORM",
           rawQueryText: `${targetQuery} tại ${location.trim()}`,
           locationPriority: true,
+          includeFacebookGroups,
         }),
       });
       const data = (await response.json()) as {
@@ -978,11 +984,11 @@ export function AiDiscoveryTab({
         <div className="xl:col-span-5 rounded-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
           {/* Chế độ tìm: Form Đa Nguồn vs Chat AI Agent */}
           <div className="p-3 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
-            <div className="grid grid-cols-2 gap-1 bg-slate-200/75 dark:bg-slate-800 p-1 rounded-xl flex-1">
+            <div className="grid grid-cols-3 gap-1 bg-slate-200/75 dark:bg-slate-800 p-1 rounded-xl flex-1">
               <button
                 type="button"
                 onClick={() => setWorkspaceMode("form")}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                   workspaceMode === "form"
                     ? "bg-teal-700 text-white shadow-xs"
                     : "text-slate-600 dark:text-slate-300 hover:bg-white/60"
@@ -993,15 +999,27 @@ export function AiDiscoveryTab({
               </button>
               <button
                 type="button"
+                onClick={() => setWorkspaceMode("fb-paste")}
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                  workspaceMode === "fb-paste"
+                    ? "bg-blue-700 text-white shadow-xs"
+                    : "text-slate-600 dark:text-slate-300 hover:bg-white/60"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Nhóm FB</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setWorkspaceMode("chat")}
-                className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                   workspaceMode === "chat"
                     ? "bg-indigo-700 text-white shadow-xs"
                     : "text-slate-600 dark:text-slate-300 hover:bg-white/60"
                 }`}
               >
                 <Bot className="w-3.5 h-3.5" />
-                <span>Chat AI Agent</span>
+                <span>Chat AI</span>
               </button>
             </div>
             {onCheckApiStatus && (
@@ -1175,6 +1193,24 @@ export function AiDiscoveryTab({
                 </div>
               </div>
 
+              {/* Tùy chọn quét Hội nhóm Facebook công khai */}
+              <label className="flex items-start gap-2.5 rounded-xl border border-blue-200/80 dark:border-blue-900 bg-blue-50/60 dark:bg-blue-950/30 px-3 py-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeFacebookGroups}
+                  onChange={(e) => setIncludeFacebookGroups(e.target.checked)}
+                  className="mt-0.5 accent-blue-700"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-blue-950 dark:text-blue-100">
+                    Quét thêm Hội nhóm &amp; Fanpage Facebook (công khai)
+                  </div>
+                  <p className="text-[11px] text-blue-800/80 dark:text-blue-200/75 leading-snug mt-0.5">
+                    Ưu tiên bài đăng xưởng nhận gia công có SĐT/Zalo. Nếu là <b>nhóm Facebook kín</b>, hãy dùng tab <b>Nhóm FB</b> ở trên để dán và tách SĐT hàng loạt.
+                  </p>
+                </div>
+              </label>
+
               {/* Nút chạy tìm kiếm */}
               <div className="pt-2 space-y-2">
                 <button
@@ -1200,6 +1236,109 @@ export function AiDiscoveryTab({
                   <span>Gửi điều kiện này cho AI Agent hỏi &amp; lọc</span>
                 </button>
               </div>
+            </div>
+          ) : workspaceMode === "fb-paste" ? (
+            /* CHẾ ĐỘ TÁCH BÀI VIẾT / BÌNH LUẬN TỪ NHÓM FACEBOOK KÍN */
+            <div className="p-4 space-y-3">
+              <div className="rounded-xl border border-blue-200/80 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-3 space-y-1">
+                <div className="text-xs font-black text-blue-950 dark:text-blue-100 flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-blue-700" />
+                  <span>Tách Xưởng &amp; SĐT từ Hội nhóm Facebook (Nhóm kín)</span>
+                </div>
+                <p className="text-[11px] text-blue-900/80 dark:text-blue-200/80 leading-relaxed">
+                  Các nhóm kín Facebook yêu cầu đăng nhập tài khoản cá nhân để xem bài. Anh Cường chỉ cần copy 1 hoặc nhiều bài đăng / bình luận nhận gia công dán vào dưới đây — hệ thống tự tách Tên xưởng, SĐT/Zalo, Địa chỉ để lưu ngay vào Danh bạ.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+                  Nội dung bài đăng / bình luận Facebook
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFbPasteText(
+                      `Xưởng may gia công polo Thành Phát nhận đơn 200-500 áo, đường may kỹ tại Quận 12, TP.HCM. Zalo 0909123456\n\n---\n\nCơ sở in lụa & thêu vi tính Hoàng Gia chuyên hàng shop ở Bình Tân. LH 0988777666`,
+                    )
+                  }
+                  className="text-[11px] font-bold text-blue-700 hover:underline cursor-pointer"
+                >
+                  Dán mẫu ví dụ
+                </button>
+              </div>
+
+              <textarea
+                value={fbPasteText}
+                onChange={(e) => setFbPasteText(e.target.value)}
+                rows={9}
+                placeholder="Dán các bài viết hoặc bình luận từ nhóm Facebook vào đây (cách nhau bởi dòng trống hoặc ---)..."
+                className="input text-xs w-full min-h-[200px] leading-relaxed"
+              />
+
+              <button
+                type="button"
+                disabled={!fbPasteText.trim()}
+                onClick={() => {
+                  const parsed = parseFacebookGroupPosts(fbPasteText, location.trim() || "TP.HCM", role);
+                  if (!parsed.length) {
+                    toast.error("Chưa tách được xưởng nào. Hãy đảm bảo bài đăng có SĐT (09xx/03xx...) hoặc từ khóa xưởng may.");
+                    return;
+                  }
+                  const mapped: DirectSearchCandidate[] = parsed.map((item) => ({
+                    legalName: item.legalName,
+                    address: item.address,
+                    province: item.province,
+                    district: item.district,
+                    phone: item.phone,
+                    phones: item.phones,
+                    zaloPhone: item.zaloPhone,
+                    email: "",
+                    taxCode: "",
+                    website: "",
+                    facebookUrl: item.facebookUrl,
+                    companyIntroduction: item.companyIntroduction,
+                    entityType: item.entityType,
+                    qualificationTier: item.phone && item.address ? "NEEDS_VERIFICATION" : "INCOMPLETE",
+                    qualificationReasons: ["Nguồn trích xuất từ bài viết Hội nhóm Facebook"],
+                    resultTier: "EXACT",
+                    latitude: null,
+                    longitude: null,
+                    capabilities: item.capabilities,
+                    sourceUrl: item.sourceUrl,
+                    sourceTitle: item.sourceTitle,
+                    sources: [
+                      {
+                        url: item.sourceUrl,
+                        title: item.sourceTitle,
+                        sourceType: "SOCIAL",
+                        sourceProvider: "FACEBOOK_GROUP_PASTE",
+                        excerpt: item.companyIntroduction,
+                      },
+                    ],
+                    confidence: item.confidence,
+                    locationStatus: "UNKNOWN",
+                    locationReason: "Bài đăng nhóm Facebook · cần xác minh tọa độ hoặc gọi SĐT",
+                  }));
+                  setDirectResults((prev) => {
+                    const existingKeys = new Set(prev.map((c) => `${c.phone}|${c.legalName.toLowerCase()}`));
+                    const fresh = mapped.filter((c) => !existingKeys.has(`${c.phone}|${c.legalName.toLowerCase()}`));
+                    return [...fresh, ...prev];
+                  });
+                  setDirectProvider("FACEBOOK_GROUP_IMPORT");
+                  setResultCriteria({
+                    query: combinedQuery || "Nhóm Facebook",
+                    location: location.trim() || "TP.HCM",
+                    role,
+                    radiusKm,
+                    searchedAt: new Date().toISOString(),
+                  });
+                  toast.success(`Đã tách ${mapped.length} xưởng/gia công từ bài viết nhóm Facebook!`);
+                }}
+                className="w-full min-h-[44px] rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-black flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
+              >
+                <ClipboardPaste className="w-4 h-4" />
+                <span>Tách Xưởng &amp; SĐT Từ Nhóm Facebook</span>
+              </button>
             </div>
           ) : (
             /* CHẾ ĐỘ CHAT AI AGENT */
