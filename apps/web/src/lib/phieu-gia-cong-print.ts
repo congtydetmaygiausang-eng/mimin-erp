@@ -271,7 +271,7 @@ export function extractOutsourcePrintSlips(lc: PrintLenhCatInput): OutsourcePrin
         : "khac";
 
     const isSingleShirt = !isBo && (lc.loaiSP === "AoCoTron" || lc.loaiSP === "AoTru" || lc.loaiSP === "AoPolo");
-    const isSinglePants = !isBo && lc.loaiSP === "PhuKien";
+    const isSinglePants = !isBo && (lc.loaiSP === "Quan" || lc.loaiSP === "PhuKien");
 
     const componentScope: BoComponentTarget =
       category === "in_theu"

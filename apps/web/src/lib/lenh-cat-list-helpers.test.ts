@@ -240,11 +240,13 @@ test("isOrderMissingDiagram kiem tra dung tinh trang thieu so do", () => {
   assert.equal(isOrderMissingDiagram(makeOrder({ daAn: true })), false);
 });
 
-test("resolveLoaiSPInfo phan biet chinh xac Bo Co Tron / Bo Tru voi Ao Co Tron / Ao Tru", () => {
+test("resolveLoaiSPInfo phan biet chinh xac Bo Co Tron / Bo Tru voi Ao Co Tron / Ao Tru va Quan", () => {
   assert.equal(resolveLoaiSPInfo({ loaiSP: "BoCoTron", tenSP: "BỘ TRÒN CHẠY DÂY" }).label, "Bộ Cổ Tròn");
   assert.equal(resolveLoaiSPInfo({ loaiSP: "BoTru", tenSP: "BỘ TRỤ PHỐI VAI" }).label, "Bộ Trụ");
   assert.equal(resolveLoaiSPInfo({ loaiSP: "AoCoTron", tenSP: "ÁO TRÒN TRƠN" }).label, "Áo Cổ Tròn");
   assert.equal(resolveLoaiSPInfo({ loaiSP: "AoTru", tenSP: "ÁO TRỤ PHỐI" }).label, "Áo Trụ");
+  assert.equal(resolveLoaiSPInfo({ loaiSP: "Quan", tenSP: "QUẦN HÀNG CHUYỂN NHIỆT" }).label, "Quần");
+  assert.equal(resolveLoaiSPInfo({ tenSP: "QUẦN HÀNG CHUYỂN NHIỆT" }).label, "Quần");
 });
 
 test("summarizeLenhCatStageTimeline phan biet dung nhanh song song, khau cho nhan va khau chua toi", () => {

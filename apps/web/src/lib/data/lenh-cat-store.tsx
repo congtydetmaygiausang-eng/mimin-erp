@@ -58,7 +58,7 @@ import { prepareRestoredLenhCat } from "./lenh-cat-restore";
 import { buildCompletedOrderSyncPatch, buildReopenedOrderPatch } from "../lenh-cat-complete";
 import { resolveConsistentLenhCatStatus } from "../lenh-cat-list-helpers";
 
-export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "PhuKien";
+export type LoaiSP = "AoTru" | "AoCoTron" | "BoTru" | "BoCoTron" | "AoPolo" | "Quan" | "PhuKien";
 export type LoaiLenh = "HangNha" | "HangDat";
 export type ThuongHieuLenhCat = "ManPJ" | "Polomimin";
 export type CoCheManPJ = "tinh-ho-khong-chi" | "chi-ho-thu-lai";
@@ -79,6 +79,7 @@ export const LOAI_SP_LABELS: Record<LoaiSP, string> = {
   "BoTru": "Bộ Trụ",
   "BoCoTron": "Bộ Cổ Tròn",
   "AoPolo": "Áo Polo",
+  "Quan": "Quần",
   "PhuKien": "Phụ Kiện",
 };
 
@@ -92,7 +93,8 @@ export function detectLoaiSP(text: string): LoaiSP {
   if (checkStr.includes("bộ tròn") || checkStr.includes("bộ cổ tròn") || checkStr.includes("bo tron") || checkStr.includes("bo co tron")) return "BoCoTron";
   if (checkStr.includes("bộ trụ") || checkStr.includes("bo tru")) return "BoTru";
   if (checkStr.includes("bộ") || checkStr.includes("bo")) return "BoTru";
-  if (checkStr.includes("phụ kiện") || checkStr.includes("quần") || checkStr.includes("quan")) return "PhuKien";
+  if (checkStr.includes("quần") || checkStr.includes("quan")) return "Quan";
+  if (checkStr.includes("phụ kiện") || checkStr.includes("phu kien")) return "PhuKien";
   if (checkStr.includes("áo thun") || checkStr.includes("áo") || checkStr.includes("ao")) return "AoCoTron";
   return "BoTru";
 }
@@ -103,12 +105,19 @@ export function isBoProduct(loai?: string): boolean {
   return s.includes("bo") || s.includes("bộ");
 }
 
+export function isQuanOnlyProduct(loai?: string): boolean {
+  if (!loai) return false;
+  const s = loai.toLowerCase();
+  return s === "quan" || s === "quần" || (s.includes("quan") && !s.includes("bo") && !s.includes("bộ"));
+}
+
 export const BANG_CHI_PHI_CO_DINH: Record<LoaiSP, ChiPhiCoDinh> = {
   "BoTru": { "EPKEOTRU": 300, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 1400, "THUNQUAN": 1500 },
   "AoTru": { "EPKEOTRU": 300, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 0, "THUNQUAN": 0 },
   "BoCoTron": { "EPKEOTRU": 0, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 1400, "THUNQUAN": 1500 },
   "AoCoTron": { "EPKEOTRU": 0, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 0, "THUNQUAN": 0 },
   "AoPolo": { "EPKEOTRU": 300, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 0, "THUNQUAN": 0 },
+  "Quan": { "EPKEOTRU": 0, "EPNHAN": 300, "BAOBI_GIAY": 700, "THEBAI": 700, "DAYKEO": 1400, "THUNQUAN": 1500 },
   "PhuKien": { "BAOBI_GIAY": 0, "THEBAI": 0 }
 };
 

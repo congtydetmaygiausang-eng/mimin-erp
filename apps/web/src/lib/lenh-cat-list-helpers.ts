@@ -603,6 +603,7 @@ const LOAI_SP_TEXT_MAP: Record<string, string> = {
   BoTru: "Bộ Trụ",
   BoCoTron: "Bộ Cổ Tròn",
   AoPolo: "Áo Polo",
+  Quan: "Quần",
   PhuKien: "Phụ Kiện",
 };
 
@@ -613,7 +614,8 @@ function inferLoaiKeyFromName(text: string): string {
   if (s.includes("bộ") || s.includes("bo")) return "BoTru";
   if (s.includes("áo polo") || s.includes("ao polo") || s.includes("áo trụ") || s.includes("ao tru") || s.includes("cổ trụ") || s.includes("co tru")) return "AoTru";
   if (s.includes("áo tròn") || s.includes("áo cổ tròn") || s.includes("cổ tròn") || s.includes("co tron")) return "AoCoTron";
-  if (s.includes("phụ kiện") || s.includes("quần") || s.includes("quan")) return "PhuKien";
+  if (s.includes("quần") || s.includes("quan")) return "Quan";
+  if (s.includes("phụ kiện") || s.includes("phu kien")) return "PhuKien";
   if (s.includes("áo thun") || s.includes("áo") || s.includes("ao")) return "AoCoTron";
   return "BoTru";
 }
@@ -672,6 +674,17 @@ export function resolveLoaiSPInfo(
     return {
       label: "Áo Cổ Tròn",
       style: "bg-teal-50 text-teal-800 border-teal-200/90",
+    };
+  }
+
+  if (
+    rawLabel === "Quần" ||
+    rawLabel === "Quan" ||
+    (lower.includes("quần") && !lower.includes("bộ"))
+  ) {
+    return {
+      label: "Quần",
+      style: "bg-emerald-50 text-emerald-800 border-emerald-200/90",
     };
   }
 

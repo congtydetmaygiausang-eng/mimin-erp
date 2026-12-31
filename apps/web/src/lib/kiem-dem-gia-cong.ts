@@ -6,6 +6,7 @@ const LOAI_SP_LABEL_MAP: Record<LoaiSP, string> = {
   BoTru: "Bộ Trụ",
   BoCoTron: "Bộ Cổ Tròn",
   AoPolo: "Áo Polo",
+  Quan: "Quần",
   PhuKien: "Phụ Kiện",
 };
 

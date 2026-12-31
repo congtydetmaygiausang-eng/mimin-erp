@@ -56,7 +56,8 @@ const getStrictPhanLoaiKey = (phanLoai: string): SanPham["loaiSP"] => {
   if (plLower.includes("áo polo") || plLower.includes("ao polo") || plLower.includes("áo trụ") || plLower.includes("ao tru") || plLower.includes("cổ trụ") || plLower.includes("co tru")) return "AoTru";
   if (plLower.includes("bộ tròn") || plLower.includes("bộ cổ tròn") || plLower.includes("bo tron") || plLower.includes("bo co tron")) return "BoCoTron";
   if (plLower.includes("áo tròn") || plLower.includes("áo cổ tròn") || plLower.includes("cổ tròn") || plLower.includes("co tron") || plLower.includes("áo thun") || plLower.includes("áo") || plLower.includes("ao")) return "AoCoTron";
-  if (plLower.includes("phụ kiện") || plLower.includes("quần") || plLower.includes("quan")) return "PhuKien";
+  if (plLower.includes("quần") || plLower.includes("quan")) return "Quan";
+  if (plLower.includes("phụ kiện") || plLower.includes("phu kien")) return "PhuKien";
 
   return "BoTru";
 };
@@ -451,6 +452,7 @@ export default function DanhMucSanPhamPage() {
         "áo cổ tròn": "AoCoTron",
         "bộ trụ": "BoTru",
         "bộ cổ tròn": "BoCoTron",
+        "quần": "Quan",
         "phụ kiện": "PhuKien",
       };
 

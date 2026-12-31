@@ -84,10 +84,11 @@ export function LenhCatCard({ lc, onEdit, onDelete, onDuplicate, onChangeStatus,
   const s = TRANG_THAI_LC_STYLE[lc.trangThai] || { bg: "bg-slate-100", color: "text-slate-600" };
   const isLate = lc.hanHoanThanh < new Date().toISOString().split("T")[0] && lc.trangThai !== "HoanThanh";
   const isBo = lc.loaiSP?.toLowerCase().includes("bo");
-  const isAo = lc.loaiSP?.toLowerCase().includes("ao") || isBo;
+  const isQuanOnly = lc.loaiSP === "Quan" || (lc.loaiSP?.toLowerCase().includes("quan") && !isBo);
+  const isAo = !isQuanOnly && (lc.loaiSP?.toLowerCase().includes("ao") || isBo);
   const isTransferred = lc.trangThai === "ChuyenTiep";
-  // isQuan chỉ đúng khi là hàng Bộ (BoTru, BoCoTron) - Áo đơn KHÔNG có quần
-  const isQuan = !!isBo;
+  // isQuan đúng khi là hàng Bộ (BoTru, BoCoTron) hoặc Quần đơn (Quan)
+  const isQuan = !!isBo || !!isQuanOnly;
 
   const [modalGiaCong, setModalGiaCong] = useState<"ao" | "quan" | null>(null);
   const [modalTyLeMauIdx, setModalTyLeMauIdx] = useState<number | null>(null);

@@ -39,6 +39,7 @@ const LOAI_SP_LABELS: Record<string, { label: string; icon: string; color: strin
   AoPolo: { label: "Polo", icon: "👔", color: "bg-teal-500/15 text-teal-700" },
   BoTru: { label: "Bộ Trụ", icon: "👔", color: "bg-blue-500/15 text-blue-700" },
   BoCoTron: { label: "Bộ Cổ Tròn", icon: "👕", color: "bg-blue-500/15 text-blue-700" },
+  Quan: { label: "Quần", icon: "🩳", color: "bg-emerald-500/15 text-emerald-700" },
   PhuKien: { label: "Phụ kiện", icon: "🧢", color: "bg-violet-500/15 text-violet-700" },
 };
 
