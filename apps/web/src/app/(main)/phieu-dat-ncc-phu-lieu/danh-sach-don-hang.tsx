@@ -112,6 +112,8 @@ export function DanhSachDonHang({
   externalPeriodFilter = "all",
   externalSelectedOrderId,
   onClearExternalSelectedOrder,
+  externalDefectOrderId,
+  onClearExternalDefectOrder,
   onEdit,
   onCreateNew,
   onShareZalo,
@@ -123,6 +125,8 @@ export function DanhSachDonHang({
   externalPeriodFilter?: SupplierDashboardPeriod;
   externalSelectedOrderId?: string | null;
   onClearExternalSelectedOrder?: () => void;
+  externalDefectOrderId?: string | null;
+  onClearExternalDefectOrder?: () => void;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onCreateNew?: () => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
@@ -194,6 +198,12 @@ export function DanhSachDonHang({
     const found = scopedOrderList.find((o) => o.id === externalSelectedOrderId);
     if (found) setSelectedOrder(found);
   }, [externalSelectedOrderId, scopedOrderList]);
+
+  useEffect(() => {
+    if (!externalDefectOrderId) return;
+    const found = scopedOrderList.find((o) => o.id === externalDefectOrderId);
+    if (found) setDefectModalOrder(found);
+  }, [externalDefectOrderId, scopedOrderList]);
 
   const liveSelectedOrder = useMemo(
     () => (selectedOrder ? scopedOrderList.find((o) => o.id === selectedOrder.id) || selectedOrder : null),
@@ -726,6 +736,7 @@ export function DanhSachDonHang({
             const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
             const totalBuyAmount = getOrderBuyAmount(order);
             const profitAmount = getOrderProfitAmount(order);
+            const defectSummaryCard = getOrderDefectSummary(order);
             const boSummary = getOrderBoSummary(order);
             const lcDetail = getOrderLenhCatDetail(order, dsLenhCat);
             const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
@@ -1321,9 +1332,22 @@ export function DanhSachDonHang({
                         })()}
                       </td>
 
-                      {/* Giá trị đặt NCC */}
+                      {/* Giá trị đặt NCC + Khấu trừ lỗi (nếu có) */}
                       <td className="p-3.5 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                        {formatVND(totalBuyAmount)}
+                        {(() => {
+                          const rowDef = getOrderDefectSummary(order);
+                          return (
+                            <div>
+                              <div>{formatVND(totalBuyAmount)}</div>
+                              {rowDef.totalDefects > 0 && (
+                                <div className="text-[10.5px] font-bold text-rose-600 mt-0.5">
+                                  Lỗi {rowDef.totalDefectUnits} SP
+                                  {rowDef.totalDeductionAmount > 0 && ` (-${formatVND(rowDef.totalDeductionAmount)})`}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Hạn giao */}
@@ -1403,25 +1427,29 @@ export function DanhSachDonHang({
                             <span>In phiếu</span>
                           </button>
 
-                          {isAccessorySupplier && (
-                            <button
-                              type="button"
-                              onClick={() => setDefectModalOrder(order)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                                getOrderDefectSummary(order).hasOpenDefect
-                                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
-                                  : "bg-white hover:bg-amber-50 text-amber-700 border-amber-200"
-                              }`}
-                              title="Báo lỗi hoặc cập nhật xử lý lỗi"
-                            >
-                              <Wrench className="h-3.5 w-3.5" />
-                              <span>
-                                {getOrderDefectSummary(order).openDefects > 0
-                                  ? `Lỗi (${getOrderDefectSummary(order).openDefects})`
-                                  : "Xử lý lỗi"}
-                              </span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDefectModalOrder(order)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                              getOrderDefectSummary(order).hasOpenDefect
+                                ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                                : getOrderDefectSummary(order).totalDefects > 0
+                                ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                                : "bg-white hover:bg-amber-50 text-amber-700 border-amber-200"
+                            }`}
+                            title={isAccessorySupplier ? "Xem & cập nhật xử lý lỗi" : "Báo lỗi / đối soát trừ công nợ NCC"}
+                          >
+                            <Wrench className="h-3.5 w-3.5" />
+                            <span>
+                              {getOrderDefectSummary(order).openDefects > 0
+                                ? `Lỗi (${getOrderDefectSummary(order).openDefects})`
+                                : getOrderDefectSummary(order).totalDefects > 0
+                                ? `Lỗi (${getOrderDefectSummary(order).totalDefects})`
+                                : isAccessorySupplier
+                                ? "Xử lý lỗi"
+                                : "Báo lỗi"}
+                            </span>
+                          </button>
 
                           <button
                             type="button"
@@ -1589,7 +1617,11 @@ export function DanhSachDonHang({
         open={Boolean(liveDefectOrder)}
         order={liveDefectOrder}
         actorName={user?.name || user?.email || "NCC"}
-        onClose={() => setDefectModalOrder(null)}
+        isSupplierUser={isAccessorySupplier}
+        onClose={() => {
+          setDefectModalOrder(null);
+          onClearExternalDefectOrder?.();
+        }}
         onSaveDefect={upsertDefect}
       />
 
@@ -2230,28 +2262,38 @@ function OrderDetailsModal({
                 )}
               </div>
               <div className="space-y-1.5">
-                {defectSummary.logs.map((d) => (
+                {defectSummary.financialLogs.map((d) => (
                   <div
                     key={d.id}
                     className="text-xs rounded-xl bg-white dark:bg-slate-900 border border-amber-200/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
                   >
                     <div>
+                      {d.maVatTu && <span className="font-mono font-bold text-teal-800 mr-1.5">[{d.maVatTu}]</span>}
                       <b>{d.loaiLoi}</b>
-                      {d.soLuongLoi > 0 && <span className="ml-1.5 font-mono text-rose-600">({d.soLuongLoi} SP)</span>}
+                      {d.soLuongLoi > 0 && <span className="ml-1.5 font-mono font-bold text-rose-600">({d.soLuongLoi} SP)</span>}
+                      {d.resolvedTienTru > 0 && (
+                        <span className={`ml-1.5 font-mono font-bold ${d.isDeducted ? "text-rose-700" : "text-emerald-700 line-through"}`}>
+                          {d.isDeducted ? `-${formatVND(d.resolvedTienTru)}` : `${formatVND(d.resolvedTienTru)} (Đã bù)`}
+                        </span>
+                      )}
                       {d.moTa && <span className="text-slate-600 ml-1.5">— {d.moTa}</span>}
                       {d.cachXuLy && <div className="text-[11px] text-emerald-700 mt-0.5">↳ Xử lý: {d.cachXuLy}</div>}
                     </div>
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
                         d.trangThai === "da_khac_phuc"
-                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          ? d.hinhThucXuLy === "tru_cong_no"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
                           : d.trangThai === "dang_xu_ly"
                           ? "bg-amber-50 text-amber-800 border-amber-200"
                           : "bg-rose-50 text-rose-700 border-rose-200"
                       }`}
                     >
                       {d.trangThai === "da_khac_phuc"
-                        ? "Đã khắc phục"
+                        ? d.hinhThucXuLy === "tru_cong_no"
+                          ? "Chốt trừ công nợ"
+                          : "Đã bù đạt"
                         : d.trangThai === "dang_xu_ly"
                         ? "Đang xử lý"
                         : "Chờ xử lý"}
@@ -2394,6 +2436,18 @@ function OrderDetailsModal({
                     <span>Tiền hàng NCC:</span>
                     <b className="font-mono">{formatVND(tienMua)}</b>
                   </div>
+                  {defectSummary.totalDeductionAmount > 0 && (
+                    <>
+                      <div className="flex justify-between text-amber-200 font-bold">
+                        <span>Khấu trừ lỗi ({defectSummary.totalDefectUnits} SP):</span>
+                        <b className="font-mono">-{formatVND(defectSummary.totalDeductionAmount)}</b>
+                      </div>
+                      <div className="flex justify-between text-white font-black">
+                        <span>Thực tính NCC sau lỗi:</span>
+                        <b className="font-mono">{formatVND(defectSummary.netOrderAmount)}</b>
+                      </div>
+                    </>
+                  )}
                   <div className="flex justify-between text-emerald-50">
                     <span>Tổng giá vốn:</span>
                     <b className="font-mono">{formatVND(giaVon)}</b>

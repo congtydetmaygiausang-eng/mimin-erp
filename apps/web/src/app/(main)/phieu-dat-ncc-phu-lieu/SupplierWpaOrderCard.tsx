@@ -333,27 +333,65 @@ export function SupplierWpaOrderCard({
           )}
         </div>
 
-        {/* Cảnh báo lỗi nếu đơn đang có lỗi */}
+        {/* Chi tiết lỗi & khấu trừ công nợ hiển thị trực tiếp cho NCC */}
         {defects.totalDefects > 0 && (
-          <button
-            type="button"
+          <div
             onClick={() => onOpenDefectModal(order)}
-            className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+            className={`w-full text-left rounded-xl border p-2.5 space-y-1.5 text-xs transition cursor-pointer ${
               defects.hasOpenDefect
-                ? "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800"
+                ? "bg-rose-50 hover:bg-rose-100/90 border-rose-300 text-rose-900"
+                : defects.totalDeductionAmount > 0
+                ? "bg-amber-50 hover:bg-amber-100/80 border-amber-200 text-amber-900"
                 : "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800"
             }`}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <Wrench className="h-4 w-4 shrink-0" />
-              <div className="truncate font-bold">
-                {defects.hasOpenDefect
-                  ? `${defects.openDefects} lỗi cần xử lý (${defects.openDefectUnits} ${items[0]?.donVi || "bộ"})`
-                  : `Đã khắc phục xong ${defects.resolvedDefects} lỗi`}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-extrabold min-w-0">
+                <Wrench className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  {defects.hasOpenDefect
+                    ? `${defects.openDefects} lỗi từ MIMIN (${defects.openDefectUnits} ${items[0]?.donVi || "bộ"})`
+                    : `${defects.resolvedDefects} lỗi đã xử lý (${defects.totalDefectUnits} ${items[0]?.donVi || "bộ"})`}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {defects.totalDeductionAmount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white font-mono text-[10.5px] font-black">
+                    -{formatVND(defects.totalDeductionAmount)}
+                  </span>
+                )}
+                <span className="text-[11px] font-black underline">Xử lý →</span>
               </div>
             </div>
-            <span className="text-[11px] font-black underline shrink-0">Xử lý →</span>
-          </button>
+
+            <div className="space-y-1">
+              {defects.financialLogs.slice(0, 2).map((d) => (
+                <div
+                  key={d.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white/85 dark:bg-slate-900/70 px-2 py-1 text-[11px] border border-black/5"
+                >
+                  <div className="min-w-0 truncate">
+                    {d.maVatTu && <span className="font-mono font-bold mr-1">[{d.maVatTu}]</span>}
+                    <span className="font-semibold">{d.loaiLoi}</span>
+                    {d.mauSac && <span className="text-slate-500 ml-1">· {d.mauSac}</span>}
+                  </div>
+                  <div className="shrink-0 font-mono font-bold text-rose-700">
+                    {d.soLuongLoi} {items[0]?.donVi || "SP"}
+                    {d.resolvedTienTru > 0 && (
+                      <span className="ml-1 text-slate-500">
+                        ({d.isDeducted ? `-${formatVND(d.resolvedTienTru)}` : "Đã bù"})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {defects.financialLogs.length > 2 && (
+                <div className="text-[10.5px] font-semibold opacity-80 pl-1">
+                  +{defects.financialLogs.length - 2} dòng lỗi khác (bấm để xem chi tiết)
+                </div>
+              )}
+            </div>
+          </div>
         )}
 
         {/* Thanh 4 công đoạn tối giản chuẩn WPA: Chờ nhận -> Xác nhận -> Giao hàng -> Hoàn thành */}
@@ -462,9 +500,16 @@ export function SupplierWpaOrderCard({
             <span className="truncate">{order.diaChiGiao || "Kho phụ liệu MIMIN"}</span>
           </div>
           <div className="text-right shrink-0">
-            <span className="text-[10.5px] text-slate-500 mr-1.5">Thành tiền:</span>
+            <span className="text-[10.5px] text-slate-500 mr-1.5">
+              {defects.totalDeductionAmount > 0 ? "Sau trừ lỗi:" : "Thành tiền:"}
+            </span>
+            {defects.totalDeductionAmount > 0 && (
+              <span className="font-mono text-[11px] text-slate-400 line-through mr-1.5">
+                {formatVND(totalBuy)}
+              </span>
+            )}
             <span className="font-mono font-black text-base text-emerald-700 dark:text-emerald-400">
-              {formatVND(totalBuy)}
+              {formatVND(defects.totalDeductionAmount > 0 ? defects.netOrderAmount : totalBuy)}
             </span>
           </div>
         </div>

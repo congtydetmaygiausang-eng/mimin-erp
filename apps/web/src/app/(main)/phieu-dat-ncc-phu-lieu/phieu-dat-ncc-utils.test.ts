@@ -6,6 +6,7 @@ import {
   buildPartnerReminderMessage,
   buildPhieuDatPrintHtml,
   computeSupplierDashboardStats,
+  computeSupplierDebtReconciliation,
   filterOrdersForSupplierIsolation,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
@@ -583,4 +584,128 @@ test("4-step supplier workflow (Chờ nhận -> Xác nhận -> Giao hàng -> Ho�
   // Internal MIMIN admin sees all orders
   const adminUser = { id: "u-admin", role: "admin", email: "sang@mimin.vn" };
   assert.equal(filterOrdersForSupplierIsolation(mixedOrders, adminUser).length, 4);
+});
+
+test("computeSupplierDebtReconciliation computes defect deductions (open, compensated, confirmed deduction) & net NCC debt accurately", () => {
+  const deliveredOrder = makeOrder({
+    id: "po-delivered",
+    maPhieu: "PDN-DELIV-01",
+    maNcc: "NCC-006",
+    trangThai: "Đã giao",
+    items: [
+      {
+        id: "it-bo17",
+        maVatTu: "BO-17",
+        tenVatTu: "Bo Cổ Trơn - XÁM CHÌ 066",
+        mauSac: "XÁM CHÌ 066",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 80,
+        donGiaMua: 5000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+      {
+        id: "it-soc",
+        maVatTu: "BO-SOC-01",
+        tenVatTu: "Bo cổ 1 sọc",
+        mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 80,
+        donGiaMua: 6000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+    loiPhatSinh: [
+      {
+        id: "loi-open",
+        ngayBao: "2027-01-02T09:00:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Lệch màu / Sọc bo",
+        soLuongLoi: 10,
+        maVatTu: "BO-17",
+        mauSac: "XÁM CHÌ 066",
+        moTa: "10 bộ bị lỗi sợi",
+        trangThai: "cho_xu_ly",
+      },
+      {
+        id: "loi-compensated",
+        ngayBao: "2027-01-02T08:00:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Thiếu số lượng",
+        soLuongLoi: 5,
+        maVatTu: "BO-SOC-01",
+        mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+        moTa: "Thiếu 5 bộ",
+        trangThai: "da_khac_phuc",
+        hinhThucXuLy: "doi_bu_hang",
+        cachXuLy: "Đã dệt bù 5 bộ đạt",
+      },
+    ],
+  });
+
+  const activeOrder = makeOrder({
+    id: "po-active",
+    maPhieu: "PDN-ACTIVE-02",
+    maNcc: "NCC-006",
+    trangThai: "NCC xác nhận",
+    items: [
+      {
+        id: "it-bo10",
+        maVatTu: "BO-10",
+        tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM",
+        mauSac: "XANH ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 100,
+        donGiaMua: 5000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+    loiPhatSinh: [
+      {
+        id: "loi-deduct-confirmed",
+        ngayBao: "2027-01-02T09:30:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Lỗi dệt / Xước sợi",
+        soLuongLoi: 4,
+        maVatTu: "BO-10",
+        mauSac: "XANH ĐEN CM",
+        moTa: "Chốt trừ 4 bộ hỏng",
+        trangThai: "da_khac_phuc",
+        hinhThucXuLy: "tru_cong_no",
+      },
+    ],
+  });
+
+  // Gross delivered = 80*5000 + 80*6000 = 880.000
+  // Delivered deduction = 10*5000 (open) + 0 (doi_bu_hang) = 50.000
+  // Active pending gross = 100*5000 = 500.000, confirmed deduction = 4*5000 = 20.000
+  const recon = computeSupplierDebtReconciliation({
+    orders: [deliveredOrder, activeOrder],
+    baseCatalogDebt: 2_000_000,
+    payments: [
+      { maNcc: "NCC-006", ngay: "2027-01-01", soTien: 500_000 },
+      { maNcc: "NCC-005", ngay: "2027-01-01", soTien: 999_999 }, // ignored (other NCC)
+    ],
+    supplierCode: "NCC-006",
+  });
+
+  assert.equal(recon.deliveredGrossAmount, 880_000);
+  assert.equal(recon.deliveredDefectDeduction, 50_000);
+  assert.equal(recon.deliveredNetAmount, 830_000);
+  assert.equal(recon.pendingGrossAmount, 500_000);
+  assert.equal(recon.pendingDefectDeduction, 20_000);
+  assert.equal(recon.totalDefectDeduction, 70_000);
+  assert.equal(recon.totalDefectUnits, 19);
+  assert.equal(recon.openDefectUnits, 10);
+  assert.equal(recon.totalPaid, 500_000);
+  // 2.000.000 + 880.000 - 50.000 - 500.000 = 2.330.000
+  assert.equal(recon.netPayableDebt, 2_330_000);
+  // 2.000.000 + 880.000 + 500.000 - 70.000 - 500.000 = 2.810.000
+  assert.equal(recon.projectedNetDebtWithPending, 2_810_000);
+  assert.equal(recon.defectLedger.length, 3);
 });

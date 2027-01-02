@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   BellRing,
+  Calculator,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -19,16 +20,18 @@ import {
   computeSupplierDashboardStats,
   getTodayIsoDate,
   type SupplierDashboardPeriod,
+  type SupplierDebtReconciliationResult,
 } from "./phieu-dat-ncc-utils";
 
 interface SupplierDashboardHeaderProps {
   supplierName: string;
   supplierCode: string;
   orders: ReadonlyArray<PhieuDatNccPhuLieu>;
+  debtReconciliation?: SupplierDebtReconciliationResult;
   period: SupplierDashboardPeriod;
   onPeriodChange: (period: SupplierDashboardPeriod) => void;
-  activeTab: "list" | "progress";
-  onTabChange: (tab: "list" | "progress") => void;
+  activeTab: "list" | "progress" | "reconcile";
+  onTabChange: (tab: "list" | "progress" | "reconcile") => void;
   onOpenNewOrderPopup: () => void;
   onQuickFilterStatus: (statusKey: string) => void;
   onPrintSummary?: () => void;
@@ -44,6 +47,7 @@ export function SupplierDashboardHeader({
   supplierName,
   supplierCode,
   orders,
+  debtReconciliation,
   period,
   onPeriodChange,
   activeTab,
@@ -57,6 +61,8 @@ export function SupplierDashboardHeader({
   const totalDefects = stats.openDefectCount + stats.resolvedDefectCount;
   const defectHandledPct =
     totalDefects > 0 ? Math.round((stats.resolvedDefectCount / totalDefects) * 100) : 100;
+  const netPayableDebt = debtReconciliation?.netPayableDebt ?? 0;
+  const totalDeduction = debtReconciliation?.totalDefectDeduction ?? 0;
 
   return (
     <section className="space-y-3 animate-fade-in">
@@ -157,21 +163,23 @@ export function SupplierDashboardHeader({
               </div>
             </button>
 
-            {/* KPI 2: Doanh thu đã xong / giao */}
+            {/* KPI 2: Tổng Tiền Công Nợ Đối Soát (Nổi bật cho NCC) */}
             <button
               type="button"
-              onClick={() => onQuickFilterStatus("Hoàn thành")}
-              className="text-left rounded-2xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-300/35 p-3 sm:p-3.5 transition cursor-pointer"
+              onClick={() => onTabChange("reconcile")}
+              className="text-left rounded-2xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/45 p-3 sm:p-3.5 transition cursor-pointer"
             >
               <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-emerald-100">
                 <Wallet className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
-                <span className="truncate">DT đã hoàn tất</span>
+                <span className="truncate">Tổng tiền công nợ</span>
               </div>
               <div className="text-lg sm:text-xl font-black font-mono text-emerald-200 mt-1 tabular-nums truncate">
-                {formatVND(stats.realizedRevenue)}
+                {formatVND(netPayableDebt)}
               </div>
               <div className="text-[11px] text-emerald-100/85 mt-0.5 truncate">
-                {stats.completedDeliveredCount} đơn hoàn thành/giao
+                {totalDeduction > 0
+                  ? `Đã trừ ${formatVND(totalDeduction)} lỗi · Xem đối soát →`
+                  : `${stats.completedDeliveredCount} đơn giao/xong · Đối soát →`}
               </div>
             </button>
 
@@ -248,16 +256,18 @@ export function SupplierDashboardHeader({
             >
               <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-rose-100">
                 <Wrench className="h-3.5 w-3.5 text-rose-200 shrink-0" />
-                <span className="truncate">Xử lý lỗi · Trễ</span>
+                <span className="truncate">Báo lỗi · Trừ công nợ</span>
               </div>
               <div className="text-xl sm:text-2xl font-black font-mono text-white mt-1 tabular-nums flex items-baseline gap-1.5">
                 <span>{stats.openDefectCount}</span>
                 <span className="text-xs font-bold text-rose-200">
-                  lỗi mở
+                  lỗi ({stats.defectUnitsCount} SP)
                 </span>
               </div>
               <div className="text-[11px] text-rose-100/90 mt-0.5 truncate">
-                {stats.resolvedDefectCount} đã sửa · {stats.overdueCount} trễ hạn
+                {totalDeduction > 0
+                  ? `Trừ ${formatVND(totalDeduction)} · ${stats.overdueCount} trễ`
+                  : `${stats.resolvedDefectCount} đã sửa · ${stats.overdueCount} trễ hạn`}
               </div>
             </button>
           </div>
@@ -302,22 +312,42 @@ export function SupplierDashboardHeader({
               </div>
             </div>
           </div>
+          {/* Cảnh báo tức thì nếu MIMIN báo lỗi để NCC nhìn thấy & đối soát ngay */}
+          {(stats.openDefectCount > 0 || totalDeduction > 0) && (
+            <button
+              type="button"
+              onClick={() => onQuickFilterStatus("defect")}
+              className="w-full text-left rounded-2xl bg-rose-500/25 hover:bg-rose-500/35 border border-rose-300/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-white transition cursor-pointer"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0 animate-pulse" />
+                <span>
+                  <b>Thông báo lỗi từ MIMIN:</b> Hiện có{" "}
+                  <b>{stats.openDefectCount} phiếu lỗi mở</b> ({stats.defectUnitsCount.toLocaleString("vi-VN")} SP lỗi)
+                  {totalDeduction > 0 && (
+                    <> · Khấu trừ công nợ đối soát <b className="text-amber-200">-{formatVND(totalDeduction)}</b></>
+                  )}
+                </span>
+              </div>
+              <span className="font-black underline text-amber-200 shrink-0">Xem &amp; Xử lý ngay →</span>
+            </button>
+          )}
         </div>
 
         {/* 3. THANH TABS CHUẨN WPA MOBILE */}
         <div className="px-3 py-2.5 sm:px-5 bg-slate-50/90 dark:bg-slate-900/90 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <div className="grid grid-cols-2 sm:inline-flex gap-1.5 w-full sm:w-auto">
+          <div className="grid grid-cols-3 sm:inline-flex gap-1.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => onTabChange("list")}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 sm:px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
                 activeTab === "list"
                   ? "bg-[#0F3D4C] text-white shadow-xs"
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:text-slate-900"
               }`}
             >
               <ClipboardList className="h-4 w-4 shrink-0" />
-              <span>Danh Sách Đơn</span>
+              <span className="truncate">Danh Sách</span>
               <span
                 className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
                   activeTab === "list" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-700"
@@ -329,14 +359,14 @@ export function SupplierDashboardHeader({
             <button
               type="button"
               onClick={() => onTabChange("progress")}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 sm:px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
                 activeTab === "progress"
                   ? "bg-[#0F3D4C] text-white shadow-xs"
                   : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:text-slate-900"
               }`}
             >
               <ListChecks className="h-4 w-4 shrink-0" />
-              <span>Theo Dõi Tiến Độ</span>
+              <span className="truncate">Tiến Độ</span>
               {stats.overdueCount > 0 && (
                 <span
                   className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
@@ -344,6 +374,27 @@ export function SupplierDashboardHeader({
                   }`}
                 >
                   {stats.overdueCount} trễ
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange("reconcile")}
+              className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3 sm:px-4 py-2 text-xs font-extrabold transition cursor-pointer ${
+                activeTab === "reconcile"
+                  ? "bg-[#0F3D4C] text-white shadow-xs"
+                  : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:text-slate-900"
+              }`}
+            >
+              <Calculator className="h-4 w-4 shrink-0" />
+              <span className="truncate">Công Nợ &amp; Lỗi</span>
+              {stats.openDefectCount > 0 && (
+                <span
+                  className={`px-1.5 py-0.2 rounded-md text-[10px] font-black ${
+                    activeTab === "reconcile" ? "bg-amber-400 text-slate-950" : "bg-rose-100 text-rose-700"
+                  }`}
+                >
+                  {stats.openDefectCount}
                 </span>
               )}
             </button>

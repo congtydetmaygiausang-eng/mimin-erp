@@ -374,8 +374,20 @@ export function usePhieuDatNcc() {
         return context.confirmDeliveryWithProof(id, payload);
       },
       upsertDefect: async (id: string, defect: PhieuDatNccLoiLog) => {
-        assertOwned(id);
-        return context.upsertDefect(id, defect);
+        const owned = assertOwned(id);
+        const existingDefect = (owned.loiPhatSinh || []).find((d) => d.id === defect.id);
+        // Bảo toàn số lượng lỗi & tiền trừ do MIMIN báo: NCC chỉ được cập nhật trạng thái xử lý & ghi chú.
+        const safeDefect: PhieuDatNccLoiLog = existingDefect
+          ? {
+              ...existingDefect,
+              trangThai: defect.trangThai,
+              hinhThucXuLy: defect.hinhThucXuLy || existingDefect.hinhThucXuLy,
+              cachXuLy: defect.cachXuLy,
+              ngayXuLy: defect.ngayXuLy,
+              nguoiXuLy: defect.nguoiXuLy || user.name || user.maNV || "NCC",
+            }
+          : defect;
+        return context.upsertDefect(id, safeDefect);
       },
       deleteOrder: async () => {
         throw new Error("Tài khoản NCC không được phép xóa phiếu đặt hàng.");

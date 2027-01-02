@@ -34,12 +34,17 @@ export type LoaiLoiPhieuDatNcc =
 
 export type TrangThaiXuLyLoiNcc = "cho_xu_ly" | "dang_xu_ly" | "da_khac_phuc";
 
+export type HinhThucXuLyLoiNcc = "cho_xac_nhan" | "doi_bu_hang" | "tru_cong_no";
+
 export interface PhieuDatNccLoiLog {
   id: string;
   ngayBao: string;
   nguoiBao: string;
   loaiLoi: LoaiLoiPhieuDatNcc | string;
   soLuongLoi: number;
+  donGiaLoi?: number;
+  tienTruLoi?: number;
+  hinhThucXuLy?: HinhThucXuLyLoiNcc;
   maVatTu?: string;
   mauSac?: string;
   moTa: string;
