@@ -329,6 +329,7 @@ export default function PhieuDatNccPhuLieuPage() {
   } | null>(null);
   const [zaloConfig, setZaloConfig] = useState<ZaloNccGroupConfig>(EMPTY_ZALO_GROUP_CONFIG);
   const [zaloShareOrder, setZaloShareOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [zaloBatchSourceIds, setZaloBatchSourceIds] = useState<string[]>([]);
   const [showZaloSettings, setShowZaloSettings] = useState(false);
   const [highlightedMaPhieu, setHighlightedMaPhieu] = useState("");
   const [expandedRecentIds, setExpandedRecentIds] = useState<Record<string, boolean>>({});
@@ -337,6 +338,7 @@ export default function PhieuDatNccPhuLieuPage() {
     fetchZaloGroupConfigFromSupabase().then(setZaloConfig).catch(() => {});
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get("tab");
       const hl = params.get("highlight") || "";
       if (hl) setHighlightedMaPhieu(hl);
       if (params.get("datBoSoc") === "1") {
@@ -354,6 +356,8 @@ export default function PhieuDatNccPhuLieuPage() {
         } catch {
           /* ignore invalid prefill */
         }
+      } else if (tabParam === "list" || hl) {
+        setActiveTab("list");
       }
     }
   }, []);
@@ -364,10 +368,32 @@ export default function PhieuDatNccPhuLieuPage() {
   );
 
   const handleMarkZaloSent = async (targetOrder: PhieuDatNccPhuLieu, sentLink: string) => {
+    const sentAt = new Date().toISOString();
+    const sentBy = user?.name || targetOrder.nguoiTao || "Hồ Minh Sang";
+
+    if (zaloBatchSourceIds.length > 0) {
+      const sourceOrders = orders.filter((o) => zaloBatchSourceIds.includes(o.id));
+      for (const src of sourceOrders) {
+        await saveOrder({
+          ...src,
+          zaloSentAt: sentAt,
+          zaloSentBy: sentBy,
+          zaloGroupLink: sentLink,
+        });
+      }
+      setZaloShareOrder({
+        ...targetOrder,
+        zaloSentAt: sentAt,
+        zaloSentBy: sentBy,
+        zaloGroupLink: sentLink,
+      });
+      return;
+    }
+
     const updated: PhieuDatNccPhuLieu = {
       ...targetOrder,
-      zaloSentAt: new Date().toISOString(),
-      zaloSentBy: user?.name || targetOrder.nguoiTao || "Hồ Minh Sang",
+      zaloSentAt: sentAt,
+      zaloSentBy: sentBy,
       zaloGroupLink: sentLink,
     };
     await saveOrder(updated);
@@ -1460,7 +1486,10 @@ export default function PhieuDatNccPhuLieuPage() {
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setZaloShareOrder(highlightedOrder)}
+              onClick={() => {
+                setZaloBatchSourceIds([]);
+                setZaloShareOrder(highlightedOrder);
+              }}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-black shadow-sm transition cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
@@ -1481,9 +1510,17 @@ export default function PhieuDatNccPhuLieuPage() {
       {activeTab === "list" ? (
         <DanhSachDonHang
           user={user}
+          highlightedMaPhieu={highlightedMaPhieu}
           onEdit={handleEdit}
           onCreateNew={startNewOrder}
-          onShareZalo={(order) => setZaloShareOrder(order)}
+          onShareZalo={(order) => {
+            setZaloBatchSourceIds([]);
+            setZaloShareOrder(order);
+          }}
+          onShareConsolidatedZalo={(mergedOrder, sourceIds) => {
+            setZaloBatchSourceIds(sourceIds);
+            setZaloShareOrder(mergedOrder);
+          }}
         />
       ) : activeTab === "progress" ? (
         <TheoDoiTienDo user={user} />
@@ -2614,7 +2651,10 @@ export default function PhieuDatNccPhuLieuPage() {
       {/* Modal Chuyển Tiếp Phiếu Cắt & Đặt Bo Sang Nhóm Zalo NCC */}
       <ChuyenTiepZaloModal
         open={Boolean(zaloShareOrder)}
-        onClose={() => setZaloShareOrder(null)}
+        onClose={() => {
+          setZaloShareOrder(null);
+          setZaloBatchSourceIds([]);
+        }}
         order={zaloShareOrder}
         zaloConfig={zaloConfig}
         khoPhuLieuList={warehouseMaterials}

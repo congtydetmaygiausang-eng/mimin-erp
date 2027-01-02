@@ -48,6 +48,8 @@ import { formatVND } from "@/lib/data/real-data";
 import { extractPoLenhCatIds } from "@/lib/dieu-phoi-vat-tu";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ConfirmDialog } from "@/components/ui";
+import { consolidatePhieuDatNccOrders } from "@/lib/phieu-dat-bo-helpers";
+import { GopDonZaloModal } from "./gop-don-zalo-modal";
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildPhieuDatPrintHtml,
@@ -89,14 +91,18 @@ type ListViewMode = "list" | "card";
 
 export function DanhSachDonHang({
   user,
+  highlightedMaPhieu,
   onEdit,
   onCreateNew,
   onShareZalo,
+  onShareConsolidatedZalo,
 }: {
   user: AppUser | null;
+  highlightedMaPhieu?: string;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onCreateNew?: () => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
+  onShareConsolidatedZalo?: (mergedOrder: PhieuDatNccPhuLieu, sourceOrderIds: string[]) => void;
 }) {
   const { orders, loading, deleteOrder } = usePhieuDatNcc();
   const { workspaces } = useWorkspace();
@@ -112,6 +118,8 @@ export function DanhSachDonHang({
   const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [showGopModal, setShowGopModal] = useState(false);
   const [pendingDeleteOrder, setPendingDeleteOrder] = useState<{
     id: string;
     maPhieu: string;
@@ -213,6 +221,50 @@ export function DanhSachDonHang({
     () => visibleOrders.reduce((sum, order) => sum + getOrderBuyAmount(order), 0),
     [visibleOrders]
   );
+
+  const selectableOrders = useMemo(
+    () => visibleOrders.filter((o) => o.trangThai !== "Đã hủy"),
+    [visibleOrders]
+  );
+
+  const visibleSelectedOrders = useMemo(
+    () => selectableOrders.filter((o) => selectedIds.has(o.id)),
+    [selectableOrders, selectedIds]
+  );
+
+  const allVisibleSelected =
+    selectableOrders.length > 0 && visibleSelectedOrders.length === selectableOrders.length;
+
+  const toggleSelectOrder = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((prev) => {
+      if (allVisibleSelected) {
+        const next = new Set(prev);
+        for (const o of selectableOrders) next.delete(o.id);
+        return next;
+      }
+      const next = new Set(prev);
+      for (const o of selectableOrders) next.add(o.id);
+      return next;
+    });
+  };
+
+  const selectedConsolidationSummary = useMemo(() => {
+    if (visibleSelectedOrders.length === 0) return null;
+    return consolidatePhieuDatNccOrders({
+      selectedOrders: visibleSelectedOrders,
+      dsLenhCat,
+      staffName: user?.name,
+    });
+  }, [visibleSelectedOrders, dsLenhCat, user?.name]);
 
   const hasActiveFilters = Boolean(
     query.trim() ||
@@ -431,21 +483,81 @@ export function DanhSachDonHang({
           </div>
         </div>
 
-        {/* Hàng 3: Thông báo đang lọc + Đặt lại bộ lọc */}
-        {hasActiveFilters && (
-          <div className="flex items-center justify-between pt-1 text-xs text-slate-500">
-            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
-              <Filter className="w-3 h-3" /> Đang lọc danh sách ({visibleOrders.length} đơn)
-            </span>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 font-bold transition-colors"
-            >
-              <RotateCcw className="w-3 h-3" /> Đặt lại bộ lọc
-            </button>
+        {/* Hàng 3: Chọn nhiều đơn để gom & gửi Zalo + Thông báo lọc */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {selectableOrders.length > 0 && (
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-100 transition">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
+                />
+                <span>Chọn tất cả ({selectableOrders.length})</span>
+              </label>
+            )}
+
+            {visibleSelectedOrders.length > 0 && selectedConsolidationSummary && (
+              <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-50/95 dark:bg-sky-950/50 border border-[#0068FF]/30 shadow-xs">
+                <span className="text-xs font-black text-[#0F3D4C] dark:text-sky-200">
+                  Đã chọn {visibleSelectedOrders.length} đơn
+                </span>
+                <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                  + dồn: {selectedConsolidationSummary.accumulatedLines.length} mục ·{" "}
+                  {selectedConsolidationSummary.totalQuantity.toLocaleString("vi-VN")}{" "}
+                  {selectedConsolidationSummary.mergedOrder.donVi}
+                </span>
+
+                {visibleSelectedOrders.length >= 2 && onShareConsolidatedZalo ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowGopModal(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-black shadow-xs transition cursor-pointer"
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>Gom & Gửi Zalo 1 lần ({visibleSelectedOrders.length} đơn)</span>
+                  </button>
+                ) : (
+                  onShareZalo && (
+                    <button
+                      type="button"
+                      onClick={() => onShareZalo(visibleSelectedOrders[0])}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0068FF] hover:bg-blue-600 text-white text-xs font-black shadow-xs transition cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Gửi Zalo đơn đã chọn</span>
+                    </button>
+                  )
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  title="Bỏ chọn"
+                  className="p-1 rounded-md text-slate-500 hover:text-slate-800 hover:bg-white/80 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
-        )}
+
+          {hasActiveFilters && (
+            <div className="flex items-center gap-2 text-xs text-slate-500">
+              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 font-semibold bg-amber-50 dark:bg-amber-950/40 px-2.5 py-0.5 rounded-full border border-amber-200 dark:border-amber-800">
+                <Filter className="w-3 h-3" /> Đang lọc ({visibleOrders.length} đơn)
+              </span>
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-rose-600 font-bold transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" /> Đặt lại
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Hiển thị DẠNG THẺ hoặc DẠNG DANH SÁCH */}
@@ -492,23 +604,42 @@ export function DanhSachDonHang({
               visualLookup
             );
 
+            const isSelected = selectedIds.has(order.id);
+            const isHighlightedRow = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
+            const canSelect = order.trangThai !== "Đã hủy";
+
             return (
               <article
                 key={order.id}
                 onClick={() => setSelectedOrder(order)}
                 className={`bg-white dark:bg-slate-900 rounded-2xl border shadow-xs hover:shadow-md transition cursor-pointer flex flex-col overflow-hidden ${
-                  deadline.isOverdue
+                  isSelected
+                    ? "ring-2 ring-[#0068FF] border-[#0068FF] border-t-4 border-t-[#0068FF]"
+                    : isHighlightedRow
+                    ? "ring-2 ring-sky-400 border-sky-300 border-t-4 border-t-[#0068FF]"
+                    : deadline.isOverdue
                     ? "border-rose-300 dark:border-rose-900 border-t-4 border-t-rose-600"
                     : "border-slate-200/90 dark:border-slate-800 border-t-4 border-t-teal-600"
                 }`}
               >
                 {/* Header thẻ */}
                 <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-mono font-bold text-xs text-emerald-700 dark:text-emerald-400">
-                        {order.maPhieu}
-                      </span>
+                  <div className="flex items-start gap-2.5">
+                    {canSelect && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={() => toggleSelectOrder(order.id)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer shrink-0"
+                        aria-label={`Chọn đơn ${order.maPhieu}`}
+                      />
+                    )}
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono font-bold text-xs text-emerald-700 dark:text-emerald-400">
+                          {order.maPhieu}
+                        </span>
                       {boSummary.isBoOrder && (
                         <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-200">
                           Đơn Bo
@@ -529,9 +660,10 @@ export function DanhSachDonHang({
                           +{lcDetail.groups.length - 2} lệnh
                         </span>
                       )}
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
-                      <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1">
+                        <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
+                      </div>
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1">
@@ -694,6 +826,16 @@ export function DanhSachDonHang({
             <table className="w-full min-w-[1040px] text-xs md:text-sm">
               <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                 <tr>
+                  <th className="p-3.5 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={allVisibleSelected}
+                      onChange={toggleSelectAllVisible}
+                      disabled={selectableOrders.length === 0}
+                      className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
+                      aria-label="Chọn tất cả đơn hàng"
+                    />
+                  </th>
                   <th className="p-3.5">Mã Phiếu / Ngày Đặt</th>
                   <th className="p-3.5">Nhà Cung Cấp</th>
                   <th className="p-3.5">Mục Đích / Khách Hàng</th>
@@ -718,16 +860,35 @@ export function DanhSachDonHang({
                   const statusClass =
                     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
+                  const isRowSelected = selectedIds.has(order.id);
+                  const isRowHighlighted = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
+                  const canSelectRow = order.trangThai !== "Đã hủy";
+
                   return (
                     <tr
                       key={order.id}
                       className={`transition cursor-pointer ${
-                        deadline.isOverdue
+                        isRowSelected
+                          ? "bg-sky-50/90 dark:bg-sky-950/40"
+                          : isRowHighlighted
+                          ? "bg-sky-50/70 dark:bg-sky-950/30 ring-1 ring-inset ring-[#0068FF]/40"
+                          : deadline.isOverdue
                           ? "bg-rose-50/30 hover:bg-rose-50/60 dark:bg-rose-950/10"
                           : "hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
                       }`}
                       onClick={() => setSelectedOrder(order)}
                     >
+                      <td className="p-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                        {canSelectRow && (
+                          <input
+                            type="checkbox"
+                            checked={isRowSelected}
+                            onChange={() => toggleSelectOrder(order.id)}
+                            className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
+                            aria-label={`Chọn đơn ${order.maPhieu}`}
+                          />
+                        )}
+                      </td>
                       {/* Mã phiếu & Ngày tạo */}
                       <td className="p-3.5 align-top">
                         <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
@@ -1041,6 +1202,21 @@ export function DanhSachDonHang({
         confirmLabel="Đồng ý xóa"
         cancelLabel="Huỷ"
       />
+
+      {showGopModal && visibleSelectedOrders.length >= 2 && (
+        <GopDonZaloModal
+          open={showGopModal}
+          onClose={() => setShowGopModal(false)}
+          selectedOrders={visibleSelectedOrders}
+          dsLenhCat={dsLenhCat}
+          nccList={nccList}
+          staffName={user?.name}
+          onConfirmSend={(mergedOrder, sourceIds) => {
+            setShowGopModal(false);
+            onShareConsolidatedZalo?.(mergedOrder, sourceIds);
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -40,6 +40,8 @@ interface DatVatTuNhanhModalProps {
   lenhCat?: LenhCat | null;
   nhom: "vai" | "bo" | "nvt";
   lines: VatTuKhoLine[];
+  preferFullRequiredQty?: boolean;
+  submitLabel?: string;
   onZoomImg?: (url: string) => void;
   onOrderCreated?: (
     maPhieu: string,
@@ -72,6 +74,8 @@ export function DatVatTuNhanhModal({
   lenhCat,
   nhom,
   lines,
+  preferFullRequiredQty = false,
+  submitLabel,
   onZoomImg,
   onOrderCreated,
 }: DatVatTuNhanhModalProps) {
@@ -102,25 +106,29 @@ export function DatVatTuNhanhModal({
 
   useEffect(() => {
     if (!open) return;
-    const unorderedLines = lines.filter((l) => getRemainingOrderQtyForLine(l) > 0);
-    const missingOrAll = unorderedLines.length > 0 ? unorderedLines : lines.filter((l) => l.thieu > 0);
-    const source = missingOrAll.length > 0 ? missingOrAll : lines;
+    const resolvePreferredQty = (l: VatTuKhoLine) => {
+      if (preferFullRequiredQty) {
+        const remFull = Math.max(0, Math.round((l.canDung - (Number(l.daDatNccSL) || 0)) * 100) / 100);
+        return remFull > 0 ? remFull : l.canDung;
+      }
+      const remaining = getRemainingOrderQtyForLine(l);
+      return remaining > 0 ? remaining : l.thieu > 0 ? l.thieu : l.canDung;
+    };
+    const activeLines = lines.filter((l) => resolvePreferredQty(l) > 0);
+    const source = activeLines.length > 0 ? activeLines : lines;
     setDraftLines(
-      source.map((l) => {
-        const remaining = getRemainingOrderQtyForLine(l);
-        return {
-          key: l.key,
-          sku: l.sku,
-          tenVT: l.tenVT,
-          mauSac: l.mauSac,
-          dvt: l.dvt || "cái",
-          soLuongDat: unorderedLines.length > 0 ? remaining : l.thieu > 0 ? l.thieu : l.canDung,
-          donGiaMua: l.donGia || 0,
-          nhom: l.nhom,
-          hinhAnhVatTu: l.hinhAnhVatTu,
-          mauAoChiTiet: l.mauAoChiTiet,
-        };
-      })
+      source.map((l) => ({
+        key: l.key,
+        sku: l.sku,
+        tenVT: l.tenVT,
+        mauSac: l.mauSac,
+        dvt: l.dvt || "cái",
+        soLuongDat: resolvePreferredQty(l),
+        donGiaMua: l.donGia || 0,
+        nhom: l.nhom,
+        hinhAnhVatTu: l.hinhAnhVatTu,
+        mauAoChiTiet: l.mauAoChiTiet,
+      }))
     );
     const firstSuggested =
       lines.flatMap((l) => l.nccGoiY || [])[0]?.ma_ncc ||
@@ -141,7 +149,7 @@ export function DatVatTuNhanhModal({
         ? `Đặt bù vật tư thiếu cho Lệnh cắt ${lenhCatId} từ Điều phối KHSX`
         : "Đặt bù vật tư thiếu tổng hợp từ Kế hoạch SX"
     );
-  }, [lenhCatId, lenhCatIds, lines, open, suggestedNccs.prioritized]);
+  }, [lenhCatId, lenhCatIds, lines, open, preferFullRequiredQty, suggestedNccs.prioritized]);
 
   if (!open) return null;
 
@@ -300,7 +308,12 @@ export function DatVatTuNhanhModal({
         lenhCatBreakdowns:
           lenhCatBreakdowns && lenhCatBreakdowns.length > 0
             ? lenhCatBreakdowns.filter((b) =>
-                validLines.some((v) => v.sku.trim().toUpperCase() === (b.sku || "").trim().toUpperCase())
+                validLines.some(
+                  (v) =>
+                    (v.sku && b.sku && v.sku.trim().toUpperCase() === b.sku.trim().toUpperCase()) ||
+                    (v.key && b.sku && v.key.trim().toUpperCase() === b.sku.trim().toUpperCase()) ||
+                    v.tenVT.trim().toLowerCase() === (b.tenVT || "").trim().toLowerCase()
+                )
               )
             : undefined,
         tenSanPhamLC: lenhCat?.tenSP || undefined,
@@ -544,7 +557,7 @@ export function DatVatTuNhanhModal({
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>{submitting ? "Đang gửi phiếu..." : "Tạo Phiếu Đặt NCC Ngay"}</span>
+                <span>{submitting ? "Đang gửi phiếu..." : submitLabel || "Tạo Phiếu Đặt NCC Ngay"}</span>
               </button>
             </div>
           </div>
