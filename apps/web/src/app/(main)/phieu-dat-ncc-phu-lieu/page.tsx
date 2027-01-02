@@ -83,6 +83,7 @@ import {
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildAccessoryVisualLookup,
+  computeSupplierDebtReconciliation,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
@@ -94,8 +95,10 @@ import {
   isInternalMiminOrder,
   resolveOrderItemAccessoryVisual,
   type SupplierDashboardPeriod,
+  type SupplierPaymentVoucherLite,
 } from "./phieu-dat-ncc-utils";
 import { SupplierDashboardHeader } from "./SupplierDashboardHeader";
+import { SupplierDebtReconciliationTab } from "./SupplierDebtReconciliationTab";
 import { SupplierNewOrderPopup } from "./SupplierNewOrderPopup";
 import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 
@@ -300,7 +303,7 @@ export default function PhieuDatNccPhuLieuPage() {
   const { list: catalogMaterials, themMau } = useVatTuDatSanXuat();
   const { orders, saveOrder, updateStatus } = usePhieuDatNcc();
 
-  const [activeTab, setActiveTab] = useState<"create" | "list" | "progress">(() =>
+  const [activeTab, setActiveTab] = useState<"create" | "list" | "progress" | "reconcile">(() =>
     isAccessorySupplierRole(user?.role) ? "list" : "create"
   );
   useEffect(() => {
@@ -311,6 +314,9 @@ export default function PhieuDatNccPhuLieuPage() {
   const [supplierPeriod, setSupplierPeriod] = useState<SupplierDashboardPeriod>("all");
   const [supplierStatusFilter, setSupplierStatusFilter] = useState<{ status: string; seq: number } | null>(null);
   const [supplierDetailOrderId, setSupplierDetailOrderId] = useState<string | null>(null);
+  const [supplierDefectOrderId, setSupplierDefectOrderId] = useState<string | null>(null);
+  const [reconcileNccCode, setReconcileNccCode] = useState<string>("");
+  const [nccPaymentVouchers, setNccPaymentVouchers] = useState<SupplierPaymentVoucherLite[]>([]);
   const [showNewOrderPopup, setShowNewOrderPopup] = useState(false);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [lastSavedSummary, setLastSavedSummary] = useState<{
@@ -1220,8 +1226,8 @@ export default function PhieuDatNccPhuLieuPage() {
   };
 
   const scopedOrders = useMemo(
-    () => scopeOrders(orders, user, workspaces),
-    [orders, user, workspaces]
+    () => scopeOrders(orders, user, workspaces, nccList),
+    [orders, user, workspaces, nccList]
   );
 
   const supplierNewOrders = useMemo(() => {
@@ -1277,6 +1283,77 @@ export default function PhieuDatNccPhuLieuPage() {
     return nccList.find((n) => n.ma_ncc.toUpperCase() === code) || null;
   }, [nccList, user?.maNV]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const readPayments = () => {
+      try {
+        const raw = window.localStorage.getItem("mimin_ncc_thanh_toan_v1");
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          setNccPaymentVouchers(parsed as SupplierPaymentVoucherLite[]);
+        }
+      } catch {
+        setNccPaymentVouchers([]);
+      }
+    };
+    readPayments();
+    window.addEventListener("storage", readPayments);
+    window.addEventListener("focus", readPayments);
+    return () => {
+      window.removeEventListener("storage", readPayments);
+      window.removeEventListener("focus", readPayments);
+    };
+  }, []);
+
+  const internalReconcileNccOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const result: Array<{ maNcc: string; label: string }> = [];
+    for (const o of scopedOrders) {
+      const code = String(o.maNcc || "").trim();
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
+      const ncc = nccList.find((n) => n.ma_ncc === code || n.id === code);
+      result.push({ maNcc: code, label: ncc ? formatSupplierOptionLabel(ncc) : code });
+    }
+    return result;
+  }, [scopedOrders, nccList]);
+
+  useEffect(() => {
+    if (isAccessorySupplier) return;
+    if (!reconcileNccCode && internalReconcileNccOptions.length > 0) {
+      setReconcileNccCode(internalReconcileNccOptions[0].maNcc);
+    }
+  }, [isAccessorySupplier, reconcileNccCode, internalReconcileNccOptions]);
+
+  const activeReconcileSupplier = useMemo(() => {
+    if (isAccessorySupplier) {
+      return {
+        code: String(user?.maNV || matchedSupplierEntity?.ma_ncc || "NCC"),
+        entity: matchedSupplierEntity,
+        orders: scopedOrders,
+      };
+    }
+    const targetCode = reconcileNccCode || internalReconcileNccOptions[0]?.maNcc || "";
+    const entity = nccList.find((n) => n.ma_ncc === targetCode || n.id === targetCode) || null;
+    const filteredOrders = targetCode
+      ? scopedOrders.filter((o) => o.maNcc === targetCode)
+      : scopedOrders;
+    return {
+      code: targetCode || "Tất cả NCC",
+      entity,
+      orders: filteredOrders,
+    };
+  }, [isAccessorySupplier, user?.maNV, matchedSupplierEntity, scopedOrders, reconcileNccCode, internalReconcileNccOptions, nccList]);
+
+  const supplierReconciliation = useMemo(() => {
+    return computeSupplierDebtReconciliation({
+      orders: activeReconcileSupplier.orders,
+      baseCatalogDebt: activeReconcileSupplier.entity?.cong_no || 0,
+      payments: nccPaymentVouchers,
+      supplierCode: activeReconcileSupplier.code,
+    });
+  }, [activeReconcileSupplier, nccPaymentVouchers]);
+
   const overviewStats = useMemo(() => {
     const todayIso = getTodayIsoDate();
     let pendingCount = 0;
@@ -1315,9 +1392,10 @@ export default function PhieuDatNccPhuLieuPage() {
           supplierName={matchedSupplierEntity?.ten_ncc || user?.name || "Nhà Cung Cấp"}
           supplierCode={String(user?.maNV || matchedSupplierEntity?.ma_ncc || "NCC")}
           orders={scopedOrders}
+          debtReconciliation={supplierReconciliation}
           period={supplierPeriod}
           onPeriodChange={setSupplierPeriod}
-          activeTab={activeTab === "progress" ? "progress" : "list"}
+          activeTab={activeTab === "progress" ? "progress" : activeTab === "reconcile" ? "reconcile" : "list"}
           onTabChange={(t) => setActiveTab(t)}
           onOpenNewOrderPopup={() => setShowNewOrderPopup(true)}
           onQuickFilterStatus={(statusKey) => {
@@ -1514,6 +1592,17 @@ export default function PhieuDatNccPhuLieuPage() {
                 </span>
               )}
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("reconcile")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "reconcile"
+                  ? "bg-[#0F3D4C] text-white shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/60 dark:text-slate-400"
+              }`}
+            >
+              <Calculator className="h-3.5 w-3.5" /> Đối Soát Công Nợ &amp; Lỗi
+            </button>
           </div>
 
           <div className="text-[11px] text-slate-500 hidden sm:block">
@@ -1525,6 +1614,8 @@ export default function PhieuDatNccPhuLieuPage() {
                 : "Bấm Tạo Đơn Hàng Mới ở trên để bắt đầu lập phiếu"
               : activeTab === "list"
               ? "Xem bảng hoặc dạng thẻ · Chi tiết, Sửa, In phiếu"
+              : activeTab === "reconcile"
+              ? "Tính toán tự động công nợ NCC & khấu trừ lỗi phát sinh"
               : "Theo dõi tiến độ giao vật tư & nhắc đối tác dệt Bo"}
           </div>
         </div>
@@ -1588,8 +1679,10 @@ export default function PhieuDatNccPhuLieuPage() {
           highlightedMaPhieu={highlightedMaPhieu}
           externalStatusFilter={isAccessorySupplier ? supplierStatusFilter : undefined}
           externalPeriodFilter={isAccessorySupplier ? supplierPeriod : "all"}
-          externalSelectedOrderId={isAccessorySupplier ? supplierDetailOrderId : null}
+          externalSelectedOrderId={supplierDetailOrderId}
           onClearExternalSelectedOrder={() => setSupplierDetailOrderId(null)}
+          externalDefectOrderId={supplierDefectOrderId}
+          onClearExternalDefectOrder={() => setSupplierDefectOrderId(null)}
           onEdit={handleEdit}
           onCreateNew={startNewOrder}
           onShareZalo={(order) => {
@@ -1603,6 +1696,43 @@ export default function PhieuDatNccPhuLieuPage() {
         />
       ) : activeTab === "progress" ? (
         <TheoDoiTienDo user={user} />
+      ) : activeTab === "reconcile" ? (
+        <div className="space-y-3">
+          {!isAccessorySupplier && internalReconcileNccOptions.length > 0 && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+              <div className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                <Building2 className="h-4 w-4 text-teal-600" />
+                <span>Chọn Nhà Cung Cấp để đối soát công nợ &amp; lỗi:</span>
+              </div>
+              <select
+                value={activeReconcileSupplier.code}
+                onChange={(e) => setReconcileNccCode(e.target.value)}
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-800 dark:text-slate-100"
+              >
+                {internalReconcileNccOptions.map((opt) => (
+                  <option key={opt.maNcc} value={opt.maNcc}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <SupplierDebtReconciliationTab
+            supplierName={activeReconcileSupplier.entity?.ten_ncc || activeReconcileSupplier.code}
+            supplierCode={activeReconcileSupplier.code}
+            reconciliation={supplierReconciliation}
+            isAccessorySupplier={isAccessorySupplier}
+            onOpenOrderDetails={(order) => {
+              setActiveTab("list");
+              setSupplierDetailOrderId(order.id);
+            }}
+            onOpenDefectModal={(order) => {
+              setActiveTab("list");
+              setSupplierDefectOrderId(order.id);
+            }}
+            onPrintOrder={(order) => setQuickPrintPreview({ order, target: "ncc" })}
+          />
+        </div>
       ) : !isComposerOpen ? (
         <section className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs p-5 md:p-6 space-y-4">
           {lastSavedSummary && (

@@ -34,77 +34,47 @@ import { nhapKhoTuPhieuDatNcc } from "@/lib/kho-phu-lieu-sync";
 import { isAccessorySupplierRole } from "@/lib/permissions";
 import {
   PHIEU_DAT_STATUS_COLORS,
+  SUPPLIER_STAGE_STEPS,
   buildPartnerReminderMessage,
+  filterOrdersForSupplierIsolation,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
+  getNextSupplierWorkflowStatus,
   getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getSupplierDisplayStatusLabel,
+  getSupplierStageIndex,
   getTodayIsoDate,
   isBoMaterialItem,
   isInternalMiminOrder,
   normalizeTextVi,
   readLiveAccessoryVisualLookup,
   resolveOrderItemAccessoryVisual,
+  type SupplierDirectoryLookupLite,
 } from "./phieu-dat-ncc-utils";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 
 const STATUS_FLOW: TrangThaiPhieuDatNcc[] = [
-  "Nháp",
   "Đã gửi NCC",
   "NCC xác nhận",
-  "Đang dệt",
-  "Hoàn thành",
   "Đã giao",
+  "Hoàn thành",
 ];
-const INTERNAL_ROLES = new Set(["admin", "planner", "accountant"]);
 
-export function scopeOrders(orders: PhieuDatNccPhuLieu[], user: AppUser | null, workspaces: OrganizationWorkspace[]) {
-  if (!user) return [];
-  if (INTERNAL_ROLES.has(user.role) || workspaces.some((workspace) => workspace.dataScope === "SYSTEM")) return orders;
-  const organizationIds = new Set(workspaces.map((workspace) => workspace.id));
-  const identityUpper = String(user.maNV || user.id || user.email || "").trim().toUpperCase();
-
-  if (user.role === "accessory_supplier" || user.role === "supplier" || user.role === "partner") {
-    return orders.filter(
-      (order) =>
-        (identityUpper && String(order.maNcc || "").trim().toUpperCase() === identityUpper) ||
-        organizationIds.has(order.supplierOrganizationId || "")
-    );
-  }
-
-  const workspaceOrders = orders.filter(
-    (order) =>
-      organizationIds.has(order.ownerOrganizationId || "") ||
-      organizationIds.has(order.supplierOrganizationId || "") ||
-      organizationIds.has(order.customerOrganizationId || "")
-  );
-  if (workspaceOrders.length > 0) return workspaceOrders;
-  const identity = user.maNV || user.id || user.email;
-  if (user.role === "workshop_customer" || user.role === "buyer_customer") {
-    return orders.filter((order) => order.maKhachHang === identity);
-  }
-  return orders.filter((order) => order.nguoiTao === user.name || order.nguoiTao === user.email);
+export function scopeOrders(
+  orders: PhieuDatNccPhuLieu[],
+  user: AppUser | null,
+  workspaces: OrganizationWorkspace[],
+  nccDirectory?: ReadonlyArray<SupplierDirectoryLookupLite>
+) {
+  return filterOrdersForSupplierIsolation(orders, user, workspaces, nccDirectory);
 }
 
 export function nextStatus(order: PhieuDatNccPhuLieu, user: AppUser | null): TrangThaiPhieuDatNcc | null {
-  const idx = STATUS_FLOW.indexOf(order.trangThai);
-  if (idx < 0) return null;
-  if (!user) return null;
-  if (INTERNAL_ROLES.has(user.role)) {
-    return STATUS_FLOW[idx + 1] || null;
-  }
-  if (user.role === "accessory_supplier" || user.role === "supplier" || user.role === "partner") {
-    // Nếu đơn vẫn đang ở Nháp nhưng đã chuyển sang NCC -> NCC bấm bước tiếp sẽ chuyển thẳng lên "NCC xác nhận"
-    if (order.trangThai === "Nháp") return "NCC xác nhận";
-    const next = STATUS_FLOW[idx + 1];
-    if (next && ["NCC xác nhận", "Đang dệt", "Hoàn thành"].includes(next)) {
-      return next;
-    }
-  }
-  return null;
+  return getNextSupplierWorkflowStatus(order, user?.role);
 }
 
 type ProgressQuickFilter = "all" | "overdue" | "bo_pending" | "in_progress" | "delivered";
@@ -125,9 +95,13 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
   const [importingId, setImportingId] = useState<string | null>(null);
   const [printPreviewOrder, setPrintPreviewOrder] = useState<PhieuDatNccPhuLieu | null>(null);
 
+  const isAccessorySupplier = isAccessorySupplierRole(user?.role);
   const todayStr = getTodayIsoDate();
   const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [orders]);
-  const scopedOrders = useMemo(() => scopeOrders(orders, user, workspaces), [orders, user, workspaces]);
+  const scopedOrders = useMemo(
+    () => scopeOrders(orders, user, workspaces, nccList),
+    [orders, user, workspaces, nccList]
+  );
 
   const enrichedOrders = useMemo(() => {
     return scopedOrders.map((order) => {
@@ -178,7 +152,9 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
     const boPending = tracking.filter((e) => e.boSummary.isBoOrder);
     const overdue = tracking.filter((e) => e.deadline.isOverdue);
     const overdueBo = boPending.filter((e) => e.deadline.isOverdue);
-    const delivered = enrichedOrders.filter((e) => e.order.trangThai === "Đã giao");
+    const delivered = enrichedOrders.filter(
+      (e) => e.order.trangThai === "Đã giao" || e.order.trangThai === "Hoàn thành"
+    );
     const totalPendingBoQty = boPending.reduce((s, e) => s + e.boSummary.totalBoQty, 0);
     return {
       trackingCount: tracking.length,
@@ -206,8 +182,8 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
         if (quickFilter === "overdue" && !entry.deadline.isOverdue) return false;
         if (quickFilter === "bo_pending" && !(entry.boSummary.isBoOrder && entry.deadline.isUndelivered)) return false;
         if (quickFilter === "in_progress" && !entry.deadline.isUndelivered) return false;
-        if (quickFilter === "delivered" && entry.order.trangThai !== "Đã giao") return false;
-        if (filterNcc !== "all" && entry.order.maNcc !== filterNcc) return false;
+        if (quickFilter === "delivered" && entry.order.trangThai !== "Đã giao" && entry.order.trangThai !== "Hoàn thành") return false;
+        if (!isAccessorySupplier && filterNcc !== "all" && entry.order.maNcc !== filterNcc) return false;
 
         if (keyword) {
           const itemText = entry.items.map((it) => `${it.maVatTu} ${it.tenVatTu} ${it.mauSac}`).join(" ");
@@ -389,7 +365,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-          <div className="md:col-span-6 relative">
+          <div className={isAccessorySupplier ? "md:col-span-9 relative" : "md:col-span-6 relative"}>
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
               className="w-full bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl pl-9 pr-4 py-2 text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 transition"
@@ -399,21 +375,23 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
             />
           </div>
 
-          <div className="md:col-span-3 relative">
-            <Building2 className="w-3.5 h-3.5 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <select
-              value={filterNcc}
-              onChange={(e) => setFilterNcc(e.target.value)}
-              className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-slate-700 dark:text-slate-200"
-            >
-              <option value="all">Tất cả nhà cung cấp ({supplierOptions.length})</option>
-              {supplierOptions.map((opt) => (
-                <option key={opt.maNcc} value={opt.maNcc}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!isAccessorySupplier && (
+            <div className="md:col-span-3 relative">
+              <Building2 className="w-3.5 h-3.5 text-teal-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <select
+                value={filterNcc}
+                onChange={(e) => setFilterNcc(e.target.value)}
+                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl font-medium text-slate-700 dark:text-slate-200"
+              >
+                <option value="all">Tất cả nhà cung cấp ({supplierOptions.length})</option>
+                {supplierOptions.map((opt) => (
+                  <option key={opt.maNcc} value={opt.maNcc}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div className="md:col-span-3 relative">
             <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -445,10 +423,10 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
         <div className="space-y-3">
           {visibleEntries.map((entry) => {
             const { order, supplierName, supplierPhone, customerName, items, boSummary, deadline, buyAmount, lcIds, boSewingRisk } = entry;
-            const activeIndex = Math.max(0, STATUS_FLOW.indexOf(order.trangThai));
+            const activeIndex = Math.max(0, getSupplierStageIndex(order.trangThai));
             const next = nextStatus(order, user);
             const isExpanded = Boolean(expandedOrderIds[order.id]);
-            const progressPct = Math.round(((activeIndex + 1) / STATUS_FLOW.length) * 100);
+            const progressPct = Math.round(((activeIndex + 1) / SUPPLIER_STAGE_STEPS.length) * 100);
 
             return (
               <article
@@ -474,7 +452,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                           PHIEU_DAT_STATUS_COLORS[order.trangThai] || ""
                         }`}
                       >
-                        {order.trangThai}
+                        {getSupplierDisplayStatusLabel(order.trangThai)}
                       </span>
                       <DeadlineBadge deadline={deadline} />
                       {boSewingRisk && (
@@ -561,7 +539,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         <Copy className="h-3.5 w-3.5" /> Nhắc NCC
                       </button>
                     )}
-                    {!isAccessorySupplierRole(user?.role) && deadline.isUndelivered && !order.daNhapKhoAt && (
+                    {!isAccessorySupplierRole(user?.role) && order.trangThai !== "Đã hủy" && !order.daNhapKhoAt && (
                       <button
                         type="button"
                         disabled={importingId === order.id}
@@ -587,7 +565,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         onClick={() => void changeStatus(order)}
                         className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-[#0F3D4C] hover:bg-[#0D4F5C] text-white text-xs font-bold transition cursor-pointer"
                       >
-                        Chuyển sang {next} <ChevronRight className="h-3.5 w-3.5 text-emerald-300" />
+                        Chuyển sang {getSupplierDisplayStatusLabel(next)} <ChevronRight className="h-3.5 w-3.5 text-emerald-300" />
                       </button>
                     )}
                   </div>
@@ -648,17 +626,17 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                   </div>
                 </div>
 
-                {/* Phần đáy: Thanh tiến trình 6 bước thanh thoát + Nút mở chi tiết lịch sử */}
+                {/* Phần đáy: Thanh tiến trình 4 bước tối giản + Nút mở chi tiết lịch sử */}
                 <div className="border-t border-slate-100 dark:border-slate-800 px-4 py-2.5 bg-slate-50/40 dark:bg-slate-800/20">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-1 min-w-0">
                       <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">
-                        Bước {activeIndex + 1}/{STATUS_FLOW.length}
+                        Bước {activeIndex + 1}/{SUPPLIER_STAGE_STEPS.length}
                       </span>
                       <div className="flex-1 max-w-md h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all ${
-                            order.trangThai === "Đã giao"
+                            order.trangThai === "Hoàn thành" || order.trangThai === "Đã giao"
                               ? "bg-emerald-600"
                               : deadline.isOverdue
                               ? "bg-rose-500"
@@ -668,9 +646,9 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         />
                       </div>
                       <div className="hidden md:flex items-center gap-1 text-[11px]">
-                        {STATUS_FLOW.map((step, idx) => (
+                        {SUPPLIER_STAGE_STEPS.map((step, idx) => (
                           <span
-                            key={step}
+                            key={step.key}
                             className={`px-1.5 py-0.2 rounded ${
                               idx === activeIndex
                                 ? "font-bold text-[#0F3D4C] bg-teal-50 border border-teal-200/80"
@@ -680,7 +658,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                             }`}
                           >
                             {idx < activeIndex ? "✓ " : ""}
-                            {step}
+                            {step.label}
                           </span>
                         ))}
                       </div>
@@ -703,10 +681,10 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
 
                   {isExpanded && (
                     <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
-                      <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                        {STATUS_FLOW.map((status, index) => (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {SUPPLIER_STAGE_STEPS.map((step, index) => (
                           <div
-                            key={status}
+                            key={step.key}
                             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs ${
                               index <= activeIndex
                                 ? "bg-teal-50/70 border-teal-200 text-teal-900 font-semibold"
@@ -720,7 +698,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                             >
                               {index < activeIndex ? <Check className="w-2.5 h-2.5" /> : index + 1}
                             </span>
-                            <span className="truncate">{status}</span>
+                            <span className="truncate">{step.label}</span>
                           </div>
                         ))}
                       </div>

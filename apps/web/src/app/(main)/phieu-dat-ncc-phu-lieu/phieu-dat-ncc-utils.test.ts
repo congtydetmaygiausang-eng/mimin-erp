@@ -2,17 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { PhieuDatNccPhuLieu } from "../../../lib/data/phieu-dat-ncc";
 import {
+  SUPPLIER_STAGE_STEPS,
   buildPartnerReminderMessage,
   buildPhieuDatPrintHtml,
   computeSupplierDashboardStats,
+  computeSupplierDebtReconciliation,
+  filterOrdersForSupplierIsolation,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
+  getNextSupplierWorkflowStatus,
   getOrderBoSummary,
   getOrderBuyAmount,
   getOrderDefectSummary,
   getOrderLenhCatDetail,
+  getSupplierDisplayStatusLabel,
+  getSupplierStageIndex,
   isBoMaterialItem,
+  isOrderOwnedBySupplier,
   buildAccessoryVisualLookup,
   resolveColorSwatchMeta,
   resolveOrderColorGallery,
@@ -49,12 +56,17 @@ function makeOrder(overrides: Partial<PhieuDatNccPhuLieu>): PhieuDatNccPhuLieu {
   };
 }
 
-test("getDeliveryDeadlineInfo accurately flags overdue, due_today, due_soon, and delivered states", () => {
-  const overdueCompleted = getDeliveryDeadlineInfo("2026-09-28", "Hoàn thành", "2026-12-05");
-  assert.equal(overdueCompleted.isOverdue, true);
-  assert.equal(overdueCompleted.isUndelivered, true);
-  assert.equal(overdueCompleted.state, "overdue");
-  assert.equal(overdueCompleted.daysOverdue, 68);
+test("getDeliveryDeadlineInfo accurately flags overdue, due_today, due_soon, and delivered/completed states", () => {
+  const overdueConfirmed = getDeliveryDeadlineInfo("2026-09-28", "NCC xác nhận", "2026-12-05");
+  assert.equal(overdueConfirmed.isOverdue, true);
+  assert.equal(overdueConfirmed.isUndelivered, true);
+  assert.equal(overdueConfirmed.state, "overdue");
+  assert.equal(overdueConfirmed.daysOverdue, 68);
+
+  const completedPastDue = getDeliveryDeadlineInfo("2026-09-28", "Hoàn thành", "2026-12-05");
+  assert.equal(completedPastDue.isOverdue, false);
+  assert.equal(completedPastDue.isUndelivered, false);
+  assert.equal(completedPastDue.state, "delivered");
 
   const deliveredPastDue = getDeliveryDeadlineInfo("2026-09-28", "Đã giao", "2026-12-05");
   assert.equal(deliveredPastDue.isOverdue, false);
@@ -107,7 +119,7 @@ test("formatSupplierOptionLabel includes full name and phone number", () => {
 
 test("buildPartnerReminderMessage generates clear overdue Bo reminder text", () => {
   const msg = buildPartnerReminderMessage({
-    order: makeOrder({}),
+    order: makeOrder({ trangThai: "NCC xác nhận" }),
     supplierName: "Công ty Cổ phần Dệt Nhuộm Phú Long",
     todayStr: "2026-12-05",
   });
@@ -507,4 +519,193 @@ test("sanitizeDisplaySku, resolveOrderColorGallery & A4/A5/A6 print layouts matc
   assert.match(printWithRealCollarCrop, /data:image\/jpeg;base64,\/9j\/cropped-collar/);
   assert.match(printWithRealCollarCrop, /<span>Cổ áo<\/span>/);
   assert.doesNotMatch(printWithRealCollarCrop, /data:image\/svg\+xml/);
+});
+
+test("4-step supplier workflow (Chờ nhận -> Xác nhận -> Giao hàng -> Hoàn thành) & strict per-NCC isolation", () => {
+  assert.deepEqual(
+    SUPPLIER_STAGE_STEPS.map((s) => s.label),
+    ["Chờ nhận", "Xác nhận", "Giao hàng", "Hoàn thành"]
+  );
+  assert.equal(getSupplierStageIndex("Đã gửi NCC"), 0);
+  assert.equal(getSupplierStageIndex("NCC xác nhận"), 1);
+  assert.equal(getSupplierStageIndex("Đang dệt"), 1); // legacy status maps to Xác nhận
+  assert.equal(getSupplierStageIndex("Đã giao"), 2);
+  assert.equal(getSupplierStageIndex("Hoàn thành"), 3);
+
+  assert.equal(getSupplierDisplayStatusLabel("Đã gửi NCC"), "Chờ nhận");
+  assert.equal(getSupplierDisplayStatusLabel("NCC xác nhận"), "Xác nhận");
+  assert.equal(getSupplierDisplayStatusLabel("Đã giao"), "Giao hàng");
+  assert.equal(getSupplierDisplayStatusLabel("Hoàn thành"), "Hoàn thành");
+
+  assert.equal(getNextSupplierWorkflowStatus({ trangThai: "Đã gửi NCC" }, "accessory_supplier"), "NCC xác nhận");
+  assert.equal(getNextSupplierWorkflowStatus({ trangThai: "NCC xác nhận" }, "accessory_supplier"), "Đã giao");
+  assert.equal(getNextSupplierWorkflowStatus({ trangThai: "Đang dệt" }, "accessory_supplier"), "Đã giao");
+  assert.equal(getNextSupplierWorkflowStatus({ trangThai: "Đã giao" }, "accessory_supplier"), "Hoàn thành");
+  assert.equal(getNextSupplierWorkflowStatus({ trangThai: "Hoàn thành" }, "accessory_supplier"), null);
+
+  const mixedOrders: PhieuDatNccPhuLieu[] = [
+    makeOrder({ id: "o1", maPhieu: "PDN-HIEP-1", maNcc: "NCC-006", trangThai: "Đã gửi NCC" }),
+    makeOrder({ id: "o2", maPhieu: "PDN-HIEP-DRAFT", maNcc: "NCC-006", trangThai: "Nháp" }),
+    makeOrder({ id: "o3", maPhieu: "PDN-OTHER-1", maNcc: "NCC-005", trangThai: "Đã gửi NCC" }),
+    makeOrder({
+      id: "o4",
+      maPhieu: "PDN-OTHER-ORG",
+      maNcc: "NCC-007",
+      supplierOrganizationId: "ncc:NCC-007",
+      trangThai: "NCC xác nhận",
+    }),
+  ];
+
+  // User NCC-006 (Vũ Văn Hiệp) ONLY sees own sent/active orders, NEVER drafts or other NCCs (even with spurious SYSTEM workspace)
+  const hiepUser = { id: "u-hiep", role: "accessory_supplier", maNV: "NCC-006", email: "hiep@ncc.vn" };
+  const hiepOrders = filterOrdersForSupplierIsolation(
+    mixedOrders,
+    hiepUser,
+    [{ id: "ws-sys", code: "MIMIN", dataScope: "SYSTEM" }]
+  );
+  assert.deepEqual(
+    hiepOrders.map((o) => o.maPhieu),
+    ["PDN-HIEP-1"]
+  );
+  assert.equal(isOrderOwnedBySupplier(mixedOrders[0], hiepUser), true);
+  assert.equal(isOrderOwnedBySupplier(mixedOrders[2], hiepUser), false);
+
+  // User NCC-005 only sees NCC-005 orders
+  const ncc005User = { id: "u-005", role: "accessory_supplier", maNV: "NCC-005" };
+  assert.deepEqual(
+    filterOrdersForSupplierIsolation(mixedOrders, ncc005User).map((o) => o.maPhieu),
+    ["PDN-OTHER-1"]
+  );
+
+  // External supplier with missing maNV fails closed (0 orders leaked)
+  const brokenSupplier = { id: "u-broken", role: "accessory_supplier", email: "broken@ncc.vn" };
+  assert.equal(filterOrdersForSupplierIsolation(mixedOrders, brokenSupplier).length, 0);
+
+  // Internal MIMIN admin sees all orders
+  const adminUser = { id: "u-admin", role: "admin", email: "sang@mimin.vn" };
+  assert.equal(filterOrdersForSupplierIsolation(mixedOrders, adminUser).length, 4);
+});
+
+test("computeSupplierDebtReconciliation computes defect deductions (open, compensated, confirmed deduction) & net NCC debt accurately", () => {
+  const deliveredOrder = makeOrder({
+    id: "po-delivered",
+    maPhieu: "PDN-DELIV-01",
+    maNcc: "NCC-006",
+    trangThai: "Đã giao",
+    items: [
+      {
+        id: "it-bo17",
+        maVatTu: "BO-17",
+        tenVatTu: "Bo Cổ Trơn - XÁM CHÌ 066",
+        mauSac: "XÁM CHÌ 066",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 80,
+        donGiaMua: 5000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+      {
+        id: "it-soc",
+        maVatTu: "BO-SOC-01",
+        tenVatTu: "Bo cổ 1 sọc",
+        mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 80,
+        donGiaMua: 6000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+    loiPhatSinh: [
+      {
+        id: "loi-open",
+        ngayBao: "2027-01-02T09:00:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Lệch màu / Sọc bo",
+        soLuongLoi: 10,
+        maVatTu: "BO-17",
+        mauSac: "XÁM CHÌ 066",
+        moTa: "10 bộ bị lỗi sợi",
+        trangThai: "cho_xu_ly",
+      },
+      {
+        id: "loi-compensated",
+        ngayBao: "2027-01-02T08:00:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Thiếu số lượng",
+        soLuongLoi: 5,
+        maVatTu: "BO-SOC-01",
+        mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+        moTa: "Thiếu 5 bộ",
+        trangThai: "da_khac_phuc",
+        hinhThucXuLy: "doi_bu_hang",
+        cachXuLy: "Đã dệt bù 5 bộ đạt",
+      },
+    ],
+  });
+
+  const activeOrder = makeOrder({
+    id: "po-active",
+    maPhieu: "PDN-ACTIVE-02",
+    maNcc: "NCC-006",
+    trangThai: "NCC xác nhận",
+    items: [
+      {
+        id: "it-bo10",
+        maVatTu: "BO-10",
+        tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM",
+        mauSac: "XANH ĐEN CM",
+        quyCach: "Bo cổ",
+        donVi: "bộ",
+        soLuong: 100,
+        donGiaMua: 5000,
+        donGiaBan: 0,
+        hinhAnh: "",
+      },
+    ],
+    loiPhatSinh: [
+      {
+        id: "loi-deduct-confirmed",
+        ngayBao: "2027-01-02T09:30:00Z",
+        nguoiBao: "Hồ Minh Sang",
+        loaiLoi: "Lỗi dệt / Xước sợi",
+        soLuongLoi: 4,
+        maVatTu: "BO-10",
+        mauSac: "XANH ĐEN CM",
+        moTa: "Chốt trừ 4 bộ hỏng",
+        trangThai: "da_khac_phuc",
+        hinhThucXuLy: "tru_cong_no",
+      },
+    ],
+  });
+
+  // Gross delivered = 80*5000 + 80*6000 = 880.000
+  // Delivered deduction = 10*5000 (open) + 0 (doi_bu_hang) = 50.000
+  // Active pending gross = 100*5000 = 500.000, confirmed deduction = 4*5000 = 20.000
+  const recon = computeSupplierDebtReconciliation({
+    orders: [deliveredOrder, activeOrder],
+    baseCatalogDebt: 2_000_000,
+    payments: [
+      { maNcc: "NCC-006", ngay: "2027-01-01", soTien: 500_000 },
+      { maNcc: "NCC-005", ngay: "2027-01-01", soTien: 999_999 }, // ignored (other NCC)
+    ],
+    supplierCode: "NCC-006",
+  });
+
+  assert.equal(recon.deliveredGrossAmount, 880_000);
+  assert.equal(recon.deliveredDefectDeduction, 50_000);
+  assert.equal(recon.deliveredNetAmount, 830_000);
+  assert.equal(recon.pendingGrossAmount, 500_000);
+  assert.equal(recon.pendingDefectDeduction, 20_000);
+  assert.equal(recon.totalDefectDeduction, 70_000);
+  assert.equal(recon.totalDefectUnits, 19);
+  assert.equal(recon.openDefectUnits, 10);
+  assert.equal(recon.totalPaid, 500_000);
+  // 2.000.000 + 880.000 - 50.000 - 500.000 = 2.330.000
+  assert.equal(recon.netPayableDebt, 2_330_000);
+  // 2.000.000 + 880.000 + 500.000 - 70.000 - 500.000 = 2.810.000
+  assert.equal(recon.projectedNetDebtWithPending, 2_810_000);
+  assert.equal(recon.defectLedger.length, 3);
 });

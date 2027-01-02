@@ -10,6 +10,13 @@ export type TrangThaiPhieuDatNcc =
   | "Đã giao"
   | "Đã hủy";
 
+export interface PhieuDatNccDeliveryProof {
+  hinhAnh: UploadedFile[];
+  ghiChu?: string;
+  ngayGiaoThucTe?: string;
+  nguoiGiao?: string;
+}
+
 export interface LichSuTrangThaiPhieuDatNcc {
   trangThai: TrangThaiPhieuDatNcc;
   thoiGian: string;
@@ -27,12 +34,17 @@ export type LoaiLoiPhieuDatNcc =
 
 export type TrangThaiXuLyLoiNcc = "cho_xu_ly" | "dang_xu_ly" | "da_khac_phuc";
 
+export type HinhThucXuLyLoiNcc = "cho_xac_nhan" | "doi_bu_hang" | "tru_cong_no";
+
 export interface PhieuDatNccLoiLog {
   id: string;
   ngayBao: string;
   nguoiBao: string;
   loaiLoi: LoaiLoiPhieuDatNcc | string;
   soLuongLoi: number;
+  donGiaLoi?: number;
+  tienTruLoi?: number;
+  hinhThucXuLy?: HinhThucXuLyLoiNcc;
   maVatTu?: string;
   mauSac?: string;
   moTa: string;
@@ -127,6 +139,7 @@ export interface PhieuDatNccPhuLieu extends RecordAssignment {
   zaloGroupLink?: string;
   daNhapKhoAt?: string;
   daNhapKhoBy?: string;
+  chungTuGiaoHang?: PhieuDatNccDeliveryProof;
   loiPhatSinh?: PhieuDatNccLoiLog[];
 }
 

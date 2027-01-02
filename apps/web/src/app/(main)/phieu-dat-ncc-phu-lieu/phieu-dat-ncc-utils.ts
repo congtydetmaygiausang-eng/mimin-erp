@@ -73,14 +73,14 @@ export function getDeliveryDeadlineInfo(
   trangThai: TrangThaiPhieuDatNcc,
   todayStr: string = getTodayIsoDate()
 ): DeliveryDeadlineInfo {
-  if (trangThai === "Đã giao") {
+  if (trangThai === "Đã giao" || trangThai === "Hoàn thành") {
     return {
       state: "delivered",
       isOverdue: false,
       isUndelivered: false,
       daysOverdue: 0,
       daysRemaining: 0,
-      label: "Đã giao đủ",
+      label: trangThai === "Hoàn thành" ? "Đã hoàn thành" : "Đã giao hàng",
     };
   }
   if (trangThai === "Đã hủy") {
@@ -972,6 +972,12 @@ export function resolveColorSwatchMeta(input: {
   };
 }
 
+export interface OrderDefectLogWithFinancial extends PhieuDatNccLoiLog {
+  resolvedDonGia: number;
+  resolvedTienTru: number;
+  isDeducted: boolean;
+}
+
 export interface OrderDefectSummary {
   totalDefects: number;
   openDefects: number;
@@ -979,26 +985,111 @@ export interface OrderDefectSummary {
   totalDefectUnits: number;
   openDefectUnits: number;
   hasOpenDefect: boolean;
+  openDeductionAmount: number;
+  confirmedDeductionAmount: number;
+  totalDeductionAmount: number;
+  grossOrderAmount: number;
+  netOrderAmount: number;
   logs: PhieuDatNccLoiLog[];
+  financialLogs: OrderDefectLogWithFinancial[];
 }
 
-export function getOrderDefectSummary(order: Pick<PhieuDatNccPhuLieu, "loiPhatSinh">): OrderDefectSummary {
+export function resolveDefectUnitPrice(
+  order: Partial<Pick<PhieuDatNccPhuLieu, "id" | "items" | "maVatTu" | "tenVatTu" | "mauSac" | "quyCach" | "donVi" | "soLuong" | "donGiaMua" | "donGiaBan" | "hinhAnh">>,
+  log: Pick<PhieuDatNccLoiLog, "donGiaLoi" | "maVatTu" | "mauSac">
+): number {
+  const explicitPrice = Number(log.donGiaLoi);
+  if (Number.isFinite(explicitPrice) && explicitPrice > 0) return explicitPrice;
+
+  const items = Array.isArray(order.items) && order.items.length > 0
+    ? order.items
+    : [{
+        maVatTu: order.maVatTu || "",
+        mauSac: order.mauSac || "",
+        soLuong: Number(order.soLuong) || 0,
+        donGiaMua: Number(order.donGiaMua) || 0,
+      }];
+
+  const targetSku = String(log.maVatTu || "").trim().toUpperCase();
+  const targetColor = normalizeTextVi(log.mauSac);
+
+  if (targetSku || targetColor) {
+    const exactMatch = items.find((it) => {
+      const itSku = String(it.maVatTu || "").trim().toUpperCase();
+      const itColor = normalizeTextVi(it.mauSac);
+      if (targetSku && targetColor) return itSku === targetSku && itColor === targetColor;
+      if (targetSku) return itSku === targetSku;
+      return Boolean(targetColor && itColor === targetColor);
+    });
+    if (exactMatch && Number(exactMatch.donGiaMua) > 0) {
+      return Number(exactMatch.donGiaMua);
+    }
+  }
+
+  let totalQty = 0;
+  let totalBuy = 0;
+  for (const it of items) {
+    const q = Math.max(0, Number(it.soLuong) || 0);
+    const p = Math.max(0, Number(it.donGiaMua) || 0);
+    totalQty += q;
+    totalBuy += q * p;
+  }
+  if (totalQty > 0 && totalBuy > 0) {
+    return Math.round(totalBuy / totalQty);
+  }
+  return Math.max(0, Number(order.donGiaMua) || 0);
+}
+
+export function getOrderDefectSummary(
+  order: Partial<Pick<PhieuDatNccPhuLieu, "id" | "loiPhatSinh" | "items" | "maVatTu" | "tenVatTu" | "mauSac" | "quyCach" | "donVi" | "soLuong" | "donGiaMua" | "donGiaBan" | "hinhAnh">>
+): OrderDefectSummary {
   const logs = Array.isArray(order.loiPhatSinh) ? order.loiPhatSinh : [];
   let openDefects = 0;
   let resolvedDefects = 0;
   let totalDefectUnits = 0;
   let openDefectUnits = 0;
+  let openDeductionAmount = 0;
+  let confirmedDeductionAmount = 0;
 
-  for (const log of logs) {
+  const grossOrderAmount = Array.isArray(order.items) && order.items.length > 0
+    ? order.items.reduce((s, it) => s + (Number(it.soLuong) || 0) * (Number(it.donGiaMua) || 0), 0)
+    : (Number(order.soLuong) || 0) * (Number(order.donGiaMua) || 0);
+
+  const financialLogs: OrderDefectLogWithFinancial[] = logs.map((log) => {
     const qty = Math.max(0, Number(log.soLuongLoi) || 0);
     totalDefectUnits += qty;
-    if (log.trangThai === "da_khac_phuc") {
-      resolvedDefects += 1;
-    } else {
+    const resolvedDonGia = resolveDefectUnitPrice(order, log);
+    const rawTienTru = Number(log.tienTruLoi);
+    const resolvedTienTru =
+      Number.isFinite(rawTienTru) && rawTienTru >= 0 && log.tienTruLoi !== undefined
+        ? rawTienTru
+        : qty * resolvedDonGia;
+
+    const isOpen = log.trangThai !== "da_khac_phuc";
+    const isConfirmedDeduction = log.hinhThucXuLy === "tru_cong_no";
+    const isDeducted = isOpen || isConfirmedDeduction;
+
+    if (isOpen) {
       openDefects += 1;
       openDefectUnits += qty;
+      openDeductionAmount += resolvedTienTru;
+    } else {
+      resolvedDefects += 1;
+      if (isConfirmedDeduction) {
+        confirmedDeductionAmount += resolvedTienTru;
+      }
     }
-  }
+
+    return {
+      ...log,
+      resolvedDonGia,
+      resolvedTienTru,
+      isDeducted,
+    };
+  });
+
+  const totalDeductionAmount = openDeductionAmount + confirmedDeductionAmount;
+  const netOrderAmount = Math.max(0, grossOrderAmount - totalDeductionAmount);
 
   return {
     totalDefects: logs.length,
@@ -1007,7 +1098,201 @@ export function getOrderDefectSummary(order: Pick<PhieuDatNccPhuLieu, "loiPhatSi
     totalDefectUnits,
     openDefectUnits,
     hasOpenDefect: openDefects > 0,
+    openDeductionAmount,
+    confirmedDeductionAmount,
+    totalDeductionAmount,
+    grossOrderAmount,
+    netOrderAmount,
     logs,
+    financialLogs,
+  };
+}
+
+export interface SupplierPaymentVoucherLite {
+  id?: string;
+  maNcc: string;
+  ngay: string;
+  soTien: number;
+  phuongThuc?: string;
+  maChungTu?: string;
+  ghiChu?: string;
+}
+
+export interface SupplierOrderReconciliationRow {
+  orderId: string;
+  maPhieu: string;
+  ngayDat: string;
+  ngayGiao: string;
+  trangThai: TrangThaiPhieuDatNcc;
+  isDeliveredOrDone: boolean;
+  totalQty: number;
+  grossAmount: number;
+  totalDefectUnits: number;
+  openDefectUnits: number;
+  defectDeductionAmount: number;
+  netAmount: number;
+  order: PhieuDatNccPhuLieu;
+}
+
+export interface SupplierDefectLedgerRow extends OrderDefectLogWithFinancial {
+  orderId: string;
+  maPhieu: string;
+  ngayDat: string;
+  orderTrangThai: TrangThaiPhieuDatNcc;
+}
+
+export interface SupplierDebtReconciliationResult {
+  baseCatalogDebt: number;
+  deliveredGrossAmount: number;
+  deliveredDefectDeduction: number;
+  deliveredNetAmount: number;
+  pendingGrossAmount: number;
+  pendingDefectDeduction: number;
+  pendingNetAmount: number;
+  totalGrossAllOrders: number;
+  totalDefectCount: number;
+  openDefectCount: number;
+  resolvedDefectCount: number;
+  totalDefectUnits: number;
+  openDefectUnits: number;
+  openDeductionAmount: number;
+  confirmedDeductionAmount: number;
+  totalDefectDeduction: number;
+  totalPaid: number;
+  netPayableDebt: number;
+  projectedNetDebtWithPending: number;
+  orderRows: SupplierOrderReconciliationRow[];
+  defectLedger: SupplierDefectLedgerRow[];
+}
+
+/**
+ * Computes transparent supplier debt & defect reconciliation:
+ * - Finalized Debt = baseCatalogDebt + deliveredGross - deliveredDefectDeduction - totalPaid
+ * - Projected Total (incl. active orders) = baseCatalogDebt + allActiveGross - totalDefectDeduction - totalPaid
+ */
+export function computeSupplierDebtReconciliation(params: {
+  orders: ReadonlyArray<PhieuDatNccPhuLieu>;
+  baseCatalogDebt?: number;
+  payments?: ReadonlyArray<SupplierPaymentVoucherLite>;
+  supplierCode?: string;
+}): SupplierDebtReconciliationResult {
+  const { orders, baseCatalogDebt = 0, payments = [], supplierCode } = params;
+  const normCode = String(supplierCode || "").trim().toUpperCase();
+
+  let deliveredGrossAmount = 0;
+  let deliveredDefectDeduction = 0;
+  let pendingGrossAmount = 0;
+  let pendingDefectDeduction = 0;
+  let totalDefectCount = 0;
+  let openDefectCount = 0;
+  let resolvedDefectCount = 0;
+  let totalDefectUnits = 0;
+  let openDefectUnits = 0;
+  let openDeductionAmount = 0;
+  let confirmedDeductionAmount = 0;
+
+  const orderRows: SupplierOrderReconciliationRow[] = [];
+  const defectLedger: SupplierDefectLedgerRow[] = [];
+
+  for (const order of orders) {
+    if (order.trangThai === "Đã hủy" || order.trangThai === "Nháp") continue;
+    const isDeliveredOrDone =
+      order.trangThai === "Đã giao" || order.trangThai === "Hoàn thành";
+    const items = getNormalizedOrderItems(order);
+    const totalQty = items.reduce((s, it) => s + (Number(it.soLuong) || 0), 0);
+    const defectSum = getOrderDefectSummary(order);
+
+    totalDefectCount += defectSum.totalDefects;
+    openDefectCount += defectSum.openDefects;
+    resolvedDefectCount += defectSum.resolvedDefects;
+    totalDefectUnits += defectSum.totalDefectUnits;
+    openDefectUnits += defectSum.openDefectUnits;
+    openDeductionAmount += defectSum.openDeductionAmount;
+    confirmedDeductionAmount += defectSum.confirmedDeductionAmount;
+
+    if (isDeliveredOrDone) {
+      deliveredGrossAmount += defectSum.grossOrderAmount;
+      deliveredDefectDeduction += defectSum.totalDeductionAmount;
+    } else {
+      pendingGrossAmount += defectSum.grossOrderAmount;
+      pendingDefectDeduction += defectSum.totalDeductionAmount;
+    }
+
+    orderRows.push({
+      orderId: order.id,
+      maPhieu: order.maPhieu,
+      ngayDat: order.ngayDat,
+      ngayGiao: order.ngayGiao,
+      trangThai: order.trangThai,
+      isDeliveredOrDone,
+      totalQty,
+      grossAmount: defectSum.grossOrderAmount,
+      totalDefectUnits: defectSum.totalDefectUnits,
+      openDefectUnits: defectSum.openDefectUnits,
+      defectDeductionAmount: defectSum.totalDeductionAmount,
+      netAmount: defectSum.netOrderAmount,
+      order,
+    });
+
+    for (const log of defectSum.financialLogs) {
+      defectLedger.push({
+        ...log,
+        orderId: order.id,
+        maPhieu: order.maPhieu,
+        ngayDat: order.ngayDat,
+        orderTrangThai: order.trangThai,
+      });
+    }
+  }
+
+  defectLedger.sort(
+    (a, b) => new Date(b.ngayBao).getTime() - new Date(a.ngayBao).getTime()
+  );
+
+  const totalPaid = payments.reduce((sum, p) => {
+    if (normCode && String(p.maNcc || "").trim().toUpperCase() !== normCode) {
+      return sum;
+    }
+    return sum + Math.max(0, Number(p.soTien) || 0);
+  }, 0);
+
+  const safeBaseDebt = Math.max(0, Number(baseCatalogDebt) || 0);
+  const totalDefectDeduction = openDeductionAmount + confirmedDeductionAmount;
+  const deliveredNetAmount = Math.max(0, deliveredGrossAmount - deliveredDefectDeduction);
+  const pendingNetAmount = Math.max(0, pendingGrossAmount - pendingDefectDeduction);
+  const totalGrossAllOrders = deliveredGrossAmount + pendingGrossAmount;
+
+  const netPayableDebt = Math.max(
+    0,
+    safeBaseDebt + deliveredGrossAmount - deliveredDefectDeduction - totalPaid
+  );
+  const projectedNetDebtWithPending = Math.max(
+    0,
+    safeBaseDebt + deliveredGrossAmount + pendingGrossAmount - totalDefectDeduction - totalPaid
+  );
+
+  return {
+    baseCatalogDebt: safeBaseDebt,
+    deliveredGrossAmount,
+    deliveredDefectDeduction,
+    deliveredNetAmount,
+    pendingGrossAmount,
+    pendingDefectDeduction,
+    pendingNetAmount,
+    totalGrossAllOrders,
+    totalDefectCount,
+    openDefectCount,
+    resolvedDefectCount,
+    totalDefectUnits,
+    openDefectUnits,
+    openDeductionAmount,
+    confirmedDeductionAmount,
+    totalDefectDeduction,
+    totalPaid,
+    netPayableDebt,
+    projectedNetDebtWithPending,
+    orderRows,
+    defectLedger,
   };
 }
 
@@ -1592,3 +1877,20 @@ export function triggerPrintPhieuDatOrder(params: {
   window.setTimeout(() => frame.remove(), 60_000);
   return true;
 }
+
+export {
+  SUPPLIER_STAGE_STEPS,
+  INTERNAL_PO_ROLES,
+  getSupplierStageIndex,
+  getSupplierDisplayStatusLabel,
+  getNextSupplierWorkflowStatus,
+  isExternalSupplierRole,
+  resolveSupplierCodesForUser,
+  isOrderOwnedBySupplier,
+  filterOrdersForSupplierIsolation,
+  type SupplierStageStepMeta,
+  type SupplierScopeUserLite,
+  type SupplierScopeWorkspaceLite,
+  type SupplierDirectoryLookupLite,
+} from "../../../lib/phieu-dat-ncc-isolation";
+
