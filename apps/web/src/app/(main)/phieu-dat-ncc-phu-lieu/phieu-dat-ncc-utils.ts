@@ -468,6 +468,7 @@ export interface OrderItemVisualGalleryEntry {
   garmentImage: string;
   collarImage: string;
   primaryThumb: string;
+  useCollarCropFromGarment: boolean;
   lenhCatId: string;
   productLabel: string;
   colorMeta: ColorSwatchMeta;
@@ -481,6 +482,48 @@ function normalizeColorToken(value?: string | null): string {
     .trim();
 }
 
+function matchGarmentPhotoFromOrderAttachments(
+  item: {
+    maVatTu?: string | null;
+    tenVatTu?: string | null;
+    mauSac?: string | null;
+    quyCach?: string | null;
+  },
+  orderMedia?: PhieuDatNccPhuLieu["hinhAnh"]
+): string {
+  const media = Array.isArray(orderMedia) ? orderMedia : [];
+  if (media.length === 0) return "";
+  const colorMeta = resolveColorSwatchMeta(item);
+  const tokens = [
+    normalizeColorToken(colorMeta.nenName),
+    normalizeColorToken(colorMeta.displayColorName),
+    normalizeColorToken(item.mauSac),
+    normalizeColorToken(item.tenVatTu),
+  ].filter(Boolean);
+
+  for (let j = 0; j < media.length; j++) {
+    const file = media[j];
+    const nameNorm = normalizeColorToken(String(file?.name || "").replace(/\.[a-z0-9]+$/i, ""));
+    const url = String(file?.dataUrl || "").trim();
+    if (!url) continue;
+
+    const isMatch = tokens.some((tok) => tok && (nameNorm === tok || nameNorm.includes(tok) || tok.includes(nameNorm)));
+    if (!isMatch) continue;
+
+    // Trường hợp đặt Bo từ Điều phối: file "Bo Cổ..." đi kèm ngay sau đó file "Ao-<Tên màu áo>"
+    if (!isCollarOrSwatchImage(url) && !nameNorm.includes("bo co") && !nameNorm.includes("bo tron")) {
+      return url;
+    }
+    const nextFile = media[j + 1];
+    const nextUrl = String(nextFile?.dataUrl || "").trim();
+    const nextName = String(nextFile?.name || "").trim();
+    if (nextUrl && !isCollarOrSwatchImage(nextUrl) && /^ao[\s_-]/i.test(nextName)) {
+      return nextUrl;
+    }
+  }
+  return "";
+}
+
 function matchGarmentColorPhotoFromLenhCat(
   item: {
     maVatTu?: string | null;
@@ -489,7 +532,8 @@ function matchGarmentColorPhotoFromLenhCat(
     quyCach?: string | null;
     hinhAnh?: string | null;
   },
-  linkedLenhCats: ReadonlyArray<LenhCatLookupLite>
+  linkedLenhCats: ReadonlyArray<LenhCatLookupLite>,
+  orderMedia?: PhieuDatNccPhuLieu["hinhAnh"]
 ): { garmentImage: string; matchedLc?: LenhCatLookupLite } {
   const colorMeta = resolveColorSwatchMeta(item);
   const itemColorTokens = [
@@ -500,6 +544,19 @@ function matchGarmentColorPhotoFromLenhCat(
   ].filter(Boolean);
   const itemSocToken = normalizeColorToken(colorMeta.socName);
 
+  // 1. Ưu tiên cặp [Bo... -> Ao-...] lưu sẵn trong order.hinhAnh (chuẩn xác kể cả khi Lệnh cắt lọc theo quyền)
+  const pairedAttachmentImg = matchGarmentPhotoFromOrderAttachments(item, orderMedia);
+  if (pairedAttachmentImg) {
+    return { garmentImage: pairedAttachmentImg, matchedLc: linkedLenhCats[0] };
+  }
+
+  // 2. Nếu bản thân dòng vật tư đã lưu trực tiếp ảnh áo thật (không phải ảnh Bo/swatch)
+  const stored = String(item.hinhAnh || "").trim();
+  if (stored && !isCollarOrSwatchImage(stored) && !stored.startsWith("data:image/svg+xml")) {
+    return { garmentImage: stored, matchedLc: linkedLenhCats[0] };
+  }
+
+  // 3. Đối chiếu danh sách màu dsMau trên Lệnh cắt liên kết
   let bestScore = 0;
   let bestImg = "";
   let bestLc: LenhCatLookupLite | undefined = linkedLenhCats[0];
@@ -522,10 +579,13 @@ function matchGarmentColorPhotoFromLenhCat(
         }
       }
 
+      const phoiTokens = Array.isArray(mau.mauPhoi)
+        ? mau.mauPhoi.map((p: string) => normalizeColorToken(p)).filter(Boolean)
+        : [];
       const mauTokens = [
         normalizeColorToken(mau.ten),
         normalizeColorToken(mau.maSKU),
-        normalizeColorToken(mau.mauPhoi?.[0]),
+        ...phoiTokens,
       ].filter(Boolean);
 
       for (const itTok of itemColorTokens) {
@@ -552,11 +612,6 @@ function matchGarmentColorPhotoFromLenhCat(
 
   if (bestImg) {
     return { garmentImage: bestImg, matchedLc: bestLc };
-  }
-
-  const stored = String(item.hinhAnh || "").trim();
-  if (stored && !isCollarOrSwatchImage(stored)) {
-    return { garmentImage: stored, matchedLc: bestLc };
   }
 
   for (const lc of linkedLenhCats) {
@@ -613,7 +668,7 @@ export function resolveOrderColorGallery(
           ]
         : linkedLcs;
 
-    const { garmentImage, matchedLc } = matchGarmentColorPhotoFromLenhCat(item, scopedLcs);
+    const { garmentImage, matchedLc } = matchGarmentColorPhotoFromLenhCat(item, scopedLcs, order.hinhAnh);
     const productLabel =
       matchedLcMeta?.productLabel ||
       [matchedLc?.maSP || order.maSanPhamLC, matchedLc?.tenSP || order.tenSanPhamLC]
@@ -628,6 +683,12 @@ export function resolveOrderColorGallery(
     const qty = Number(item.soLuong) || 0;
     const donGiaMua = Number(item.donGiaMua) || 0;
     const primaryThumb = garmentImage || collarImage || String(item.hinhAnh || "").trim();
+    const useCollarCropFromGarment =
+      Boolean(garmentImage) &&
+      (colorMeta.isStriped ||
+        !collarImage ||
+        collarImage.startsWith("data:image/svg+xml") ||
+        collarImage.includes("/swatches/"));
 
     return {
       itemId: item.id || `${order.id}-item-${idx}`,
@@ -646,6 +707,7 @@ export function resolveOrderColorGallery(
       garmentImage,
       collarImage,
       primaryThumb,
+      useCollarCropFromGarment,
       lenhCatId: preferredLcId,
       productLabel,
       colorMeta,
@@ -1104,6 +1166,7 @@ export function buildPhieuDatPrintHtml(params: {
   visualLookup?: Map<string, AccessoryVisualEntry>;
   paperSize?: PrintPaperSize;
   originUrl?: string;
+  croppedCollarOverrides?: Record<number, string>;
 }): string {
   const {
     order,
@@ -1117,6 +1180,7 @@ export function buildPhieuDatPrintHtml(params: {
     visualLookup,
     paperSize = "A4",
     originUrl = "",
+    croppedCollarOverrides,
   } = params;
   const isSupplier = target === "ncc";
   const items = getNormalizedOrderItems(order);
@@ -1159,14 +1223,22 @@ export function buildPhieuDatPrintHtml(params: {
   const galleryCardsHtml = gallery
     .map((g) => {
       const shirtSrc = absolutizePrintImage(g.garmentImage, originUrl);
-      const collarSrc = absolutizePrintImage(g.collarImage, originUrl);
+      const croppedCollar = croppedCollarOverrides?.[g.index] || "";
+      const collarSrc = croppedCollar || absolutizePrintImage(g.collarImage, originUrl);
       const legacySrc = !shirtSrc && !collarSrc && imageUrl ? absolutizePrintImage(imageUrl, originUrl) : "";
       const dotHtml = g.colorMeta.isStriped && g.colorMeta.stripeHex
         ? `<span class="swatch-pair" style="background:${g.colorMeta.primaryHex}"><span class="swatch-stripe" style="background:${g.colorMeta.stripeHex}"></span></span>`
         : `<span class="swatch-dot" style="background:${g.colorMeta.primaryHex};${g.colorMeta.isLight ? "border:1px solid #94a3b8;" : ""}"></span>`;
+      const collarBoxHtml = croppedCollar
+        ? `<div class="gal-img-box"><img src="${escapeHtml(croppedCollar)}" alt="Cổ ${escapeHtml(g.colorMeta.displayColorName)}"><span>Cổ áo</span></div>`
+        : g.useCollarCropFromGarment && shirtSrc
+        ? `<div class="gal-img-box gal-collar-zoom"><img src="${escapeHtml(shirtSrc)}" alt="Cổ ${escapeHtml(g.colorMeta.displayColorName)}"><span>Cổ áo</span></div>`
+        : collarSrc && collarSrc !== shirtSrc
+        ? `<div class="gal-img-box"><img src="${escapeHtml(collarSrc)}" alt="Bo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Bo</span></div>`
+        : "";
       const imgsHtml =
-        shirtSrc && collarSrc && shirtSrc !== collarSrc
-          ? `<div class="gal-dual"><div class="gal-img-box"><img src="${escapeHtml(shirtSrc)}" alt="Áo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Áo</span></div><div class="gal-img-box"><img src="${escapeHtml(collarSrc)}" alt="Bo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Bo</span></div></div>`
+        shirtSrc && collarBoxHtml
+          ? `<div class="gal-dual"><div class="gal-img-box"><img src="${escapeHtml(shirtSrc)}" alt="Áo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Áo</span></div>${collarBoxHtml}</div>`
           : shirtSrc || collarSrc || legacySrc
           ? `<div class="gal-single"><img src="${escapeHtml(shirtSrc || collarSrc || legacySrc)}" alt="${escapeHtml(g.colorMeta.displayColorName)}"></div>`
           : `<div class="gal-empty" style="background:${escapeHtml(g.colorMeta.primaryHex)};color:${g.colorMeta.isLight ? "#0f172a" : "#ffffff"}">${escapeHtml(g.colorMeta.displayColorName)}</div>`;
@@ -1314,6 +1386,7 @@ export function buildPhieuDatPrintHtml(params: {
     .gal-dual{display:grid;grid-template-columns:1fr 1fr;gap:3px}
     .gal-img-box{position:relative;border-radius:4px;overflow:hidden;border:1px solid #e2e8f0;background:#f1f5f9;height:${ps.imgH}}
     .gal-img-box img{width:100%;height:100%;object-fit:cover;display:block}
+    .gal-collar-zoom img{transform:scale(2.7);transform-origin:47% 25%}
     .gal-img-box span{position:absolute;bottom:2px;left:2px;background:rgba(15,23,42,0.75);color:#fff;font-size:${paperSize === "A6" ? "6px" : "7.5px"};font-weight:700;padding:1px 3px;border-radius:3px}
     .gal-single{border-radius:4px;overflow:hidden;border:1px solid #e2e8f0;background:#f1f5f9;height:${ps.imgH}}
     .gal-single img{width:100%;height:100%;object-fit:cover;display:block}

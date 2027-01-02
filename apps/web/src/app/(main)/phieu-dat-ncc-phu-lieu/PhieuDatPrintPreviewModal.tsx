@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FileText, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import type { PhieuDatNccPhuLieu } from "@/lib/data/phieu-dat-ncc";
 import { formatVND } from "@/lib/data/real-data";
+import { cropCollarDataUrlFromUrl } from "@/lib/collar-crop-engine";
 import {
   buildPhieuDatPrintHtml,
   getNormalizedOrderItems,
@@ -71,12 +72,43 @@ export function PhieuDatPrintPreviewModal({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const [paperSize, setPaperSize] = useState<PrintPaperSize>(initialPaperSize);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [croppedCollarOverrides, setCroppedCollarOverrides] = useState<Record<number, string>>({});
 
   const originUrl = typeof window !== "undefined" ? window.location.origin : "";
   const resolvedLookup = useMemo(
     () => visualLookup || (typeof window !== "undefined" ? readLiveAccessoryVisualLookup() : new Map()),
     [visualLookup]
   );
+
+  useEffect(() => {
+    if (!open || !order) {
+      setCroppedCollarOverrides({});
+      return;
+    }
+    let active = true;
+    const gallery = resolveOrderColorGallery(order, lenhCatList, resolvedLookup);
+    const cropTargets = gallery.filter((g) => g.useCollarCropFromGarment && g.garmentImage);
+    if (cropTargets.length === 0) {
+      setCroppedCollarOverrides({});
+      return;
+    }
+    void Promise.all(
+      cropTargets.map(async (g) => {
+        const uri = await cropCollarDataUrlFromUrl(g.garmentImage);
+        return [g.index, uri] as const;
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      const next: Record<number, string> = {};
+      for (const [idx, uri] of pairs) {
+        if (uri) next[idx] = uri;
+      }
+      setCroppedCollarOverrides(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, order, lenhCatList, resolvedLookup]);
 
   const { previewHtml, totalQty, subtotal, colorCount } = useMemo(() => {
     if (!order) {
@@ -103,6 +135,7 @@ export function PhieuDatPrintPreviewModal({
       visualLookup: resolvedLookup,
       paperSize,
       originUrl,
+      croppedCollarOverrides,
     });
     // Tắt auto-print trong bản xem trước iframe; chỉ gọi print khi bấm nút In Phiếu Ngay
     const cleanPreviewHtml = rawHtml.replace(/<script>[\s\S]*?<\/script>/gi, "");
@@ -113,7 +146,7 @@ export function PhieuDatPrintPreviewModal({
       subtotal: sub,
       colorCount: gallery.length,
     };
-  }, [order, target, supplier, customer, lenhCatList, resolvedLookup, paperSize, originUrl]);
+  }, [order, target, supplier, customer, lenhCatList, resolvedLookup, paperSize, originUrl, croppedCollarOverrides]);
 
   if (!open || !order) return null;
 

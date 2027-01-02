@@ -19,6 +19,7 @@ import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "@/lib/data/phieu-
 import { formatVND } from "@/lib/data/real-data";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
+import { CollarPreviewImg } from "./CollarPreviewImg";
 import {
   PHIEU_DAT_STATUS_COLORS,
   getDeliveryDeadlineInfo,
@@ -234,25 +235,46 @@ export function SupplierWpaOrderCard({
                       )}
                     </div>
                     {hasDual && (
-                      <MaterialThumbnail
-                        maMau={g.maVatTu}
-                        tenMau={g.tenVatTu}
-                        category="bo_co"
-                        loai="Bo cổ"
-                        mauSac={g.mauSac}
-                        hinhAnh={g.collarImage}
-                        size="sm"
-                        className="hidden sm:flex opacity-90"
-                        zoomTitle="Ảnh Bo cổ"
-                        onClick={
-                          onZoomColorGallery
-                            ? (e) => {
-                                e.stopPropagation();
-                                onZoomColorGallery(order.maPhieu, gallery, idx);
-                              }
-                            : undefined
-                        }
-                      />
+                      g.useCollarCropFromGarment && g.garmentImage ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            if (!onZoomColorGallery) return;
+                            e.stopPropagation();
+                            onZoomColorGallery(order.maPhieu, gallery, idx);
+                          }}
+                          title="Cổ áo cắt từ ảnh mẫu (bấm để phóng to)"
+                          className="h-10 w-10 rounded-xl overflow-hidden border border-emerald-200 bg-white cursor-zoom-in shrink-0"
+                        >
+                          <CollarPreviewImg
+                            garmentUrl={g.garmentImage}
+                            fallbackCollarUrl={g.collarImage}
+                            preferCroppedCollar
+                            alt={`Cổ ${g.colorMeta.displayColorName}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : (
+                        <MaterialThumbnail
+                          maMau={g.maVatTu}
+                          tenMau={g.tenVatTu}
+                          category="bo_co"
+                          loai="Bo cổ"
+                          mauSac={g.mauSac}
+                          hinhAnh={g.collarImage}
+                          size="sm"
+                          className="opacity-95"
+                          zoomTitle="Ảnh Bo cổ"
+                          onClick={
+                            onZoomColorGallery
+                              ? (e) => {
+                                  e.stopPropagation();
+                                  onZoomColorGallery(order.maPhieu, gallery, idx);
+                                }
+                              : undefined
+                          }
+                        />
+                      )
                     )}
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">

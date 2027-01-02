@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Palette, Scissors, Sparkles, X, ZoomIn } from "lucide-react";
 import { formatVND } from "@/lib/data/real-data";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
+import { CollarPreviewImg } from "./CollarPreviewImg";
 import type { OrderItemVisualGalleryEntry } from "./phieu-dat-ncc-utils";
 
 interface OrderColorImageLightboxProps {
@@ -23,11 +24,13 @@ export function OrderColorImageLightbox({
 }: OrderColorImageLightboxProps) {
   const [activeIndex, setActiveIndex] = useState(initialIndex);
   const [focusMode, setFocusMode] = useState<"both" | "garment" | "collar">("both");
+  const [collarSourceOverride, setCollarSourceOverride] = useState<"auto" | "crop" | "kho">("auto");
 
   useEffect(() => {
     if (!open) return;
     setActiveIndex(Math.max(0, Math.min(initialIndex, Math.max(0, entries.length - 1))));
     setFocusMode("both");
+    setCollarSourceOverride("auto");
   }, [open, initialIndex, entries.length]);
 
   useEffect(() => {
@@ -49,10 +52,16 @@ export function OrderColorImageLightbox({
 
   const safeIdx = Math.max(0, Math.min(activeIndex, entries.length - 1));
   const current = entries[safeIdx];
-  const hasBothImages =
-    Boolean(current.garmentImage) &&
-    Boolean(current.collarImage) &&
-    current.garmentImage !== current.collarImage;
+  const hasRealKhoCollar =
+    Boolean(current.collarImage) && !current.collarImage.startsWith("data:image/svg+xml");
+  const effectiveUseCrop =
+    collarSourceOverride === "crop"
+      ? Boolean(current.garmentImage)
+      : collarSourceOverride === "kho"
+      ? false
+      : current.useCollarCropFromGarment;
+  const hasCollarPanel = effectiveUseCrop ? Boolean(current.garmentImage) : Boolean(current.collarImage);
+  const hasBothImages = Boolean(current.garmentImage) && hasCollarPanel;
 
   return (
     <div
@@ -220,35 +229,59 @@ export function OrderColorImageLightbox({
               </div>
             )}
 
-            {(focusMode === "both" || focusMode === "collar" || !current.garmentImage) && current.collarImage && (
+            {(focusMode === "both" || focusMode === "collar" || !current.garmentImage) && hasCollarPanel && (
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
-                <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs font-extrabold text-emerald-800 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Sparkles className="h-3.5 w-3.5" /> Ảnh Mẫu Bo Cổ / Phụ Liệu
+                <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs font-extrabold text-emerald-800 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30">
+                  <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {effectiveUseCrop ? "Cổ Áo Cắt Từ Ảnh Mẫu" : "Ảnh Mẫu Bo Cổ / Phụ Liệu"}
+                    </span>
                   </span>
-                  {hasBothImages && focusMode === "both" && (
-                    <button
-                      type="button"
-                      onClick={() => setFocusMode("collar")}
-                      className="inline-flex items-center gap-1 text-[11px] text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      <ZoomIn className="h-3 w-3" /> Phóng lớn
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {current.garmentImage && hasRealKhoCollar && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollarSourceOverride((prev) =>
+                            (prev === "crop" || (prev === "auto" && current.useCollarCropFromGarment)) ? "kho" : "crop"
+                          )
+                        }
+                        className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-emerald-200 text-[10.5px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                      >
+                        {effectiveUseCrop ? "Xem Bo Kho" : "Cắt từ ảnh áo"}
+                      </button>
+                    )}
+                    {hasBothImages && focusMode === "both" && (
+                      <button
+                        type="button"
+                        onClick={() => setFocusMode("collar")}
+                        className="inline-flex items-center gap-1 text-[11px] text-emerald-700 hover:underline cursor-pointer"
+                      >
+                        <ZoomIn className="h-3 w-3" /> Phóng lớn
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="p-2 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-                  <img
-                    src={current.collarImage}
-                    alt={`Bo cổ ${current.colorMeta.displayColorName}`}
-                    className={`w-full object-contain rounded-xl ${
-                      focusMode === "collar" ? "max-h-[60vh]" : "max-h-[46vh]"
+                  <div
+                    className={`w-full rounded-xl overflow-hidden flex items-center justify-center ${
+                      focusMode === "collar" ? "h-[56vh]" : "h-[42vh]"
                     }`}
-                  />
+                  >
+                    <CollarPreviewImg
+                      garmentUrl={current.garmentImage}
+                      fallbackCollarUrl={current.collarImage}
+                      preferCroppedCollar={effectiveUseCrop}
+                      alt={`Bo cổ ${current.colorMeta.displayColorName}`}
+                      className="h-full w-full object-contain rounded-xl"
+                    />
+                  </div>
                 </div>
               </div>
             )}
 
-            {!current.garmentImage && !current.collarImage && (
+            {!current.garmentImage && !hasCollarPanel && (
               <div
                 className="rounded-2xl border border-slate-200 dark:border-slate-700 p-10 text-center space-y-2"
                 style={{
