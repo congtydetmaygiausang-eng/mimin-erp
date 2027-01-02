@@ -316,14 +316,14 @@ test("exportLayersToCorelSvg outputs valid mm-scaled layered SVG with closed pat
 });
 
 test("resolveKhoVaiColorHex maps key Polomimin warehouse fabrics accurately", () => {
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-TRANG003", maMoi: "VAI01", tenVT: "TRẮNG 003", mauSac: "Trắng" }), "#F4F5F7");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-REU", maMoi: "VAI08", tenVT: "RÊU", mauSac: "Rêu" }), "#4D5933");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-REU036", maMoi: "VAI09", tenVT: "RÊU 036", mauSac: "Rêu" }), "#2B351C");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-COVIT012", maMoi: "VAI11", tenVT: "CỔ VỊT 012", mauSac: "Cổ vịt" }), "#0A364A");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-XANHDENCM", maMoi: "VAI12", tenVT: "XANH ĐEN CM", mauSac: "Xanh đen" }), "#0F1B35");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-DENCM", maMoi: "VAI13", tenVT: "ĐEN CM 030", mauSac: "Đen" }), "#16171A");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-XANHDA08", maMoi: "VAI16", tenVT: "XANH ĐÁ 08", mauSac: "Xanh đá" }), "#8EA6B2");
-  assert.equal(resolveKhoVaiColorHex({ maVT: "V-BO068", maMoi: "VAI22", tenVT: "BÒ 068", mauSac: "Bò" }), "#887347");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-TRANG003", maMoi: "VAI01", tenVT: "TRẮNG 003", mauSac: "Trắng" }), "#FFFFFF");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-REU", maMoi: "VAI08", tenVT: "RÊU", mauSac: "Rêu" }), "#5B6C4E");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-REU036", maMoi: "VAI09", tenVT: "RÊU 036", mauSac: "Rêu" }), "#596255");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-COVIT012", maMoi: "VAI11", tenVT: "CỔ VỊT 012", mauSac: "Cổ vịt" }), "#214259");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-XANHDENCM", maMoi: "VAI12", tenVT: "XANH ĐEN CM", mauSac: "Xanh đen" }), "#102234");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-DENCM", maMoi: "VAI13", tenVT: "ĐEN CM 030", mauSac: "Đen" }), "#121212");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-XANHDA08", maMoi: "VAI16", tenVT: "XANH ĐÁ 08", mauSac: "Xanh đá" }), "#738B96");
+  assert.equal(resolveKhoVaiColorHex({ maVT: "V-BO068", maMoi: "VAI22", tenVT: "BÒ 068", mauSac: "Bò" }), "#4A452E");
   assert.equal(resolveKhoVaiColorHex({ maVT: "V-NAU11", maMoi: "VAI26", tenVT: "NÂU 11", mauSac: "Nâu" }), "#746C52");
   assert.equal(resolveKhoVaiColorHex({ maVT: "V-DO112", maMoi: "VAI34", tenVT: "ĐỎ ĐÔ BM45", mauSac: "Đỏ đô" }), "#6E0A13");
   // Custom override takes highest priority

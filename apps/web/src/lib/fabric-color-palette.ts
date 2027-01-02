@@ -27,31 +27,31 @@ export interface StudioFabricSwatch {
  * Mã màu Hex đã hiệu chuẩn theo đúng ảnh mẫu vải thực tế của kho POLOMIMIN.
  */
 export const FABRIC_HEX_BY_CODE: Record<string, string> = {
-  "VAI-01": "#F4F5F7", // Trắng
-  "VAI-02": "#D0D0CA", // Xám trắng
-  "VAI-03": "#E9E3CE", // Kem
-  "VAI-04": "#D6C89E", // Gừng 040
+  "VAI-01": "#FFFFFF", // Trắng (MÃ MAU)
+  "VAI-02": "#E1E1E1", // Xám trắng (MÃ MAU)
+  "VAI-03": "#FBF6DB", // Kem 029 (MÃ MAU)
+  "VAI-04": "#F0E3BA", // Gừng 040 (MÃ MAU)
   "VAI-05": "#C9B99B", // Đậu Beige 7036
   "VAI-06": "#515351", // Xám 005
   "VAI-07": "#8B6B43", // Bò 027
-  "VAI-08": "#4D5933", // Rêu
-  "VAI-09": "#2B351C", // Rêu 036
-  "VAI-10": "#363F3E", // Xám chì 035
-  "VAI-11": "#0A364A", // Cổ vịt 012
-  "VAI-12": "#0F1B35", // Xanh đen CM
-  "VAI-13": "#16171A", // Đen CM 030
-  "VAI-14": "#1A1B1E", // Đen thường
-  "VAI-15": "#12203B", // Xanh đen thường
-  "VAI-16": "#8EA6B2", // Xanh đá 08
-  "VAI-17": "#6B5434", // Cà phê
-  "VAI-18": "#544F32", // Cỏ úa 044
+  "VAI-08": "#5B6C4E", // Rêu (MÃ MAU)
+  "VAI-09": "#596255", // Rêu 036 (MÃ MAU)
+  "VAI-10": "#535C60", // Xám chì 035 (MÃ MAU)
+  "VAI-11": "#214259", // Cổ vịt 012 (MÃ MAU)
+  "VAI-12": "#102234", // Xanh đen CM (MÃ MAU)
+  "VAI-13": "#121212", // Đen CM (MÃ MAU)
+  "VAI-14": "#121212", // Đen thường (MÃ MAU)
+  "VAI-15": "#102234", // Xanh đen thường (MÃ MAU)
+  "VAI-16": "#738B96", // Xanh đá 08 (MÃ MAU)
+  "VAI-17": "#D3AE6D", // Cà phê 03 (MÃ MAU)
+  "VAI-18": "#635832", // Cỏ úa 044 (MÃ MAU)
   "VAI-19": "#959CA2", // Xám lợt 06
   "VAI-20": "#565B58", // Xám chì 066
   "VAI-21": "#7C6644", // Ca cao 063
-  "VAI-22": "#887347", // Bò 068
-  "VAI-23": "#1D3026", // Xanh nhớt 069
+  "VAI-22": "#4A452E", // Bò 068 (MÃ MAU)
+  "VAI-23": "#35523E", // Xanh nhớt 069 (MÃ MAU)
   "VAI-24": "#DFD5B5", // Kem vàng
-  "VAI-25": "#7E807B", // Xám nhạt 81
+  "VAI-25": "#B8B8B8", // Xám nhạt 05 (MÃ MAU)
   "VAI-26": "#746C52", // Nâu 11
   "VAI-27": "#F6F7F9", // Trắng bột 100
   "VAI-28": "#F2F4F7", // Trắng in
@@ -59,6 +59,7 @@ export const FABRIC_HEX_BY_CODE: Record<string, string> = {
   "VAI-32": "#A1A9AC", // Xám môn 109
   "VAI-33": "#C5D0B8", // Đậu xanh 114
   "VAI-34": "#6E0A13", // Đỏ đô BM45
+  "VAI-35": "#A8A8A8", // Xám ghi (MÃ MAU)
   "VAI-38": "#18191C", // 2DA Đen
   "VAI-39": "#10417E", // Xanh bích
   "VAI-40": "#1F7A7A", // Xanh ngọc
@@ -81,47 +82,48 @@ function matchHexByColorKeyword(text: string): string | null {
 
   // Ưu tiên cụm màu đặc trưng trước cụm chung để không bị khớp nhầm
   if (c.includes("đỏ đô") || c.includes("do do") || c.includes("bm45")) return "#6E0A13";
-  if (c.includes("xanh đá") || c.includes("xanh da") || c.includes("đá 08")) return "#8EA6B2";
-  if (c.includes("xanh lá") || c.includes("xanh la")) return "#1E5335";
+  if (c.includes("xanh đá") || c.includes("xanh da") || c.includes("đá 08")) return "#738B96";
+  if (c.includes("xanh lá") || c.includes("xanh la")) return "#1D5730";
   if (c.includes("xanh ngọc") || c.includes("xanh ngoc")) return "#1F7A7A";
   if (c.includes("xanh bích") || c.includes("xanh bich")) return "#10417E";
-  if (c.includes("xanh nhớt") || c.includes("xanh nhot") || c.includes("069")) return "#1D3026";
-  if (c.includes("xanh đen thường") || c.includes("xanh den thuong")) return "#12203B";
-  if (c.includes("xanh đen") || c.includes("xanh den")) return "#0F1B35";
-  if (c.includes("cổ vịt") || c.includes("co vit") || c.includes("012")) return "#0A364A";
+  if (c.includes("xanh nhớt") || c.includes("xanh nhot") || c.includes("069")) return "#35523E";
+  if (c.includes("xanh đen thường") || c.includes("xanh den thuong")) return "#102234";
+  if (c.includes("xanh đen") || c.includes("xanh den")) return "#102234";
+  if (c.includes("cổ vịt") || c.includes("co vit") || c.includes("012")) return "#214259";
   if (c.includes("đậu xanh") || c.includes("dau xanh") || c.includes("114")) return "#C5D0B8";
   if (c.includes("7036") || c.includes("beige") || c.includes("đậu")) return "#C9B99B";
   if (c.includes("begi")) return "#B79F75";
-  if (c.includes("rêu 036") || c.includes("reu 036") || (c.includes("036") && !c.includes("7036"))) return "#2B351C";
+  if (c.includes("rêu 036") || c.includes("reu 036") || (c.includes("036") && !c.includes("7036"))) return "#596255";
   if (c.includes("2da rêu") || c.includes("2 da reu")) return "#384534";
-  if (c.includes("rêu") || c.includes("reu")) return "#4D5933";
-  if (c.includes("cỏ úa") || c.includes("co ua") || c.includes("cổ uả") || c.includes("044")) return "#544F32";
-  if (c.includes("xám trắng") || c.includes("xam trang")) return "#D0D0CA";
+  if (c.includes("rêu") || c.includes("reu")) return "#5B6C4E";
+  if (c.includes("cỏ úa") || c.includes("co ua") || c.includes("cổ uả") || c.includes("044")) return "#635832";
+  if (c.includes("xám trắng") || c.includes("xam trang")) return "#E1E1E1";
+  if (c.includes("xám ghi") || c.includes("xam ghi")) return "#A8A8A8";
   if (c.includes("xám xanh") || c.includes("xam xanh") || c.includes("111")) return "#4A5859";
   if (c.includes("xám môn") || c.includes("xam mon") || c.includes("109")) return "#A1A9AC";
   if (c.includes("xám chì 066") || c.includes("066")) return "#565B58";
-  if (c.includes("xám chì 035") || c.includes("035")) return "#363F3E";
-  if (c.includes("2da xám chì") || c.includes("xám chì")) return "#4E5356";
+  if (c.includes("xám chì 035") || c.includes("035")) return "#535C60";
+  if (c.includes("2da xám chì") || c.includes("xám chì")) return "#535C60";
   if (c.includes("xám lợt") || c.includes("xam lot") || c.includes("061")) return "#959CA2";
-  if (c.includes("xám nhạt") || c.includes("xam nhat") || c.includes("81")) return "#7E807B";
+  if (c.includes("xám nhạt") || c.includes("xam nhat") || c.includes("81")) return "#B8B8B8";
   if (c.includes("xám 005") || c.includes("xám 6") || c.includes("005")) return "#515351";
-  if (c.includes("gừng") || c.includes("gung") || c.includes("040")) return "#D6C89E";
+  if (c.includes("gừng") || c.includes("gung") || c.includes("040")) return "#F0E3BA";
   if (c.includes("kem vàng") || c.includes("kem vang")) return "#DFD5B5";
-  if (c.includes("kem") || c.includes("108") || c.includes("cream")) return "#E9E3CE";
-  if (c.includes("bò 068") || c.includes("068")) return "#887347";
+  if (c.includes("kem") || c.includes("108") || c.includes("cream")) return "#FBF6DB";
+  if (c.includes("bò 068") || c.includes("068")) return "#4A452E";
   if (c.includes("bò 027") || c.includes("027") || c.includes("bò")) return "#8B6B43";
   if (c.includes("nâu đất") || c.includes("nau dat")) return "#6E563B";
-  if (c.includes("cà phê") || c.includes("ca phe") || c.includes("cafe")) return "#6B5434";
+  if (c.includes("cà phê") || c.includes("ca phe") || c.includes("cafe")) return "#D3AE6D";
   if (c.includes("ca cao") || c.includes("cacao") || c.includes("063")) return "#7C6644";
   if (c.includes("nâu 11") || c.includes("nau 11") || c.includes("màu 11")) return "#746C52";
   if (c.includes("nâu") || c.includes("nau")) return "#6B5434";
-  if (c.includes("đen cm") || c.includes("den cm") || c.includes("030")) return "#16171A";
+  if (c.includes("đen cm") || c.includes("den cm") || c.includes("030")) return "#121212";
   if (c.includes("2da đen") || c.includes("2 da den")) return "#18191C";
-  if (c.includes("đen") || c.includes("den") || c.includes("black")) return "#1A1B1E";
+  if (c.includes("đen") || c.includes("den") || c.includes("black")) return "#121212";
   if (c.includes("đỏ") || c.includes("do 112") || c.includes("red")) return "#9E1F24";
   if (c.includes("trắng bột") || c.includes("bột 100")) return "#F6F7F9";
   if (c.includes("trắng in")) return "#F2F4F7";
-  if (c.includes("trắng") || c.includes("trang") || c.includes("white")) return "#F4F5F7";
+  if (c.includes("trắng") || c.includes("trang") || c.includes("white")) return "#FFFFFF";
   if (c.includes("xám") || c.includes("xam") || c.includes("grey") || c.includes("gray")) return "#7E807B";
 
   return null;

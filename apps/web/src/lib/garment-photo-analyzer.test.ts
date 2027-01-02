@@ -67,9 +67,9 @@ const SAMPLE_KHO_VAI: KhoVai[] = [
 ];
 
 test("matchClusterToKhoVai differentiates Xám Trắng, Xám 005, and Xám Chì 035 via calibrated Kho Vai hex", () => {
-  const xamChiMatch = matchClusterToKhoVai({ r: 58, g: 64, b: 64 }, SAMPLE_KHO_VAI, {});
-  const xam005Match = matchClusterToKhoVai({ r: 84, g: 86, b: 84 }, SAMPLE_KHO_VAI, {});
-  const xamTrangMatch = matchClusterToKhoVai({ r: 205, g: 205, b: 200 }, SAMPLE_KHO_VAI, {});
+  const xamChiMatch = matchClusterToKhoVai({ r: 83, g: 93, b: 98 }, SAMPLE_KHO_VAI, {});
+  const xam005Match = matchClusterToKhoVai({ r: 80, g: 82, b: 79 }, SAMPLE_KHO_VAI, {});
+  const xamTrangMatch = matchClusterToKhoVai({ r: 224, g: 224, b: 224 }, SAMPLE_KHO_VAI, {});
 
   assert.equal(xamChiMatch?.maVT, "VAI-10");
   assert.equal(xam005Match?.maVT, "VAI-06");
@@ -99,7 +99,7 @@ test("matchClusterToKhoVai prefers in-stock SKU when two fabrics have nearly ide
 });
 
 test("matchLabelToKhoVai uses hex to disambiguate generic Vietnamese label across multiple greys", () => {
-  const matched = matchLabelToKhoVai("Xám", "#383F3E", SAMPLE_KHO_VAI, {});
+  const matched = matchLabelToKhoVai("Xám", "#535C60", SAMPLE_KHO_VAI, {});
   assert.equal(matched?.maVT, "VAI-10");
 });
 

@@ -43,6 +43,7 @@ export const SWATCH_IMAGES = {
   VAI_33_DAU_XANH_114: "/swatches/vai/swatch_VAI-33.jpg",
   VAI_34_DO_112: "/swatches/vai/swatch_VAI-34.jpg",
   VAI_34_DO_DO_BM45: "/swatches/vai/swatch_VAI-34.jpg",
+  VAI_35_XAM_GHI: "/swatches/vai/swatch_VAI-35.jpg",
   VAI_38_2DA_DEN: `${SWATCH_STORAGE_BASE}/swatch_VAI-38.jpg`,
   VAI_39_XANH_BICH: `${SWATCH_STORAGE_BASE}/swatch_VAI-39.jpg`,
   VAI_40_XANH_NGOC: `${SWATCH_STORAGE_BASE}/swatch_VAI-40.jpg`,
@@ -89,6 +90,7 @@ export const VAI_28_SWATCH_MAP: Record<string, string> = {
   "VAI-32": SWATCH_IMAGES.VAI_32_XAM_MON_109,      // XÁM MÔN 109
   "VAI-33": SWATCH_IMAGES.VAI_33_DAU_XANH_114,     // ĐẬU XANH 114
   "VAI-34": SWATCH_IMAGES.VAI_34_DO_DO_BM45,       // ĐỎ ĐÔ - BM45
+  "VAI-35": SWATCH_IMAGES.VAI_35_XAM_GHI,          // XÁM GHI
   "VAI-38": SWATCH_IMAGES.VAI_38_2DA_DEN,          // 2DA ĐEN
   "VAI-39": SWATCH_IMAGES.VAI_39_XANH_BICH,        // XANH BÍCH
   "VAI-40": SWATCH_IMAGES.VAI_40_XANH_NGOC,        // XANH NGỌC
@@ -246,9 +248,14 @@ export function matchFabricSwatchByColorText(colorNameOrText?: string): string |
     return SWATCH_IMAGES.VAI_19_XAM_LOT_06;
   }
 
-  // Nhóm Xám nhạt 81
+  // Nhóm Xám nhạt 81 / 05
   if (c.includes("81") || c.includes("xám nhạt") || c.includes("xam nhat")) {
     return SWATCH_IMAGES.VAI_25_XAM_NHAT_81;
+  }
+
+  // Nhóm Xám ghi (MÃ MAU chuẩn VAI-35)
+  if (c.includes("xám ghi") || c.includes("xam ghi")) {
+    return SWATCH_IMAGES.VAI_35_XAM_GHI;
   }
 
   // Nhóm Xanh bích / Xanh ngọc
@@ -314,6 +321,9 @@ export function isMismatchedLegacySwatch(
     return true;
   }
   if (cleanSku === "VAI-33" && url.includes("swatch_VAI-33.jpg") && matchedByColor !== SWATCH_IMAGES.VAI_33_DAU_XANH_114) {
+    return true;
+  }
+  if (cleanSku === "VAI-35" && url.includes("swatch_VAI-01.jpg")) {
     return true;
   }
   return false;
