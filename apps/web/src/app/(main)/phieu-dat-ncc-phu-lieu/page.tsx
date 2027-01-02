@@ -1695,7 +1695,17 @@ export default function PhieuDatNccPhuLieuPage() {
           }}
         />
       ) : activeTab === "progress" ? (
-        <TheoDoiTienDo user={user} />
+        <TheoDoiTienDo
+          user={user}
+          onOpenOrderDetails={(order) => {
+            setActiveTab("list");
+            setSupplierDetailOrderId(order.id);
+          }}
+          onOpenDefectModal={(order) => {
+            setActiveTab("list");
+            setSupplierDefectOrderId(order.id);
+          }}
+        />
       ) : activeTab === "reconcile" ? (
         <div className="space-y-3">
           {!isAccessorySupplier && internalReconcileNccOptions.length > 0 && (
