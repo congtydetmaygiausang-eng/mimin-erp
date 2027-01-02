@@ -22,7 +22,7 @@ import GlobalSearch from "@/components/GlobalSearch";
 import { NotificationBell } from "@/components/NotificationBell";
 import { RoleSwitcher } from "@/components/RoleSwitcher";
 import { DemoBanner } from "@/components/DemoBanner";
-import { canView } from "@/lib/permissions";
+import { canView, isAccessorySupplierRole } from "@/lib/permissions";
 import { getModuleForPath } from "@/lib/route-permissions";
 
 type SubItem = { href: string; label: string; icon?: any };
@@ -145,6 +145,9 @@ export function HorizontalNav() {
   const visibleGroups = NAV_GROUPS.map((g) => ({
     ...g,
     items: g.items.filter((it) => {
+      if (isAccessorySupplierRole(user?.role)) {
+        return it.href === "/phieu-dat-ncc-phu-lieu";
+      }
       const mod = getModuleForPath(it.href);
       return !mod || canView(user?.role, mod, user);
     }),

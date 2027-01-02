@@ -30,6 +30,7 @@ import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { KHO_VAT_TU, formatVND } from "@/lib/data/real-data";
 import { extractPoLenhCatIds } from "@/lib/dieu-phoi-vat-tu";
 import { nhapKhoTuPhieuDatNcc } from "@/lib/kho-phu-lieu-sync";
+import { isAccessorySupplierRole } from "@/lib/permissions";
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildPartnerReminderMessage,
@@ -61,6 +62,16 @@ export function scopeOrders(orders: PhieuDatNccPhuLieu[], user: AppUser | null, 
   if (!user) return [];
   if (INTERNAL_ROLES.has(user.role) || workspaces.some((workspace) => workspace.dataScope === "SYSTEM")) return orders;
   const organizationIds = new Set(workspaces.map((workspace) => workspace.id));
+  const identityUpper = String(user.maNV || user.id || user.email || "").trim().toUpperCase();
+
+  if (user.role === "accessory_supplier" || user.role === "supplier" || user.role === "partner") {
+    return orders.filter(
+      (order) =>
+        (identityUpper && String(order.maNcc || "").trim().toUpperCase() === identityUpper) ||
+        organizationIds.has(order.supplierOrganizationId || "")
+    );
+  }
+
   const workspaceOrders = orders.filter(
     (order) =>
       organizationIds.has(order.ownerOrganizationId || "") ||
@@ -69,21 +80,26 @@ export function scopeOrders(orders: PhieuDatNccPhuLieu[], user: AppUser | null, 
   );
   if (workspaceOrders.length > 0) return workspaceOrders;
   const identity = user.maNV || user.id || user.email;
-  if (user.role === "supplier" || user.role === "partner") return orders.filter((order) => order.maNcc === identity);
   if (user.role === "workshop_customer" || user.role === "buyer_customer") {
     return orders.filter((order) => order.maKhachHang === identity);
   }
   return orders.filter((order) => order.nguoiTao === user.name || order.nguoiTao === user.email);
 }
 
-function nextStatus(order: PhieuDatNccPhuLieu, user: AppUser | null): TrangThaiPhieuDatNcc | null {
+export function nextStatus(order: PhieuDatNccPhuLieu, user: AppUser | null): TrangThaiPhieuDatNcc | null {
   const idx = STATUS_FLOW.indexOf(order.trangThai);
   if (idx < 0) return null;
-  const next = STATUS_FLOW[idx + 1];
-  if (!next || !user) return null;
-  if (INTERNAL_ROLES.has(user.role)) return next;
-  if ((user.role === "supplier" || user.role === "partner") && ["NCC xác nhận", "Đang dệt", "Hoàn thành"].includes(next)) {
-    return next;
+  if (!user) return null;
+  if (INTERNAL_ROLES.has(user.role)) {
+    return STATUS_FLOW[idx + 1] || null;
+  }
+  if (user.role === "accessory_supplier" || user.role === "supplier" || user.role === "partner") {
+    // Nếu đơn vẫn đang ở Nháp nhưng đã chuyển sang NCC -> NCC bấm bước tiếp sẽ chuyển thẳng lên "NCC xác nhận"
+    if (order.trangThai === "Nháp") return "NCC xác nhận";
+    const next = STATUS_FLOW[idx + 1];
+    if (next && ["NCC xác nhận", "Đang dệt", "Hoàn thành"].includes(next)) {
+      return next;
+    }
   }
   return null;
 }
@@ -518,7 +534,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
 
                   {/* Cụm nút hành động gọn, cùng tone */}
                   <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
-                    {deadline.isUndelivered && supplierPhone && (
+                    {!isAccessorySupplierRole(user?.role) && deadline.isUndelivered && supplierPhone && (
                       <a
                         href={`tel:${supplierPhone.replace(/\s+/g, "")}`}
                         className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-semibold transition"
@@ -527,7 +543,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         <Phone className="h-3.5 w-3.5 text-teal-700" /> Gọi
                       </a>
                     )}
-                    {deadline.isUndelivered && (
+                    {!isAccessorySupplierRole(user?.role) && deadline.isUndelivered && (
                       <button
                         type="button"
                         onClick={() => void handleCopyReminder(entry)}
@@ -541,7 +557,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         <Copy className="h-3.5 w-3.5" /> Nhắc NCC
                       </button>
                     )}
-                    {deadline.isUndelivered && !order.daNhapKhoAt && (
+                    {!isAccessorySupplierRole(user?.role) && deadline.isUndelivered && !order.daNhapKhoAt && (
                       <button
                         type="button"
                         disabled={importingId === order.id}

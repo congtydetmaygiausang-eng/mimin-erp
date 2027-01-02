@@ -33,7 +33,8 @@ export type Role =
   | "sales"
   | "outsource_checker"
   | "printing_partner"
-  | "sewing_partner";
+  | "sewing_partner"
+  | "accessory_supplier";
 export type Action = "view" | "create" | "edit" | "delete";
 
 export type Module =
@@ -147,6 +148,7 @@ export const ROLE_LABELS: Record<Role, string> = {
   outsource_checker: "Kiểm đếm Gia công",
   printing_partner: "Gia công In / Thêu",
   sewing_partner: "Gia công Tổ May",
+  accessory_supplier: "Nhà cung cấp Phụ liệu · Bo cổ",
 };
 
 export const ROLE_COLORS: Record<Role, string> = {
@@ -178,6 +180,7 @@ export const ROLE_COLORS: Record<Role, string> = {
   outsource_checker: "from-emerald-600 to-teal-700",
   printing_partner: "from-violet-500 to-purple-500",
   sewing_partner: "from-sky-500 to-cyan-500",
+  accessory_supplier: "from-teal-500 to-emerald-600",
 };
 
 export const MODULE_LABELS: Record<Module, string> = {
@@ -682,6 +685,10 @@ const PERMISSIONS: Record<Role, Partial<Record<Module, string>>> = {
   sewing_partner: {
     "to-may": "rcu",
   },
+  // Nhà cung cấp Phụ liệu / Bo cổ (VD: Vũ Văn Hiệp NCC-006): CHỈ thấy tab Đặt NCC phụ liệu để nhận & thực hiện đơn.
+  accessory_supplier: {
+    "dat-ncc-phu-lieu": "ru",
+  },
 };
 
 /** Quyền cho các phân hệ dùng chung và tài khoản ngoài hệ thống. */
@@ -851,20 +858,22 @@ function normalizeMatrixInternal(matrix?: PermissionMatrix): PermissionMatrix {
     }
   }
 
-  // Khóa role đối tác gia công chuyên khâu (printing_partner -> chỉ to-in-theu, sewing_partner -> chỉ to-may)
-  const lockedPartnerStages: Array<{ role: "printing_partner" | "sewing_partner"; module: Module }> = [
-    { role: "printing_partner", module: "to-in-theu" },
-    { role: "sewing_partner", module: "to-may" },
+  // Khóa role đối tác gia công chuyên khâu & NCC phụ liệu chuyên biệt
+  const lockedPartnerStages: Array<{ role: "printing_partner" | "sewing_partner" | "accessory_supplier"; module: Module; perms: string }> = [
+    { role: "printing_partner", module: "to-in-theu", perms: "rcu" },
+    { role: "sewing_partner", module: "to-may", perms: "rcu" },
+    { role: "accessory_supplier", module: "dat-ncc-phu-lieu", perms: "ru" },
   ];
-  for (const { role: partnerRole, module: allowedModule } of lockedPartnerStages) {
+  for (const { role: partnerRole, module: allowedModule, perms } of lockedPartnerStages) {
     if (
       matrix[partnerRole]?.[allowedModule] === undefined ||
+      matrix[partnerRole]?.[allowedModule] !== perms ||
       (Object.keys(MODULE_LABELS) as Module[]).some(
         (module) => module !== allowedModule && Boolean(matrix[partnerRole]?.[module]),
       )
     ) {
       (Object.keys(MODULE_LABELS) as Module[]).forEach((module) => {
-        base[partnerRole][module] = module === allowedModule ? "rcu" : "";
+        base[partnerRole][module] = module === allowedModule ? perms : "";
       });
     }
   }
@@ -1043,7 +1052,7 @@ export function getFullMatrix(): Record<Role, Partial<Record<Module, string>>> {
 }
 
 export const ALL_ROLES: Role[] = [
-  "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "printing_partner", "sewing_partner", "supplier", "workshop_customer", "buyer_customer",
+  "admin", "admin_restricted", "planner", "warehouse", "sewing", "qc", "finishing", "accountant", "content", "partner", "printing_partner", "sewing_partner", "supplier", "accessory_supplier", "workshop_customer", "buyer_customer",
   "cutting", "cutting_staff", "printing", "buttoning", "buttoning_staff", "ironing", "ironing_staff", "packaging", "packaging_staff", "folding_staff", "attendance", "sales", "outsource_checker"
 ];
 
@@ -1053,11 +1062,17 @@ export function isOutsourcePartnerRole(role?: string | null): boolean {
   return r === "partner" || r === "printing_partner" || r === "sewing_partner";
 }
 
+/** Kiểm tra role có phải NCC Phụ liệu / Bo cổ chuyên biệt hay không. */
+export function isAccessorySupplierRole(role?: string | null): boolean {
+  return String(role || "").trim().toLowerCase() === "accessory_supplier";
+}
+
 /** Tuyến mặc định sau khi đăng nhập hoặc quay về trang chính theo vai trò. */
 export function getDefaultLandingRoute(role?: string | null): string {
   if (!role) return "/login/";
   if (role === "printing_partner") return "/ui-intd/";
   if (role === "sewing_partner") return "/to-may-work/";
+  if (role === "accessory_supplier") return "/phieu-dat-ncc-phu-lieu/";
   if (role === "partner") return "/trang-chu-gia-cong/";
   if (role === "supplier" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/?tab=flow&step=detmoc";
   if (role === "admin_restricted" && canView(role, "soi-det-nhuom")) return "/san-xuat-erp/";

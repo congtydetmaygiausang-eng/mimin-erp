@@ -43,6 +43,7 @@ import {
 } from "@/lib/lenh-cat-stage-sync";
 import {
   formatBoCoSocOrderLabel,
+  isStripedBoMaterial,
   matchStripedBoInKho,
 } from "@/lib/bo-soc-builder";
 import {
@@ -2083,8 +2084,25 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
         if (existingRealBoIdx !== -1) {
           if (existingAutoIdx !== -1) { next.splice(existingAutoIdx, 1); changed = true; }
           const curr = next[existingRealBoIdx];
+          const currIsStriped = isStripedBoMaterial({ maMau: curr.maPL, tenMau: curr.tenPL });
+          if (isStripedMode && !matchedKhoBo) {
+            if (!currIsStriped || curr.tenPL !== tenMau || curr.soLuong !== soLuongMoi) {
+              next[existingRealBoIdx] = {
+                ...curr,
+                maPL: maPLAuto,
+                tenPL: tenMau,
+                soLuong: soLuongMoi,
+                donGia: curr.donGia || 6000,
+                dvt: curr.dvt || "bộ",
+                apDungCho: "ao",
+                mauIdx: idx,
+              };
+              changed = true;
+            }
+            return;
+          }
           const currInKho = khoPhuLieuReals.some(k => k.maVT === curr.maPL);
-          if (matchedKhoBo && (!currInKho || curr.maPL !== matchedKhoBo.maVT)) {
+          if (matchedKhoBo && (!currInKho || curr.maPL !== matchedKhoBo.maVT || (!isStripedMode && currIsStriped))) {
             next[existingRealBoIdx] = {
               ...curr,
               maPL: matchedKhoBo.maVT,

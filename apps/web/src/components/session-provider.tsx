@@ -110,6 +110,7 @@ const ROLE_TITLES: Record<string, string> = {
   outsource_checker: "Kiểm đếm Gia công",
   printing_partner: "Gia công In / Thêu",
   sewing_partner: "Gia công Tổ May",
+  accessory_supplier: "Nhà cung cấp Phụ liệu · Bo cổ",
   cutting_staff: "Nhân viên xưởng cắt",
   buttoning_staff: "Nhân viên khuy nút",
   ironing_staff: "Nhân viên ủi",

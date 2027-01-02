@@ -275,3 +275,74 @@ test("consolidatePhieuDatNccOrders tự động cộng dồn số lượng theo 
   assert.deepEqual(consolidated.mergedOrder.lenhCatIds, ["LC-2027-0010", "LC-2027-0011"]);
   assert.equal(consolidated.mergedOrder.lenhCatBreakdowns?.length, 4);
 });
+
+test("buildBoOrderTargetFromLenhCats ưu tiên Bo cổ sọc từ dsMau dù dsPhuLieu còn lưu nhầm BO trơn (case LC-2026-0432 TRANG-20)", () => {
+  const makeTrang20Order = (omitMauIdx: boolean) =>
+    makeSampleLenhCat({
+      id: "LC-2026-0432",
+      maSP: "TRANG-20",
+      tenSP: "ÁO TRỤ KẺ SỌC",
+      loaiSP: "AoTru",
+      tongSL: 160,
+      dsMau: [
+        makeSampleMau({
+          ten: "TRẮNG",
+          maSKU: "TRANG",
+          slDuKien: 80,
+          boCoTheoMau: "boSoc",
+          boCoSoc: {
+            coSoc: true,
+            kieuBo: "Bo cổ sọc",
+            soSoc: "1 sọc",
+            mauNen: "TRẮNG",
+            mauSoc: "ĐEN CM",
+          },
+        }),
+        makeSampleMau({
+          ten: "ĐEN",
+          maSKU: "DEN",
+          slDuKien: 80,
+          boCoTheoMau: "ao",
+        }),
+      ],
+      dsPhuLieu: [
+        {
+          maPL: "BO-01",
+          tenPL: "Bo cổ trơn Trắng",
+          soLuong: 80,
+          donGia: 6500,
+          dvt: "bộ",
+          apDungCho: "ao",
+          ...(omitMauIdx ? {} : { mauIdx: 0 }),
+        },
+        {
+          maPL: "BO-03",
+          tenPL: "Bo cổ trơn Đen",
+          soLuong: 80,
+          donGia: 6500,
+          dvt: "bộ",
+          apDungCho: "ao",
+          ...(omitMauIdx ? {} : { mauIdx: 1 }),
+        },
+      ],
+    });
+
+  for (const omitMauIdx of [false, true]) {
+    const res = buildBoOrderTargetFromLenhCats({
+      selectedOrders: [makeTrang20Order(omitMauIdx)],
+      khoVaiList: [] as KhoVai[],
+      khoPhuLieuList: SAMPLE_KHO_PHU_LIEU,
+      nhaCungCapList: SAMPLE_NCCS,
+      openPhieuDatList: [],
+    });
+
+    assert.equal(res.lines.length, 2, `omitMauIdx=${omitMauIdx}: phải ra đúng 2 dòng (1 Bo sọc + 1 Bo Đen trơn)`);
+    assert.equal(res.lines.some((l) => l.sku === "BO-01"), false, "Không được hiển thị BO-01 Bo trơn cho màu đã chọn Bo sọc");
+    const striped = res.lines.find((l) => l.tenVT.includes("1 sọc") && l.tenVT.includes("TRẮNG") && l.tenVT.includes("ĐEN CM"));
+    assert.ok(striped, "Phải hiển thị đúng Bo cổ 1 sọc - Nền TRẮNG · Sọc ĐEN CM");
+    assert.equal(striped.canDung, 80);
+    const solidDen = res.lines.find((l) => l.sku === "BO-03");
+    assert.ok(solidDen, "Màu Bo trơn khác (Đen BO-03) vẫn giữ nguyên");
+    assert.equal(solidDen.canDung, 80);
+  }
+});
