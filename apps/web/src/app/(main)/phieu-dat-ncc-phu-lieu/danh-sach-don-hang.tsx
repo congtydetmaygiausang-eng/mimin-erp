@@ -35,6 +35,8 @@ import {
   Scissors,
   ChevronDown,
   Wrench,
+  ZoomIn,
+  Copy,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -55,6 +57,8 @@ import { GopDonZaloModal } from "./gop-don-zalo-modal";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { SupplierWpaOrderCard } from "./SupplierWpaOrderCard";
 import { SupplierDefectModal } from "./SupplierDefectModal";
+import { OrderColorImageLightbox } from "./OrderColorImageLightbox";
+import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 import {
   PHIEU_DAT_STATUS_COLORS,
   formatOrderMaterialShortLabel,
@@ -70,8 +74,9 @@ import {
   isInternalMiminOrder,
   normalizeTextVi,
   readLiveAccessoryVisualLookup,
+  resolveOrderColorGallery,
   resolveOrderItemAccessoryVisual,
-  triggerPrintPhieuDatOrder,
+  type OrderItemVisualGalleryEntry,
   type SupplierDashboardPeriod,
 } from "./phieu-dat-ncc-utils";
 
@@ -147,6 +152,15 @@ export function DanhSachDonHang({
   const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
   const [defectModalOrder, setDefectModalOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [zoomLightboxState, setZoomLightboxState] = useState<{
+    maPhieu: string;
+    entries: OrderItemVisualGalleryEntry[];
+    index: number;
+  } | null>(null);
+  const [printPreviewOrder, setPrintPreviewOrder] = useState<{
+    order: PhieuDatNccPhuLieu;
+    target: "ncc" | "customer";
+  } | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [showGopModal, setShowGopModal] = useState(false);
@@ -661,18 +675,12 @@ export function DanhSachDonHang({
                       .then(() => toast.success(`${targetOrder.maPhieu}: đã chuyển sang ${step}`))
                       .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
                   }}
-                  onPrintOrder={(targetOrder) => {
-                    const ok = triggerPrintPhieuDatOrder({
-                      order: targetOrder,
-                      target: "ncc",
-                      supplier: supplierObj,
-                      lenhCatList: dsLenhCat,
-                      visualLookup,
-                    });
-                    if (!ok) toast.error("Không khởi tạo được vùng in");
-                  }}
+                  onPrintOrder={(targetOrder) => setPrintPreviewOrder({ order: targetOrder, target: "ncc" })}
                   onOpenDefectModal={(targetOrder) => setDefectModalOrder(targetOrder)}
                   onOpenDetails={(targetOrder) => setSelectedOrder(targetOrder)}
+                  onZoomColorGallery={(maPhieu, entries, index) =>
+                    setZoomLightboxState({ maPhieu, entries, index })
+                  }
                 />
               );
             }
@@ -680,6 +688,7 @@ export function DanhSachDonHang({
             const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
             const isInternal = isInternalMiminOrder(order);
             const items = getNormalizedOrderItems(order);
+            const gallery = resolveOrderColorGallery(order, dsLenhCat, visualLookup);
             const totalQty = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0), 0);
             const totalBuyAmount = getOrderBuyAmount(order);
             const profitAmount = getOrderProfitAmount(order);
@@ -689,16 +698,7 @@ export function DanhSachDonHang({
             const statusClass =
               PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
             const firstItem = items[0];
-            const firstVis = resolveOrderItemAccessoryVisual(
-              {
-                maVatTu: firstItem?.maVatTu || order.maVatTu,
-                tenVatTu: firstItem?.tenVatTu || order.tenVatTu,
-                mauSac: firstItem?.mauSac || order.mauSac,
-                quyCach: firstItem?.quyCach || order.quyCach,
-                hinhAnh: firstItem?.hinhAnh,
-              },
-              visualLookup
-            );
+            const firstGallery = gallery[0];
 
             const isSelected = selectedIds.has(order.id);
             const isHighlightedRow = Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu);
@@ -777,15 +777,62 @@ export function DanhSachDonHang({
                 {/* Nội dung vật tư & đối tác */}
                 <div className="p-4 space-y-3 flex-1">
                   <div className="flex items-start gap-3">
-                    <MaterialThumbnail
-                      maMau={firstItem?.maVatTu || order.maVatTu}
-                      tenMau={firstItem?.tenVatTu || order.tenVatTu}
-                      category={firstVis.category}
-                      loai={firstVis.loai}
-                      mauSac={firstVis.mauSac}
-                      hinhAnh={firstVis.hinhAnh}
-                      size="md"
-                    />
+                    <div
+                      className="flex flex-col gap-1 shrink-0"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setZoomLightboxState({ maPhieu: order.maPhieu, entries: gallery, index: 0 });
+                      }}
+                    >
+                      <div className="relative">
+                        <MaterialThumbnail
+                          maMau={firstItem?.maVatTu || order.maVatTu}
+                          tenMau={firstItem?.tenVatTu || order.tenVatTu}
+                          category={firstGallery?.category}
+                          loai={firstGallery?.loai}
+                          mauSac={firstGallery?.mauSac}
+                          hinhAnh={firstGallery?.garmentImage || firstGallery?.collarImage}
+                          size="md"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setZoomLightboxState({ maPhieu: order.maPhieu, entries: gallery, index: 0 });
+                          }}
+                          zoomTitle="Bấm xem ảnh màu áo & bo cổ cỡ lớn"
+                        />
+                        <span className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-[#0F3D4C] text-white p-0.5 shadow-xs">
+                          <ZoomIn className="h-2.5 w-2.5" />
+                        </span>
+                      </div>
+                      {gallery.length > 1 && (
+                        <div className="flex items-center gap-1">
+                          {gallery.slice(1, 3).map((g, gi) => (
+                            <button
+                              key={`${order.id}-mini-${gi}`}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setZoomLightboxState({ maPhieu: order.maPhieu, entries: gallery, index: gi + 1 });
+                              }}
+                              title={`Xem màu ${g.colorMeta.displayColorName}`}
+                              className="h-4 w-4 rounded-md overflow-hidden border border-slate-300 cursor-zoom-in"
+                            >
+                              {(g.garmentImage || g.collarImage) ? (
+                                <img
+                                  src={g.garmentImage || g.collarImage}
+                                  alt={g.colorMeta.displayColorName}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <span
+                                  className="block h-full w-full"
+                                  style={{ backgroundColor: g.colorMeta.primaryHex }}
+                                />
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                     <div className="min-w-0 flex-1 space-y-1.5">
                       {lcDetail.groups.length > 0 && (
                         <div className="text-[11px] font-semibold text-teal-800 dark:text-teal-300 truncate">
@@ -1094,27 +1141,33 @@ export function DanhSachDonHang({
                       <td className="p-3.5 align-top">
                         {(() => {
                           const firstRowItem = items[0];
-                          const rowVis = resolveOrderItemAccessoryVisual(
-                            {
-                              maVatTu: firstRowItem?.maVatTu || order.maVatTu,
-                              tenVatTu: firstRowItem?.tenVatTu || order.tenVatTu,
-                              mauSac: firstRowItem?.mauSac || order.mauSac,
-                              quyCach: firstRowItem?.quyCach || order.quyCach,
-                              hinhAnh: firstRowItem?.hinhAnh,
-                            },
-                            visualLookup
-                          );
+                          const rowGallery = resolveOrderColorGallery(order, dsLenhCat, visualLookup);
+                          const firstRowGallery = rowGallery[0];
                           return (
                             <div className="flex items-start gap-2.5">
-                              <MaterialThumbnail
-                                maMau={firstRowItem?.maVatTu || order.maVatTu}
-                                tenMau={firstRowItem?.tenVatTu || order.tenVatTu}
-                                category={rowVis.category}
-                                loai={rowVis.loai}
-                                mauSac={rowVis.mauSac}
-                                hinhAnh={rowVis.hinhAnh}
-                                size="sm"
-                              />
+                              <div className="relative shrink-0">
+                                <MaterialThumbnail
+                                  maMau={firstRowItem?.maVatTu || order.maVatTu}
+                                  tenMau={firstRowItem?.tenVatTu || order.tenVatTu}
+                                  category={firstRowGallery?.category}
+                                  loai={firstRowGallery?.loai}
+                                  mauSac={firstRowGallery?.mauSac}
+                                  hinhAnh={firstRowGallery?.garmentImage || firstRowGallery?.collarImage}
+                                  size="sm"
+                                  zoomTitle="Bấm xem ảnh màu áo phóng to"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setZoomLightboxState({
+                                      maPhieu: order.maPhieu,
+                                      entries: rowGallery,
+                                      index: 0,
+                                    });
+                                  }}
+                                />
+                                <span className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-[#0F3D4C] text-white p-0.5 shadow-xs">
+                                  <ZoomIn className="h-2 w-2" />
+                                </span>
+                              </div>
                               <div className="min-w-0 flex-1 space-y-1">
                                 {(() => {
                                   const isRowExpanded = Boolean(expandedOrderIds[order.id]);
@@ -1180,22 +1233,39 @@ export function DanhSachDonHang({
                                         </div>
                                       ) : (
                                         <div className="flex flex-wrap items-center gap-1">
-                                          {(isRowExpanded ? lcDetail.allItems : collapsedItems).map((it, idx) => (
-                                            <span
+                                          {(isRowExpanded ? rowGallery : rowGallery.slice(0, 3)).map((g, idx) => (
+                                            <button
                                               key={`${order.id}-row-it-${idx}`}
-                                              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setZoomLightboxState({
+                                                  maPhieu: order.maPhieu,
+                                                  entries: rowGallery,
+                                                  index: idx,
+                                                });
+                                              }}
+                                              title={`Bấm xem ảnh màu ${g.colorMeta.displayColorName}`}
+                                              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-50 hover:bg-teal-50 dark:bg-slate-800/60 border border-slate-200/80 hover:border-teal-300 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200 cursor-zoom-in transition"
                                             >
+                                              {(g.garmentImage || g.collarImage) && (
+                                                <img
+                                                  src={g.garmentImage || g.collarImage}
+                                                  alt={g.colorMeta.displayColorName}
+                                                  className="h-4 w-4 rounded object-cover border border-slate-200 shrink-0"
+                                                />
+                                              )}
                                               <ColorSwatchBadge
-                                                maVatTu={it.maVatTu}
-                                                tenVatTu={it.tenVatTu}
-                                                mauSac={it.mauSac}
-                                                quyCach={it.quyCach}
+                                                maVatTu={g.maVatTu}
+                                                tenVatTu={g.tenVatTu}
+                                                mauSac={g.mauSac}
+                                                quyCach={g.quyCach}
                                                 className="border-0 bg-transparent px-0 py-0"
                                               />
                                               <span className="font-mono font-bold text-emerald-700">
-                                                · {(Number(it.soLuong) || 0).toLocaleString("vi-VN")} {it.donVi}
+                                                · {g.soLuong.toLocaleString("vi-VN")} {g.donVi}
                                               </span>
-                                            </span>
+                                            </button>
                                           ))}
                                           {!isRowExpanded && remainingItems > 0 && (
                                             <button
@@ -1283,18 +1353,9 @@ export function DanhSachDonHang({
 
                           <button
                             type="button"
-                            onClick={() => {
-                              const ok = triggerPrintPhieuDatOrder({
-                                order,
-                                target: "ncc",
-                                supplier: ncc,
-                                lenhCatList: dsLenhCat,
-                                visualLookup,
-                              });
-                              if (!ok) toast.error("Không khởi tạo được vùng in");
-                            }}
+                            onClick={() => setPrintPreviewOrder({ order, target: "ncc" })}
                             className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                            title="In phiếu lệnh đặt NCC"
+                            title="In phiếu lệnh đặt NCC (chọn khổ A4 / A5 / A6)"
                           >
                             <Printer className="h-3.5 w-3.5" />
                             <span>In phiếu</span>
@@ -1377,8 +1438,49 @@ export function DanhSachDonHang({
             setSelectedOrder(null);
             setDefectModalOrder(targetOrder);
           }}
+          onOpenPrintPreview={(targetOrder, printTarget) =>
+            setPrintPreviewOrder({ order: targetOrder, target: printTarget })
+          }
+          onOpenZoom={(maPhieu, entries, index) =>
+            setZoomLightboxState({ maPhieu, entries, index })
+          }
         />
       )}
+
+      <OrderColorImageLightbox
+        open={Boolean(zoomLightboxState)}
+        onClose={() => setZoomLightboxState(null)}
+        maPhieu={zoomLightboxState?.maPhieu || ""}
+        entries={zoomLightboxState?.entries || []}
+        initialIndex={zoomLightboxState?.index || 0}
+      />
+
+      <PhieuDatPrintPreviewModal
+        open={Boolean(printPreviewOrder)}
+        onClose={() => setPrintPreviewOrder(null)}
+        order={printPreviewOrder?.order || null}
+        target={printPreviewOrder?.target || "ncc"}
+        supplier={
+          printPreviewOrder
+            ? nccList.find(
+                (n) =>
+                  n.ma_ncc === printPreviewOrder.order.maNcc ||
+                  n.id === printPreviewOrder.order.maNcc
+              )
+            : null
+        }
+        customer={
+          printPreviewOrder
+            ? khachHangList.find(
+                (k) =>
+                  k.maKH === printPreviewOrder.order.maKhachHang ||
+                  k.id === printPreviewOrder.order.maKhachHang
+              )
+            : null
+        }
+        lenhCatList={dsLenhCat}
+        visualLookup={visualLookup}
+      />
 
       {/* Modal Báo & Xử Lý Lỗi Đơn Hàng */}
       <SupplierDefectModal
@@ -1435,6 +1537,8 @@ function OrderDetailsModal({
   onDelete,
   onShareZalo,
   onOpenDefectModal,
+  onOpenPrintPreview,
+  onOpenZoom,
 }: {
   order: PhieuDatNccPhuLieu;
   onClose: () => void;
@@ -1442,6 +1546,8 @@ function OrderDetailsModal({
   onDelete?: (id: string, maPhieu: string) => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
   onOpenDefectModal?: (order: PhieuDatNccPhuLieu) => void;
+  onOpenPrintPreview: (order: PhieuDatNccPhuLieu, target: "ncc" | "customer") => void;
+  onOpenZoom: (maPhieu: string, entries: OrderItemVisualGalleryEntry[], index: number) => void;
 }) {
   const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
@@ -1449,6 +1555,10 @@ function OrderDetailsModal({
   const { dsLenhCat } = useLenhCat();
   const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [order.id]);
   const lcDetail = useMemo(() => getOrderLenhCatDetail(order, dsLenhCat), [order, dsLenhCat]);
+  const gallery = useMemo(
+    () => resolveOrderColorGallery(order, dsLenhCat, visualLookup),
+    [order, dsLenhCat, visualLookup]
+  );
 
   // Tìm NCC chi tiết từ Store
   const supplier = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
@@ -1456,23 +1566,7 @@ function OrderDetailsModal({
   const customer = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
 
   // Danh sách mặt hàng
-  const items =
-    order.items && order.items.length > 0
-      ? order.items
-      : [
-          {
-            id: "legacy",
-            maVatTu: order.maVatTu,
-            tenVatTu: order.tenVatTu,
-            mauSac: order.mauSac,
-            quyCach: order.quyCach,
-            donVi: order.donVi,
-            soLuong: order.soLuong,
-            donGiaMua: order.donGiaMua,
-            donGiaBan: order.donGiaBan,
-            hinhAnh: order.hinhAnh?.[0]?.dataUrl || "",
-          },
-        ];
+  const items = getNormalizedOrderItems(order);
 
   // Tính toán số liệu
   const tienMua = items.reduce((sum, item) => sum + item.soLuong * item.donGiaMua, 0);
@@ -1483,21 +1577,14 @@ function OrderDetailsModal({
   const tongHoaDon = doanhThu + vatDauRa;
   const bienLoiNhuan = doanhThu > 0 ? (loiNhuan / doanhThu) * 100 : 0;
   const totalQty = items.reduce((sum, item) => sum + item.soLuong, 0);
+  const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, getTodayIsoDate());
 
   const statusClass =
     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
-  // Hàm in phiếu (dùng helper thống nhất có đầy đủ Mã Lệnh Cắt, Màu sắc & Xử lý lỗi)
-  const handlePrint = (target: "ncc" | "customer") => {
-    const ok = triggerPrintPhieuDatOrder({
-      order,
-      target,
-      supplier,
-      customer,
-      lenhCatList: dsLenhCat,
-      visualLookup,
-    });
-    if (!ok) toast.error("Không khởi tạo được vùng in");
+  const handleCopyText = (val: string, label: string) => {
+    if (!val || typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(val).then(() => toast.success(`Đã copy ${label}: ${val}`));
   };
   const defectSummary = getOrderDefectSummary(order);
 
@@ -1540,12 +1627,13 @@ function OrderDetailsModal({
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => handlePrint("ncc")}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition"
-              title="In Lệnh Đặt Sản Xuất cho NCC"
+              type="button"
+              onClick={() => onOpenPrintPreview(order, "ncc")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F3D4C] hover:bg-[#125263] text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              title="Chọn khổ giấy A4 / A5 / A6 & In Lệnh Đặt NCC"
             >
               <Printer className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">In Lệnh NCC</span>
+              <span className="hidden sm:inline">In A4 / A5 / A6</span>
             </button>
             <button
               onClick={onClose}
@@ -1561,155 +1649,255 @@ function OrderDetailsModal({
         {/* CONTENT NỘI DUNG CHI TIẾT                                       */}
         {/* ============================================================== */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-7 space-y-5">
-          {/* 1. KHỐI THÔNG TIN NHÀ CUNG CẤP ĐẦY ĐỦ (THEO YÊU CẦU ANH SANG) */}
-          <div className="grid gap-4 md:grid-cols-2">
+          {/* 1. KHỐI THÔNG TIN NHÀ CUNG CẤP & ĐƠN VỊ NHẬN HÀNG RÕ RÀNG, CĂN LƯỚI CHUẨN */}
+          <div className="grid gap-4 md:grid-cols-2 items-stretch">
             {/* Box Nhà Cung Cấp */}
-            <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/30 dark:bg-emerald-950/20 p-4.5 space-y-3 relative shadow-2xs">
-              <div className="flex items-center justify-between border-b border-emerald-200/60 dark:border-emerald-800/60 pb-2.5">
-                <div className="flex items-center gap-2 text-sm font-bold text-emerald-800 dark:text-emerald-300">
-                  <Building2 className="h-4.5 w-4.5 text-emerald-600" />
-                  <span>Thông Tin Nhà Cung Cấp</span>
+            <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/60 bg-gradient-to-br from-emerald-50/55 via-white to-teal-50/35 dark:from-emerald-950/25 dark:via-slate-900 dark:to-slate-900 flex flex-col justify-between overflow-hidden shadow-xs">
+              <div>
+                <div className="px-4 py-3 bg-emerald-100/60 dark:bg-emerald-950/50 border-b border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-emerald-900 dark:text-emerald-200">
+                    <span className="p-1.5 rounded-lg bg-white dark:bg-slate-900 text-emerald-700 shadow-2xs">
+                      <Building2 className="h-4 w-4" />
+                    </span>
+                    <span>Thông Tin Nhà Cung Cấp</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {supplier?.loai && (
+                      <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white/90 text-emerald-800 border border-emerald-200">
+                        {supplier.loai}
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded-md bg-[#0F3D4C] text-white">
+                      {order.maNcc}
+                    </span>
+                  </div>
                 </div>
-                <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
-                  {order.maNcc}
-                </span>
+
+                <div className="p-4 space-y-2.5 text-xs">
+                  <div className="grid grid-cols-[106px_1fr] gap-x-3 items-baseline">
+                    <span className="text-slate-500 font-medium">Tên NCC / Xưởng:</span>
+                    <b className="text-slate-900 dark:text-white text-sm leading-snug">
+                      {supplier?.ten_ncc || order.maNcc}
+                    </b>
+                  </div>
+
+                  <div className="grid grid-cols-[106px_1fr] gap-x-3 items-baseline">
+                    <span className="text-slate-500 font-medium">Người liên hệ:</span>
+                    <b className="text-slate-800 dark:text-slate-200">
+                      {supplier?.nguoi_lh || supplier?.ten_ncc || "Chưa cập nhật"}
+                    </b>
+                  </div>
+
+                  <div className="grid grid-cols-[106px_1fr] gap-x-3 items-center">
+                    <span className="text-slate-500 font-medium flex items-center gap-1">
+                      <Phone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>Hotline / SĐT:</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <b className="font-mono text-sm text-emerald-700 dark:text-emerald-400">
+                        {supplier?.sdt || "Chưa cập nhật"}
+                      </b>
+                      {supplier?.sdt && (
+                        <>
+                          <a
+                            href={`tel:${supplier.sdt.replace(/[^0-9+]/g, "")}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10.5px] font-bold"
+                          >
+                            Gọi
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyText(supplier.sdt || "", "SĐT NCC")}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            <Copy className="h-2.5 w-2.5" /> Copy
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[106px_1fr] gap-x-3 items-start">
+                    <span className="text-slate-500 font-medium flex items-center gap-1 mt-0.5">
+                      <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                      <span>Địa chỉ xưởng:</span>
+                    </span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                      {supplier?.dia_chi || "Chưa cập nhật địa chỉ xưởng"}
+                    </span>
+                  </div>
+
+                  {supplier?.mst && (
+                    <div className="grid grid-cols-[106px_1fr] gap-x-3 items-baseline">
+                      <span className="text-slate-500 font-medium flex items-center gap-1">
+                        <Hash className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        <span>Mã số thuế:</span>
+                      </span>
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                        {supplier.mst}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-1.5 text-xs">
+              <div className="px-4 py-2.5 bg-emerald-50/80 dark:bg-emerald-950/30 border-t border-emerald-200/70 dark:border-emerald-800/60 grid grid-cols-2 gap-2 text-xs">
                 <div>
-                  <span className="text-slate-500">Tên NCC / Xưởng:</span>{" "}
-                  <b className="text-slate-900 dark:text-white text-sm block sm:inline">
-                    {supplier?.ten_ncc || order.maNcc}
-                  </b>
-                </div>
-
-                {supplier?.loai && (
-                  <div>
-                    <span className="text-slate-500">Lĩnh vực:</span>{" "}
-                    <span className="font-medium text-slate-700 dark:text-slate-300">{supplier.loai}</span>
-                  </div>
-                )}
-
-                <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                  <Phone className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                  <span>Hotline / SĐT:</span>{" "}
-                  <b className="font-mono text-emerald-700 dark:text-emerald-400">
-                    {supplier?.sdt || "Chưa cập nhật"}
-                  </b>
-                </div>
-
-                <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-300">
-                  <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>Địa chỉ:</span>{" "}
-                  <span className="font-medium">{supplier?.dia_chi || "Chưa cập nhật"}</span>
-                </div>
-
-                {supplier?.nguoi_lh && (
-                  <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <UserRound className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>Người liên hệ:</span>{" "}
-                    <b className="text-slate-900 dark:text-white">{supplier.nguoi_lh}</b>
-                  </div>
-                )}
-
-                {supplier?.mst && (
-                  <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                    <Hash className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                    <span>Mã số thuế:</span> <span className="font-mono">{supplier.mst}</span>
-                  </div>
-                )}
-
-                {/* Công nợ hiện tại với NCC */}
-                <div className="pt-2 border-t border-emerald-200/60 dark:border-emerald-800/60 flex items-center justify-between text-xs">
-                  <span className="text-slate-600 dark:text-slate-400 flex items-center gap-1">
-                    <CreditCard className="h-3.5 w-3.5 text-slate-500" /> Công nợ NCC hiện tại:
+                  <span className="text-[10.5px] text-slate-500 flex items-center gap-1">
+                    <CreditCard className="h-3 w-3" /> Công nợ NCC hiện tại
                   </span>
-                  <span className="font-mono font-bold text-amber-700 dark:text-amber-400">
+                  <span className="font-mono font-black text-sm text-amber-700 dark:text-amber-400">
                     {formatVND(supplier?.cong_no || 0)}
+                  </span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10.5px] text-slate-500 block">Giá trị đơn đặt này</span>
+                  <span className="font-mono font-black text-sm text-emerald-700 dark:text-emerald-300">
+                    {formatVND(tienMua)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* Box Khách Hàng hoặc Kho Nhận Hàng */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-850 p-4.5 space-y-3 relative shadow-2xs">
-              <div className="flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 pb-2.5">
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-800 dark:text-slate-200">
-                  <UserRound className="h-4.5 w-4.5 text-teal-600" />
-                  <span>
-                    {isInternal ? "Đơn Vị Nhận Hàng (Nội Bộ)" : "Khách Hàng / Xưởng Nhận"}
-                  </span>
+            {/* Box Đơn Vị Nhận Hàng (Nội Bộ MIMIN) hoặc Khách Hàng */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-50/80 via-white to-sky-50/30 dark:from-slate-850 dark:via-slate-900 dark:to-slate-900 flex flex-col justify-between overflow-hidden shadow-xs">
+              <div>
+                <div className="px-4 py-3 bg-slate-100/80 dark:bg-slate-800/80 border-b border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-[#0F3D4C] dark:text-teal-200">
+                    <span className="p-1.5 rounded-lg bg-white dark:bg-slate-900 text-teal-700 shadow-2xs">
+                      <UserRound className="h-4 w-4" />
+                    </span>
+                    <span>
+                      {isInternal ? "Đơn Vị Nhận Hàng (Nội Bộ)" : "Khách Hàng / Xưởng Nhận"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full border ${
+                        deadline.isOverdue
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : deadline.state === "delivered"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}
+                    >
+                      {deadline.label}
+                    </span>
+                    <span className="font-mono text-[11px] font-black px-2 py-0.5 rounded-md bg-teal-700 text-white">
+                      {isInternal ? "MIMIN" : order.maKhachHang}
+                    </span>
+                  </div>
                 </div>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-                  {isInternal ? "MIMIN" : order.maKhachHang}
-                </span>
+
+                <div className="p-4 space-y-2.5 text-xs">
+                  {isInternal ? (
+                    <>
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-baseline">
+                        <span className="text-slate-500 font-medium">Đơn vị nhận:</span>
+                        <div>
+                          <b className="text-slate-900 dark:text-white text-sm leading-snug block">
+                            CÔNG TY TNHH DỆT MAY GIÀU SANG · POLOMIMIN®
+                          </b>
+                          <span className="text-[11px] text-slate-500 font-mono">
+                            MST: 0318507560 · Thương hiệu POLOMIMIN®
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-baseline">
+                        <span className="text-slate-500 font-medium">Mục đích nhập:</span>
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                          Nhập kho phụ liệu nội bộ phục vụ sản xuất
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-center">
+                        <span className="text-slate-500 font-medium flex items-center gap-1">
+                          <Phone className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                          <span>SĐT kho / Đặt:</span>
+                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <b className="font-mono text-teal-700 dark:text-teal-300">0774 480 916</b>
+                          <span className="text-slate-500">
+                            · Phụ trách: <b className="text-slate-800 dark:text-slate-200">{order.nguoiTao || "Hồ Minh Sang"}</b>
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-start">
+                        <span className="text-slate-500 font-medium flex items-center gap-1 mt-0.5">
+                          <MapPin className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                          <span>Kho giao hàng:</span>
+                        </span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                          {order.diaChiGiao ||
+                            "Kho phụ liệu MIMIN · 13/4E2, Ấp 3, Đ. Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP. HCM"}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-baseline">
+                        <span className="text-slate-500 font-medium">Khách hàng:</span>
+                        <b className="text-slate-900 dark:text-white text-sm leading-snug">
+                          {customer?.ten || order.maKhachHang}
+                        </b>
+                      </div>
+
+                      {customer?.sdt && (
+                        <div className="grid grid-cols-[112px_1fr] gap-x-3 items-center">
+                          <span className="text-slate-500 font-medium flex items-center gap-1">
+                            <Phone className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                            <span>SĐT nhận:</span>
+                          </span>
+                          <b className="font-mono text-teal-700 dark:text-teal-300">{customer.sdt}</b>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-start">
+                        <span className="text-slate-500 font-medium flex items-center gap-1 mt-0.5">
+                          <MapPin className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                          <span>Địa chỉ nhận:</span>
+                        </span>
+                        <span className="font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                          {order.diaChiGiao || customer?.diaChi || "Theo thỏa thuận"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-[112px_1fr] gap-x-3 items-baseline">
+                        <span className="text-slate-500 font-medium flex items-center gap-1">
+                          <Truck className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                          <span>Hình thức giao:</span>
+                        </span>
+                        <span className="font-bold text-teal-700 dark:text-teal-400">
+                          {order.giaoThangKhach ? "NCC giao thẳng cho khách" : "Về kho MIMIN trước khi giao"}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-1.5 text-xs">
-                {isInternal ? (
-                  <>
-                    <div>
-                      <span className="text-slate-500">Đơn vị:</span>{" "}
-                      <b className="text-slate-900 dark:text-white">Công ty TNHH May Mặc MIMIN</b>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Mục đích:</span>{" "}
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        Nhập kho phụ liệu nội bộ phục vụ sản xuất
-                      </span>
-                    </div>
-                    <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-300">
-                      <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0 mt-0.5" />
-                      <span>Địa điểm giao:</span>{" "}
-                      <span className="font-medium">
-                        {order.diaChiGiao || "Kho phụ liệu MIMIN - Nhà xưởng sản xuất"}
-                      </span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div>
-                      <span className="text-slate-500">Khách hàng:</span>{" "}
-                      <b className="text-slate-900 dark:text-white text-sm block sm:inline">
-                        {customer?.ten || order.maKhachHang}
-                      </b>
-                    </div>
-                    {customer?.sdt && (
-                      <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
-                        <Phone className="h-3.5 w-3.5 text-teal-600 shrink-0" />
-                        <span>SĐT:</span> <b className="font-mono">{customer.sdt}</b>
-                      </div>
-                    )}
-                    <div className="flex items-start gap-1.5 text-slate-700 dark:text-slate-300">
-                      <MapPin className="h-3.5 w-3.5 text-teal-600 shrink-0 mt-0.5" />
-                      <span>Địa chỉ nhận:</span>{" "}
-                      <span className="font-medium">
-                        {order.diaChiGiao || customer?.diaChi || "Theo thỏa thuận"}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-500">Hình thức giao:</span>{" "}
-                      <span className="font-semibold text-teal-700 dark:text-teal-400">
-                        {order.giaoThangKhach
-                          ? "NCC giao thẳng cho khách"
-                          : "Về kho MIMIN trước khi giao"}
-                      </span>
-                    </div>
-                  </>
-                )}
-
-                {/* Thời gian đặt & Hạn giao */}
-                <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <span className="text-slate-400 block">Ngày đặt:</span>
-                    <b className="text-slate-800 dark:text-slate-200 font-mono">{order.ngayDat}</b>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block">Hạn giao hàng:</span>
-                    <b className="text-emerald-700 dark:text-emerald-400 font-mono">
-                      {order.ngayGiao}
-                    </b>
-                  </div>
+              <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200/80 dark:border-slate-700 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <span className="text-[10.5px] text-slate-500 block">Ngày đặt</span>
+                  <b className="text-slate-900 dark:text-slate-100 font-mono">{order.ngayDat || "---"}</b>
+                </div>
+                <div>
+                  <span className="text-[10.5px] text-slate-500 block">Hạn giao hàng</span>
+                  <b
+                    className={`font-mono ${
+                      deadline.isOverdue ? "text-rose-600" : "text-emerald-700 dark:text-emerald-400"
+                    }`}
+                  >
+                    {order.ngayGiao || "---"}
+                  </b>
+                </div>
+                <div className="text-right">
+                  <span className="text-[10.5px] text-slate-500 block">Quy mô đơn</span>
+                  <b className="font-mono text-[#0F3D4C] dark:text-teal-300">
+                    {totalQty.toLocaleString("vi-VN")} {items[0]?.donVi || order.donVi} ({items.length} màu)
+                  </b>
                 </div>
               </div>
             </div>
@@ -1770,22 +1958,32 @@ function OrderDetailsModal({
             </div>
           )}
 
-          {/* 2. BẢNG CHI TIẾT TỪNG VẬT TƯ ĐÃ ĐẶT */}
+          {/* 2. BẢNG CHI TIẾT TỪNG VẬT TƯ ĐÃ ĐẶT (HIỂN THỊ ĐỦ ẢNH ÁO + BO & BẤM PHÓNG TO) */}
           <div>
-            <div className="flex items-center justify-between mb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Package className="h-4 w-4 text-emerald-600" />
-                Danh Sách Vật Tư Đặt Hàng ({items.length} mặt hàng · {totalQty.toLocaleString("vi-VN")}{" "}
+                Danh Sách Vật Tư Đặt Hàng ({items.length} màu / mặt hàng · {totalQty.toLocaleString("vi-VN")}{" "}
                 {items[0]?.donVi || "đơn vị"})
               </h3>
+              {gallery.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenZoom(order.maPhieu, gallery, 0)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold transition cursor-pointer"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                  <span>Xem ảnh màu áo lớn ({gallery.length} màu)</span>
+                </button>
+              )}
             </div>
 
             <div className="overflow-x-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
               <table className="w-full min-w-[720px] text-xs sm:text-sm">
                 <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-xs font-bold text-slate-500 border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    <th className="p-3">Mẫu Vật Tư</th>
-                    <th className="p-3">Màu / Quy Cách</th>
+                    <th className="p-3">Ảnh Áo &amp; Bo / Mẫu Vật Tư</th>
+                    <th className="p-3">Màu Sắc / Quy Cách</th>
                     <th className="p-3 text-right">Số Lượng</th>
                     <th className="p-3 text-right">Đơn Giá Mua</th>
                     {!isInternal && <th className="p-3 text-right">Đơn Giá Bán</th>}
@@ -1793,57 +1991,97 @@ function OrderDetailsModal({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {items.map((item) => {
-                    const itemVis = resolveOrderItemAccessoryVisual(item, visualLookup);
+                  {gallery.map((g, idx) => {
+                    const item = items[idx];
+                    const hasDual =
+                      Boolean(g.garmentImage) &&
+                      Boolean(g.collarImage) &&
+                      g.garmentImage !== g.collarImage;
                     return (
-                    <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
+                    <tr key={g.itemId || idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
                       <td className="p-3">
-                        <div className="flex items-center gap-3">
-                          <MaterialThumbnail
-                            maMau={item.maVatTu}
-                            tenMau={item.tenVatTu}
-                            category={itemVis.category}
-                            loai={itemVis.loai}
-                            mauSac={itemVis.mauSac}
-                            hinhAnh={itemVis.hinhAnh}
-                            size="sm"
-                          />
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenZoom(order.maPhieu, gallery, idx)}
+                              className="relative group rounded-xl cursor-zoom-in focus:outline-none"
+                              title="Bấm phóng to ảnh màu áo & bo cổ"
+                            >
+                              <MaterialThumbnail
+                                maMau={g.maVatTu}
+                                tenMau={g.tenVatTu}
+                                category={g.category}
+                                loai={g.loai}
+                                mauSac={g.mauSac}
+                                hinhAnh={g.garmentImage || g.collarImage}
+                                size="md"
+                                className="ring-1 ring-slate-200 group-hover:ring-2 group-hover:ring-[#0F3D4C]"
+                              />
+                              <span className="absolute -bottom-1 -right-1 rounded-full bg-[#0F3D4C] text-white p-0.5 shadow-xs">
+                                <ZoomIn className="h-2.5 w-2.5" />
+                              </span>
+                            </button>
+                            {hasDual && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenZoom(order.maPhieu, gallery, idx)}
+                                className="rounded-xl cursor-zoom-in"
+                                title="Bấm xem ảnh Bo cổ lớn"
+                              >
+                                <MaterialThumbnail
+                                  maMau={g.maVatTu}
+                                  tenMau={g.tenVatTu}
+                                  category="bo_co"
+                                  loai="Bo cổ"
+                                  mauSac={g.mauSac}
+                                  hinhAnh={g.collarImage}
+                                  size="sm"
+                                  className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500"
+                                />
+                              </button>
+                            )}
+                          </div>
                           <div>
                             <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                              {item.maVatTu}
+                              {g.displaySku}
                             </div>
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {item.tenVatTu}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => onOpenZoom(order.maPhieu, gallery, idx)}
+                              className="font-semibold text-left text-slate-900 dark:text-white hover:text-[#0F3D4C] hover:underline cursor-pointer"
+                            >
+                              {g.tenVatTu}
+                            </button>
                           </div>
                         </div>
                       </td>
                       <td className="p-3 text-slate-600 dark:text-slate-400">
                         <ColorSwatchBadge
-                          maVatTu={item.maVatTu}
-                          tenVatTu={item.tenVatTu}
-                          mauSac={itemVis.mauSac || item.mauSac}
-                          quyCach={item.quyCach}
+                          maVatTu={g.maVatTu}
+                          tenVatTu={g.tenVatTu}
+                          mauSac={g.mauSac}
+                          quyCach={g.quyCach}
                           size="md"
                         />
                         <div className="text-[11px] opacity-75 line-clamp-1 mt-1">
-                          {item.quyCach || "Theo thỏa thuận"}
+                          {g.quyCach || "Theo thỏa thuận"}
                         </div>
                       </td>
                       <td className="p-3 text-right font-mono font-bold text-slate-900 dark:text-white">
-                        {item.soLuong.toLocaleString("vi-VN")}{" "}
-                        <span className="text-[11px] font-normal text-slate-500">{item.donVi}</span>
+                        {g.soLuong.toLocaleString("vi-VN")}{" "}
+                        <span className="text-[11px] font-normal text-slate-500">{g.donVi}</span>
                       </td>
                       <td className="p-3 text-right font-mono font-semibold text-slate-700 dark:text-slate-300">
-                        {formatVND(item.donGiaMua)}
+                        {formatVND(g.donGiaMua)}
                       </td>
                       {!isInternal && (
                         <td className="p-3 text-right font-mono font-bold text-emerald-600">
-                          {formatVND(item.donGiaBan)}
+                          {formatVND(item?.donGiaBan || 0)}
                         </td>
                       )}
                       <td className="p-3 text-right font-mono font-bold text-slate-900 dark:text-white">
-                        {formatVND(item.soLuong * item.donGiaMua)}
+                        {formatVND(g.thanhTienMua)}
                       </td>
                     </tr>
                     );
@@ -2066,7 +2304,7 @@ function OrderDetailsModal({
             {!isInternal && (
               <button
                 type="button"
-                onClick={() => handlePrint("customer")}
+                onClick={() => onOpenPrintPreview(order, "customer")}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 text-xs font-bold transition cursor-pointer"
               >
                 <Printer className="h-4 w-4" />
@@ -2076,11 +2314,11 @@ function OrderDetailsModal({
 
             <button
               type="button"
-              onClick={() => handlePrint("ncc")}
+              onClick={() => onOpenPrintPreview(order, "ncc")}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold transition cursor-pointer"
             >
               <Printer className="h-4 w-4" />
-              <span>In Lệnh NCC</span>
+              <span>In Phiếu (A4 / A5 / A6)</span>
             </button>
 
             {onEdit && (

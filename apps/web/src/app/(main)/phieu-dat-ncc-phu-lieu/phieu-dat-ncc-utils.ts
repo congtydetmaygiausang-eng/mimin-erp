@@ -1,7 +1,7 @@
 import type { PhieuDatNccLineItem, PhieuDatNccLoiLog, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "../../../lib/data/phieu-dat-ncc";
 import { KHO_VAT_TU, formatVND } from "../../../lib/data/real-data";
 import { extractPoLenhCatIds } from "../../../lib/dieu-phoi-vat-tu";
-import { BO_CO_OFFICIAL_CATALOG } from "../../../lib/data/bo-co-images";
+import { BO_CO_IMAGE_BY_SKU, BO_CO_OFFICIAL_CATALOG, resolveBoCoCatalogImage } from "../../../lib/data/bo-co-images";
 import { FABRIC_HEX_BY_CODE, resolveKnownKhoVaiColorHex } from "../../../lib/fabric-color-palette";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "../../../lib/fabric-swatches";
 import { readCachedAccessoryInventory, readImagesAccessoryCache } from "../../../lib/kho-phu-lieu-deduct";
@@ -317,6 +317,12 @@ export function buildAccessoryVisualLookup(
     if (img && isMismatchedLegacySwatch(img, colorHint, sku)) {
       img = "";
     }
+    if (!img && category === "bo_co") {
+      img =
+        resolveBoCoCatalogImage({ maVT: sku, tenVT, loai, mauSac }) ||
+        BO_CO_IMAGE_BY_SKU[skuUpper] ||
+        "";
+    }
     if (!img && (category === "bo_co" || category === "nut" || category === "kho_vai")) {
       img = getFabricSwatchImage(colorHint, sku);
     }
@@ -340,11 +346,40 @@ export function readLiveAccessoryVisualLookup(): Map<string, AccessoryVisualEntr
   return buildAccessoryVisualLookup(cachedItems, cachedImages);
 }
 
+export function sanitizeDisplaySku(sku?: string | null): string {
+  const raw = String(sku || "").trim();
+  if (!raw) return "";
+  if (/^bo::/i.test(raw)) {
+    return /soc|sọc/i.test(raw) ? "BO-SỌC" : "";
+  }
+  return raw;
+}
+
+function isCollarOrSwatchImage(url?: string | null): boolean {
+  const s = String(url || "").trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s.includes("/company/bo-co/") ||
+    s.includes("/swatches/") ||
+    s.includes("swatch_vai-")
+  );
+}
+
+function buildStripedCollarSvgDataUri(meta: ColorSwatchMeta): string {
+  const bg = meta.primaryHex || "#FFFFFF";
+  const stripe = meta.stripeHex || "#111827";
+  const strokeColor = meta.isLight ? "#94A3B8" : "rgba(15,23,42,0.22)";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 84"><rect width="120" height="84" rx="10" fill="#F8FAFC"/><rect x="8" y="14" width="104" height="56" rx="8" fill="${bg}" stroke="${strokeColor}" stroke-width="2"/><rect x="8" y="54" width="104" height="6" fill="${stripe}"/><line x1="20" y1="16" x2="20" y2="52" stroke="${strokeColor}" stroke-opacity="0.22" stroke-width="1"/><line x1="40" y1="16" x2="40" y2="52" stroke="${strokeColor}" stroke-opacity="0.22" stroke-width="1"/><line x1="60" y1="16" x2="60" y2="52" stroke="${strokeColor}" stroke-opacity="0.22" stroke-width="1"/><line x1="80" y1="16" x2="80" y2="52" stroke="${strokeColor}" stroke-opacity="0.22" stroke-width="1"/><line x1="100" y1="16" x2="100" y2="52" stroke="${strokeColor}" stroke-opacity="0.22" stroke-width="1"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 export function resolveOrderItemAccessoryVisual(
   item: { maVatTu?: string | null; tenVatTu?: string | null; mauSac?: string | null; quyCach?: string | null; hinhAnh?: string | null },
   lookup: Map<string, AccessoryVisualEntry>
 ): { hinhAnh: string; mauSac: string; category: AccessoryVisualEntry["category"]; loai: string } {
-  const skuUpper = String(item.maVatTu || "").trim().toUpperCase();
+  const rawSku = String(item.maVatTu || "").trim();
+  const cleanSku = sanitizeDisplaySku(rawSku);
+  const skuUpper = cleanSku.toUpperCase();
   const normName = normalizeTextVi(item.tenVatTu);
   const found =
     (skuUpper ? lookup.get(skuUpper) : undefined) ||
@@ -352,15 +387,59 @@ export function resolveOrderItemAccessoryVisual(
 
   const category =
     found?.category ||
-    inferCategoryFromKho(skuUpper, String(item.tenVatTu || ""), String(item.quyCach || ""));
+    inferCategoryFromKho(skuUpper || rawSku, String(item.tenVatTu || ""), String(item.quyCach || ""));
   const mauSac = String(item.mauSac || "").trim() || found?.mauSac || "";
   const loai = found?.loai || String(item.quyCach || "");
+  const colorMeta = resolveColorSwatchMeta({
+    maVatTu: cleanSku || rawSku,
+    tenVatTu: item.tenVatTu,
+    mauSac,
+    quyCach: item.quyCach,
+  });
 
-  let hinhAnh = found?.hinhAnh || String(item.hinhAnh || "").trim();
+  let hinhAnh = found?.hinhAnh || "";
+  if (!hinhAnh && item.hinhAnh && isCollarOrSwatchImage(item.hinhAnh)) {
+    hinhAnh = String(item.hinhAnh).trim();
+  }
+  if (category === "bo_co" && colorMeta.isStriped && !hinhAnh) {
+    hinhAnh = buildStripedCollarSvgDataUri(colorMeta);
+  }
+  if (!hinhAnh && category === "bo_co") {
+    hinhAnh =
+      resolveBoCoCatalogImage({
+        maVT: skuUpper,
+        tenVT: String(item.tenVatTu || ""),
+        loai,
+        mauSac,
+      }) ||
+      BO_CO_IMAGE_BY_SKU[skuUpper] ||
+      "";
+  }
+  if (!hinhAnh && String(item.hinhAnh || "").trim() && !colorMeta.isStriped) {
+    hinhAnh = String(item.hinhAnh).trim();
+  }
   if (!hinhAnh && (category === "bo_co" || category === "nut" || category === "kho_vai")) {
-    hinhAnh = getFabricSwatchImage(mauSac || String(item.tenVatTu || ""), skuUpper);
+    hinhAnh = colorMeta.isStriped
+      ? buildStripedCollarSvgDataUri(colorMeta)
+      : getFabricSwatchImage(mauSac || String(item.tenVatTu || ""), skuUpper);
   }
   return { hinhAnh, mauSac, category, loai };
+}
+
+export interface LenhCatMauLookupLite {
+  ten?: string | null;
+  maSKU?: string | null;
+  maVai?: string | null;
+  img?: string | null;
+  imgQuan?: string | null;
+  mauPhoi?: ReadonlyArray<string> | null;
+  boCoTheoMau?: string | null;
+  boCoSoc?: {
+    coSoc?: boolean;
+    mauNen?: string | null;
+    mauSoc?: string | null;
+    soSoc?: string | null;
+  } | null;
 }
 
 export interface LenhCatLookupLite {
@@ -368,6 +447,210 @@ export interface LenhCatLookupLite {
   maSP?: string | null;
   tenSP?: string | null;
   hanHoanThanh?: string | null;
+  hinhAnh?: string | null;
+  dsMau?: ReadonlyArray<LenhCatMauLookupLite> | null;
+}
+
+export interface OrderItemVisualGalleryEntry {
+  itemId: string;
+  index: number;
+  maVatTu: string;
+  displaySku: string;
+  tenVatTu: string;
+  mauSac: string;
+  quyCach: string;
+  donVi: string;
+  soLuong: number;
+  donGiaMua: number;
+  thanhTienMua: number;
+  category: AccessoryVisualEntry["category"];
+  loai: string;
+  garmentImage: string;
+  collarImage: string;
+  primaryThumb: string;
+  lenhCatId: string;
+  productLabel: string;
+  colorMeta: ColorSwatchMeta;
+}
+
+function normalizeColorToken(value?: string | null): string {
+  return normalizeTextVi(value)
+    .replace(/^(bo\s*co\s*(tron|tru|soc)?\s*[-–:]\s*|bo\s*tron\s*[-–:]?\s*|nut\s*[-–:]\s*|nen\s+)/i, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchGarmentColorPhotoFromLenhCat(
+  item: {
+    maVatTu?: string | null;
+    tenVatTu?: string | null;
+    mauSac?: string | null;
+    quyCach?: string | null;
+    hinhAnh?: string | null;
+  },
+  linkedLenhCats: ReadonlyArray<LenhCatLookupLite>
+): { garmentImage: string; matchedLc?: LenhCatLookupLite } {
+  const colorMeta = resolveColorSwatchMeta(item);
+  const itemColorTokens = [
+    normalizeColorToken(colorMeta.nenName),
+    normalizeColorToken(colorMeta.displayColorName),
+    normalizeColorToken(item.mauSac),
+    normalizeColorToken(item.tenVatTu),
+  ].filter(Boolean);
+  const itemSocToken = normalizeColorToken(colorMeta.socName);
+
+  let bestScore = 0;
+  let bestImg = "";
+  let bestLc: LenhCatLookupLite | undefined = linkedLenhCats[0];
+
+  for (const lc of linkedLenhCats) {
+    const dsMau = Array.isArray(lc.dsMau) ? lc.dsMau : [];
+    for (const mau of dsMau) {
+      const candidateImg = String(mau.img || mau.imgQuan || "").trim();
+      if (!candidateImg) continue;
+      let score = 0;
+
+      if (colorMeta.isStriped && mau.boCoSoc?.coSoc) {
+        const mNen = normalizeColorToken(mau.boCoSoc.mauNen);
+        const mSoc = normalizeColorToken(mau.boCoSoc.mauSoc);
+        if (mNen && itemColorTokens.some((t) => t === mNen || t.includes(mNen) || mNen.includes(t))) {
+          score += 5;
+        }
+        if (mSoc && itemSocToken && (mSoc === itemSocToken || mSoc.includes(itemSocToken) || itemSocToken.includes(mSoc))) {
+          score += 5;
+        }
+      }
+
+      const mauTokens = [
+        normalizeColorToken(mau.ten),
+        normalizeColorToken(mau.maSKU),
+        normalizeColorToken(mau.mauPhoi?.[0]),
+      ].filter(Boolean);
+
+      for (const itTok of itemColorTokens) {
+        for (const mTok of mauTokens) {
+          if (itTok === mTok) {
+            score = Math.max(score, 10);
+          } else if (
+            itTok.length >= 4 &&
+            mTok.length >= 4 &&
+            (itTok.includes(mTok) || mTok.includes(itTok))
+          ) {
+            score = Math.max(score, 6);
+          }
+        }
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestImg = candidateImg;
+        bestLc = lc;
+      }
+    }
+  }
+
+  if (bestImg) {
+    return { garmentImage: bestImg, matchedLc: bestLc };
+  }
+
+  const stored = String(item.hinhAnh || "").trim();
+  if (stored && !isCollarOrSwatchImage(stored)) {
+    return { garmentImage: stored, matchedLc: bestLc };
+  }
+
+  for (const lc of linkedLenhCats) {
+    const fallback = String(lc.hinhAnh || lc.dsMau?.find((m) => m.img || m.imgQuan)?.img || "").trim();
+    if (fallback && !fallback.includes("/phieu-cat/")) {
+      return { garmentImage: fallback, matchedLc: lc };
+    }
+  }
+
+  return { garmentImage: "", matchedLc: bestLc };
+}
+
+/**
+ * Trích xuất cặp ảnh [Ảnh màu áo từ Lệnh cắt] + [Ảnh mẫu Bo/Phụ liệu] cho toàn bộ các dòng trong đơn hàng.
+ */
+export function resolveOrderColorGallery(
+  order: PhieuDatNccPhuLieu,
+  lenhCatList?: ReadonlyArray<LenhCatLookupLite>,
+  visualLookup?: Map<string, AccessoryVisualEntry>
+): OrderItemVisualGalleryEntry[] {
+  const items = getNormalizedOrderItems(order);
+  const lookup = visualLookup || new Map<string, AccessoryVisualEntry>();
+  const lcDetail = getOrderLenhCatDetail(order, lenhCatList);
+  const linkedLcs: LenhCatLookupLite[] = [];
+
+  for (const lcId of lcDetail.lenhCatIds) {
+    const found = lenhCatList?.find((lc) => String(lc.id || "").trim().toUpperCase() === lcId);
+    if (found) linkedLcs.push(found);
+  }
+
+  const itemLcLookup = new Map<string, { lenhCatId: string; productLabel: string }>();
+  for (const g of lcDetail.groups) {
+    const productLabel = [g.maSP, g.tenSP].filter(Boolean).join(" · ");
+    for (const gi of g.items) {
+      const k = `${gi.maVatTu.toUpperCase()}__${normalizeTextVi(gi.mauSac)}`;
+      if (!itemLcLookup.has(k)) {
+        itemLcLookup.set(k, { lenhCatId: g.lenhCatId, productLabel });
+      }
+    }
+  }
+
+  return items.map((item, idx) => {
+    const displaySku = sanitizeDisplaySku(item.maVatTu);
+    const vis = resolveOrderItemAccessoryVisual(item, lookup);
+    const collarImage = vis.hinhAnh || "";
+    const k = `${(displaySku || String(item.maVatTu || "").trim()).toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
+    const matchedLcMeta = itemLcLookup.get(k);
+    const preferredLcId = matchedLcMeta?.lenhCatId || lcDetail.lenhCatIds[0] || "";
+    const scopedLcs =
+      preferredLcId && linkedLcs.length > 1
+        ? [
+            ...linkedLcs.filter((l) => String(l.id || "").trim().toUpperCase() === preferredLcId),
+            ...linkedLcs.filter((l) => String(l.id || "").trim().toUpperCase() !== preferredLcId),
+          ]
+        : linkedLcs;
+
+    const { garmentImage, matchedLc } = matchGarmentColorPhotoFromLenhCat(item, scopedLcs);
+    const productLabel =
+      matchedLcMeta?.productLabel ||
+      [matchedLc?.maSP || order.maSanPhamLC, matchedLc?.tenSP || order.tenSanPhamLC]
+        .filter(Boolean)
+        .join(" · ");
+    const colorMeta = resolveColorSwatchMeta({
+      maVatTu: displaySku || item.maVatTu,
+      tenVatTu: item.tenVatTu,
+      mauSac: vis.mauSac || item.mauSac,
+      quyCach: item.quyCach,
+    });
+    const qty = Number(item.soLuong) || 0;
+    const donGiaMua = Number(item.donGiaMua) || 0;
+    const primaryThumb = garmentImage || collarImage || String(item.hinhAnh || "").trim();
+
+    return {
+      itemId: item.id || `${order.id}-item-${idx}`,
+      index: idx,
+      maVatTu: String(item.maVatTu || "").trim(),
+      displaySku: displaySku || "BO",
+      tenVatTu: String(item.tenVatTu || "").trim(),
+      mauSac: vis.mauSac || String(item.mauSac || "").trim(),
+      quyCach: String(item.quyCach || "").trim(),
+      donVi: String(item.donVi || order.donVi || "bộ").trim(),
+      soLuong: qty,
+      donGiaMua,
+      thanhTienMua: qty * donGiaMua,
+      category: vis.category,
+      loai: vis.loai,
+      garmentImage,
+      collarImage,
+      primaryThumb,
+      lenhCatId: preferredLcId,
+      productLabel,
+      colorMeta,
+    };
+  });
 }
 
 export interface OrderLenhCatMaterialLine {
@@ -404,7 +687,7 @@ function toOrderMaterialLine(
   lenhCatId?: string
 ): OrderLenhCatMaterialLine {
   return {
-    maVatTu: String(item.maVatTu || "").trim(),
+    maVatTu: sanitizeDisplaySku(item.maVatTu),
     tenVatTu: String(item.tenVatTu || "").trim(),
     mauSac: String(item.mauSac || "").trim(),
     quyCach: String(item.quyCach || "").trim(),
@@ -451,8 +734,9 @@ export function getOrderLenhCatDetail(
           ) ||
           items.find((it) => String(it.maVatTu || "").trim().toUpperCase() === bSku);
 
-        const maVatTu = String(b.sku || matchedItem?.maVatTu || "").trim();
-        const tenVatTu = String(b.tenVT || matchedItem?.tenVatTu || maVatTu).trim();
+        const rawSku = String(b.sku || matchedItem?.maVatTu || "").trim();
+        const maVatTu = sanitizeDisplaySku(rawSku);
+        const tenVatTu = String(b.tenVT || matchedItem?.tenVatTu || maVatTu || "Bo cổ").trim();
         const mauSac = String(b.mauSac || matchedItem?.mauSac || "").trim();
         const isBo = isBoMaterialItem({ maVatTu, tenVatTu });
         return {
@@ -520,7 +804,7 @@ export function formatOrderMaterialShortLabel(line: {
   soLuong?: number;
   donVi?: string | null;
 }): string {
-  const code = String(line.maVatTu || "").trim();
+  const code = sanitizeDisplaySku(line.maVatTu);
   const name = String(line.tenVatTu || "").trim();
   const color = String(line.mauSac || "").trim();
   const qty = (Number(line.soLuong) || 0).toLocaleString("vi-VN");
@@ -793,27 +1077,56 @@ function escapeHtml(value: string): string {
   );
 }
 
+export type PrintPaperSize = "A4" | "A5" | "A6";
+
+function absolutizePrintImage(url: string, originUrl: string): string {
+  const trimmed = String(url || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && originUrl) {
+    return `${originUrl.replace(/\/$/, "")}${trimmed}`;
+  }
+  return trimmed;
+}
+
 /**
- * Tạo HTML in phiếu thống nhất (kèm rõ Mã Lệnh Cắt, Tên SP, chấm màu từng dòng Bo & thông tin xử lý lỗi nếu có).
+ * Tạo HTML in phiếu thống nhất chuẩn A4 / A5 / A6 không để khoảng trắng thừa,
+ * hiển thị đầy đủ hình ảnh màu áo + mẫu Bo cổ, thông tin NCC & Đơn vị nhận hàng.
  */
 export function buildPhieuDatPrintHtml(params: {
   order: PhieuDatNccPhuLieu;
   target: "ncc" | "customer";
-  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null } | null;
+  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null; nguoi_lh?: string | null; mst?: string | null } | null;
   customer?: { ten?: string | null; sdt?: string | null; diaChi?: string | null } | null;
   subtotal: number;
   vatAmount?: number;
   imageUrl?: string;
   lenhCatList?: ReadonlyArray<LenhCatLookupLite>;
+  visualLookup?: Map<string, AccessoryVisualEntry>;
+  paperSize?: PrintPaperSize;
+  originUrl?: string;
 }): string {
-  const { order, target, supplier, customer, subtotal, vatAmount = 0, imageUrl = "", lenhCatList } = params;
+  const {
+    order,
+    target,
+    supplier,
+    customer,
+    subtotal,
+    vatAmount = 0,
+    imageUrl = "",
+    lenhCatList,
+    visualLookup,
+    paperSize = "A4",
+    originUrl = "",
+  } = params;
   const isSupplier = target === "ncc";
   const items = getNormalizedOrderItems(order);
   const lcDetail = getOrderLenhCatDetail(order, lenhCatList);
+  const gallery = resolveOrderColorGallery(order, lenhCatList, visualLookup);
   const defects = getOrderDefectSummary(order);
   const hasLc = lcDetail.lenhCatIds.length > 0;
   const isMultiLc = lcDetail.lenhCatIds.length > 1;
   const singleLcId = lcDetail.lenhCatIds.length === 1 ? lcDetail.lenhCatIds[0] : "";
+  const isInternal = isInternalMiminOrder(order);
 
   const itemLcLookup = new Map<string, string>();
   for (const li of lcDetail.allItems) {
@@ -825,26 +1138,45 @@ export function buildPhieuDatPrintHtml(params: {
   const totalUnitLabel = items[0]?.donVi || order.donVi || "bộ";
 
   const itemRows = items
-    .map((item) => {
+    .map((item, idx) => {
       const unitPrice = isSupplier ? Number(item.donGiaMua) || 0 : Number(item.donGiaBan) || 0;
       const qty = Number(item.soLuong) || 0;
-      const k = `${String(item.maVatTu || "").trim().toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
+      const gEntry = gallery[idx];
+      const displaySku = gEntry?.displaySku || sanitizeDisplaySku(item.maVatTu) || "—";
+      const k = `${sanitizeDisplaySku(item.maVatTu).toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
       const lineLc = itemLcLookup.get(k) || singleLcId;
-      const colorMeta = resolveColorSwatchMeta(item);
+      const colorMeta = gEntry?.colorMeta || resolveColorSwatchMeta(item);
       const swatchHtml = colorMeta.isStriped && colorMeta.stripeHex
         ? `<span class="swatch-pair" style="background:${colorMeta.primaryHex}"><span class="swatch-stripe" style="background:${colorMeta.stripeHex}"></span></span>`
         : `<span class="swatch-dot" style="background:${colorMeta.primaryHex};${colorMeta.isLight ? "border:1.5px solid #94a3b8;" : ""}"></span>`;
       const lcCell = isMultiLc
         ? `<td class="nowrap"><span class="lc-pill">${escapeHtml(lineLc || "—")}</span></td>`
         : "";
-      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br><span class="item-name">${escapeHtml(item.tenVatTu || "")}</span></td><td><div class="color-row">${swatchHtml}<b>${escapeHtml(colorMeta.displayColorName)}</b></div><div class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</div></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
+      return `<tr>${lcCell}<td><b>${escapeHtml(displaySku)}</b><br><span class="item-name">${escapeHtml(item.tenVatTu || "")}</span></td><td><div class="color-row">${swatchHtml}<b>${escapeHtml(colorMeta.displayColorName)}</b></div><div class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</div></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
     })
     .join("");
 
-  // Khối thông tin Lệnh cắt đặt cạnh Nhà cung cấp (grid 2 cột gọn, không lặp thông tin nhiều lần)
+  const galleryCardsHtml = gallery
+    .map((g) => {
+      const shirtSrc = absolutizePrintImage(g.garmentImage, originUrl);
+      const collarSrc = absolutizePrintImage(g.collarImage, originUrl);
+      const legacySrc = !shirtSrc && !collarSrc && imageUrl ? absolutizePrintImage(imageUrl, originUrl) : "";
+      const dotHtml = g.colorMeta.isStriped && g.colorMeta.stripeHex
+        ? `<span class="swatch-pair" style="background:${g.colorMeta.primaryHex}"><span class="swatch-stripe" style="background:${g.colorMeta.stripeHex}"></span></span>`
+        : `<span class="swatch-dot" style="background:${g.colorMeta.primaryHex};${g.colorMeta.isLight ? "border:1px solid #94a3b8;" : ""}"></span>`;
+      const imgsHtml =
+        shirtSrc && collarSrc && shirtSrc !== collarSrc
+          ? `<div class="gal-dual"><div class="gal-img-box"><img src="${escapeHtml(shirtSrc)}" alt="Áo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Áo</span></div><div class="gal-img-box"><img src="${escapeHtml(collarSrc)}" alt="Bo ${escapeHtml(g.colorMeta.displayColorName)}"><span>Bo</span></div></div>`
+          : shirtSrc || collarSrc || legacySrc
+          ? `<div class="gal-single"><img src="${escapeHtml(shirtSrc || collarSrc || legacySrc)}" alt="${escapeHtml(g.colorMeta.displayColorName)}"></div>`
+          : `<div class="gal-empty" style="background:${escapeHtml(g.colorMeta.primaryHex)};color:${g.colorMeta.isLight ? "#0f172a" : "#ffffff"}">${escapeHtml(g.colorMeta.displayColorName)}</div>`;
+      return `<div class="gal-card">${imgsHtml}<div class="gal-meta"><div class="gal-color">${dotHtml}<span>${escapeHtml(g.colorMeta.displayColorName)}</span></div><div class="gal-sub"><b>${escapeHtml(g.displaySku)}</b> · ${g.soLuong.toLocaleString("vi-VN")} ${escapeHtml(g.donVi)}</div></div></div>`;
+    })
+    .join("");
+
   const lcInfoBoxHtml = hasLc
     ? `<div class="box lc-box">
-        <b>LỆNH CẮT &amp; ĐƠN HÀNG LIÊN KẾT (${lcDetail.lenhCatIds.length} lệnh${lcDetail.allBoItems.length > 0 ? ` · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} bộ Bo` : ""})</b>
+        <b>LỆNH CẮT &amp; ĐƠN HÀNG LIÊN KẾT (${lcDetail.lenhCatIds.length} lệnh${lcDetail.allBoItems.length > 0 ? ` · ${lcDetail.totalBoQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}` : ""})</b>
         <div class="lc-compact-list">
           ${lcDetail.groups
             .map((g) => {
@@ -855,7 +1187,7 @@ export function buildPhieuDatPrintHtml(params: {
                     .map((b) => `${b.maVatTu || "BO"}${b.mauSac ? ` (${b.mauSac})` : ""}: ${b.soLuong.toLocaleString("vi-VN")}`)
                     .join(", ")
                 : "";
-              return `<div class="lc-line"><span class="lc-pill">${escapeHtml(g.lenhCatId)}</span>${spInfo ? ` <b>${escapeHtml(spInfo)}</b>` : ""}${g.hanHoanThanh ? ` <span class="muted">· Hạn: ${escapeHtml(g.hanHoanThanh)}</span>` : ""}${compactItemsText ? `<div class="muted" style="margin-top:2px">↳ ${escapeHtml(compactItemsText)}</div>` : ""}</div>`;
+              return `<div class="lc-line"><span class="lc-pill">${escapeHtml(g.lenhCatId)}</span>${spInfo ? ` <b>${escapeHtml(spInfo)}</b>` : ""}${g.hanHoanThanh ? ` <span class="muted">· Hạn SX: ${escapeHtml(g.hanHoanThanh)}</span>` : ""}${compactItemsText ? `<div class="muted" style="margin-top:2px">↳ ${escapeHtml(compactItemsText)}</div>` : ""}</div>`;
             })
             .join("")}
         </div>
@@ -877,88 +1209,209 @@ export function buildPhieuDatPrintHtml(params: {
     : "";
 
   const vat = isSupplier ? 0 : vatAmount;
-  // Số cột trước [Số lượng]: [Lệnh cắt (nếu isMultiLc)] + [Mẫu vật tư] + [Màu / Quy cách] => 3 hoặc 2
   const colSpanBeforeQty = isMultiLc ? 3 : 2;
+  const logoSrc = absolutizePrintImage("/company/logo-polomimin.jpg", originUrl);
 
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(order.maPhieu)}</title><style>
-    body{font-family:Arial,sans-serif;color:#17202a;margin:24px;font-size:12.5px}
-    header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:3px solid #059669;padding-bottom:12px}
-    h1{font-size:20px;margin:3px 0 4px;color:#047857}
-    .muted{color:#64748b;font-size:11.5px}
-    .item-name{font-size:11.5px;color:#334155}
+  const paperStyles: Record<PrintPaperSize, {
+    pageRule: string;
+    bodySize: string;
+    h1Size: string;
+    gap: string;
+    pad: string;
+    galCols: number;
+    imgH: string;
+    sigTop: string;
+    sigMinH: string;
+  }> = {
+    A4: {
+      pageRule: "@page{size:A4 portrait;margin:8mm 9mm;}",
+      bodySize: "12px",
+      h1Size: "18px",
+      gap: "10px",
+      pad: "9px 11px",
+      galCols: Math.min(4, Math.max(2, gallery.length)),
+      imgH: "96px",
+      sigTop: "14px",
+      sigMinH: "56px",
+    },
+    A5: {
+      pageRule: "@page{size:A5 portrait;margin:5.5mm 6mm;}",
+      bodySize: "9px",
+      h1Size: "13.5px",
+      gap: "5px",
+      pad: "5px 7px",
+      galCols: Math.min(4, Math.max(2, gallery.length)),
+      imgH: "48px",
+      sigTop: "6px",
+      sigMinH: "36px",
+    },
+    A6: {
+      pageRule: "@page{size:A6 portrait;margin:4mm 4.5mm;}",
+      bodySize: "7.8px",
+      h1Size: "11px",
+      gap: "4px",
+      pad: "4px 5px",
+      galCols: Math.min(4, Math.max(2, gallery.length)),
+      imgH: "34px",
+      sigTop: "5px",
+      sigMinH: "24px",
+    },
+  };
+  const ps = paperStyles[paperSize];
+  const receiverTitle = isSupplier
+    ? isInternal
+      ? "ĐƠN VỊ NHẬN HÀNG (NỘI BỘ MIMIN)"
+      : "ĐƠN VỊ NHẬN HÀNG (ĐƠN KHÁCH)"
+    : "KHÁCH HÀNG / XƯỞNG MAY";
+  const receiverOrg = isSupplier
+    ? isInternal
+      ? "CÔNG TY TNHH DỆT MAY GIÀU SANG · POLOMIMIN®"
+      : customer?.ten || order.maKhachHang || "MIMIN"
+    : customer?.ten || order.maKhachHang || "Khách hàng";
+  const receiverAddress =
+    order.diaChiGiao ||
+    (isInternal
+      ? "Kho phụ liệu MIMIN · 13/4E2, Ấp 3, Đ. Xuân Thới Sơn 19, Xã Xuân Thới Sơn, TP. HCM"
+      : customer?.diaChi || "Theo thỏa thuận");
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(order.maPhieu)} · ${paperSize}</title><style>
+    ${ps.pageRule}
+    *{box-sizing:border-box}
+    body{font-family:Arial,Helvetica,sans-serif;color:#0f172a;margin:0;padding:0;font-size:${ps.bodySize};line-height:1.36;background:#fff}
+    .print-sheet{width:100%;display:flex;flex-direction:column;gap:${ps.gap}}
+    .print-main{display:flex;flex-direction:column;gap:${ps.gap}}
+    header{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:2.5px solid #0F3D4C;padding-bottom:${paperSize === "A6" ? "5px" : "8px"}}
+    .brand-left{display:flex;align-items:center;gap:8px;min-width:0}
+    .brand-logo{width:${paperSize === "A6" ? "26px" : paperSize === "A5" ? "34px" : "42px"};height:${paperSize === "A6" ? "26px" : paperSize === "A5" ? "34px" : "42px"};object-fit:contain;border-radius:6px;border:1px solid #cbd5e1;flex-shrink:0}
+    h1{font-size:${ps.h1Size};margin:1px 0 2px;color:#0F3D4C;letter-spacing:-0.2px}
+    .muted{color:#475569;font-size:${paperSize === "A6" ? "7.2px" : paperSize === "A5" ? "8.5px" : "10px"}}
+    .item-name{font-size:${paperSize === "A6" ? "7.4px" : paperSize === "A5" ? "8.8px" : "10.5px"};color:#334155}
     .nowrap{white-space:nowrap}
-    .meta-right{text-align:right;white-space:nowrap;flex-shrink:0;font-size:12px;line-height:1.55}
-    .info-grid{display:grid;grid-template-columns:${hasLc ? "1fr 1fr" : "1fr"};gap:12px;margin-top:12px}
-    .box{border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-top:12px}
-    .info-grid .box{margin-top:0}
+    .meta-right{text-align:right;white-space:nowrap;flex-shrink:0;line-height:1.45;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;padding:${paperSize === "A6" ? "3px 5px" : "5px 9px"}}
+    .info-grid{display:grid;grid-template-columns:1fr 1fr;gap:${ps.gap}}
+    .box{border:1px solid #cbd5e1;border-radius:8px;padding:${ps.pad};background:#fff}
+    .box-head{font-weight:800;font-size:${paperSize === "A6" ? "7.5px" : paperSize === "A5" ? "9px" : "10.5px"};color:#0F3D4C;text-transform:uppercase;border-bottom:1px solid #e2e8f0;padding-bottom:3px;margin-bottom:4px;display:flex;justify-content:space-between;gap:6px}
+    .kv{display:grid;grid-template-columns:${paperSize === "A6" ? "46px 1fr" : "76px 1fr"};gap:2px 6px;align-items:baseline}
+    .kv-lbl{color:#64748b}
     .lc-box{background:#f0fdfa;border-color:#99f6e4}
     .defect-box{background:#fff7ed;border-color:#fdba74}
-    .lc-compact-list{margin-top:6px;display:flex;flex-direction:column;gap:4px;font-size:11.5px}
-    .lc-line{line-height:1.4}
-    .lc-pill{display:inline-block;background:#ccfbf1;color:#115e59;border:1px solid #5eead4;border-radius:5px;padding:1px 6px;font-family:monospace;font-size:11px;font-weight:bold;white-space:nowrap}
-    .color-row{display:flex;align-items:center;gap:6px;margin-bottom:2px}
-    .swatch-dot{display:inline-block;width:13px;height:13px;border-radius:999px;vertical-align:middle;flex-shrink:0;border:1px solid rgba(15,23,42,0.18)}
-    .swatch-pair{display:inline-flex;align-items:center;justify-content:center;width:18px;height:13px;border-radius:4px;border:1px solid rgba(15,23,42,0.22);overflow:hidden;flex-shrink:0}
-    .swatch-stripe{display:block;width:100%;height:4px}
-    table{width:100%;border-collapse:collapse;margin-top:14px}
-    th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top}
-    th{background:#ecfdf5;font-size:11.5px}
-    tfoot td{background:#f8fafc;font-weight:bold}
+    .lc-compact-list{margin-top:4px;display:flex;flex-direction:column;gap:3px}
+    .lc-line{line-height:1.35}
+    .lc-pill{display:inline-block;background:#ccfbf1;color:#0F3D4C;border:1px solid #5eead4;border-radius:4px;padding:1px 5px;font-family:monospace;font-size:${paperSize === "A6" ? "7.2px" : "9.5px"};font-weight:bold;white-space:nowrap}
+    .color-row{display:flex;align-items:center;gap:5px;margin-bottom:1px}
+    .swatch-dot{display:inline-block;width:${paperSize === "A6" ? "9px" : "11px"};height:${paperSize === "A6" ? "9px" : "11px"};border-radius:999px;vertical-align:middle;flex-shrink:0;border:1px solid rgba(15,23,42,0.18)}
+    .swatch-pair{display:inline-flex;align-items:center;justify-content:center;width:${paperSize === "A6" ? "13px" : "16px"};height:${paperSize === "A6" ? "9px" : "11px"};border-radius:3px;border:1px solid rgba(15,23,42,0.22);overflow:hidden;flex-shrink:0}
+    .swatch-stripe{display:block;width:100%;height:3px}
+    table{width:100%;border-collapse:collapse}
+    th,td{border:1px solid #cbd5e1;padding:${paperSize === "A6" ? "3px 4px" : paperSize === "A5" ? "4.5px 6px" : "6px 8px"};text-align:left;vertical-align:top}
+    th{background:#0F3D4C;color:#fff;font-size:${paperSize === "A6" ? "7.5px" : paperSize === "A5" ? "9px" : "10.5px"}}
+    tfoot td{background:#f1f5f9;font-weight:bold}
     .right{text-align:right}
-    .total{font-size:16px;font-weight:bold;color:#047857;margin-top:3px}
-    .bottom-grid{display:grid;grid-template-columns:${imageUrl ? "auto 1fr" : "1fr"};gap:12px;align-items:stretch;margin-top:12px}
-    .bottom-grid .box{margin-top:0}
-    .photo{max-width:150px;max-height:110px;border-radius:6px;margin-top:6px;object-fit:cover;border:1px solid #e2e8f0}
-    .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:28px;gap:60px}
+    .total{font-size:${paperSize === "A6" ? "10px" : paperSize === "A5" ? "12.5px" : "15px"};font-weight:900;color:#047857;margin-top:2px}
+    .gal-section{border:1px solid #cbd5e1;border-radius:8px;padding:${ps.pad};background:#f8fafc}
+    .gal-grid{display:grid;grid-template-columns:repeat(${ps.galCols},minmax(0,1fr));gap:${paperSize === "A6" ? "4px" : "7px"};margin-top:5px}
+    .gal-card{border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:${paperSize === "A6" ? "3px" : "5px"};display:flex;flex-direction:column;gap:4px}
+    .gal-dual{display:grid;grid-template-columns:1fr 1fr;gap:3px}
+    .gal-img-box{position:relative;border-radius:4px;overflow:hidden;border:1px solid #e2e8f0;background:#f1f5f9;height:${ps.imgH}}
+    .gal-img-box img{width:100%;height:100%;object-fit:cover;display:block}
+    .gal-img-box span{position:absolute;bottom:2px;left:2px;background:rgba(15,23,42,0.75);color:#fff;font-size:${paperSize === "A6" ? "6px" : "7.5px"};font-weight:700;padding:1px 3px;border-radius:3px}
+    .gal-single{border-radius:4px;overflow:hidden;border:1px solid #e2e8f0;background:#f1f5f9;height:${ps.imgH}}
+    .gal-single img{width:100%;height:100%;object-fit:cover;display:block}
+    .gal-empty{height:${ps.imgH};border-radius:4px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:9px;text-align:center;padding:4px}
+    .gal-meta{display:flex;flex-direction:column;gap:1px}
+    .gal-color{display:flex;align-items:center;gap:4px;font-weight:800;font-size:${paperSize === "A6" ? "7px" : paperSize === "A5" ? "8.2px" : "9.5px"};color:#0f172a}
+    .gal-sub{font-size:${paperSize === "A6" ? "6.5px" : "8.5px"};color:#475569}
+    .summary-note-row{display:grid;grid-template-columns:1.25fr 1fr;gap:${ps.gap};align-items:stretch}
     .note{white-space:pre-wrap}
-    @media print{button{display:none}body{margin:10mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+    .print-footer{padding-top:${ps.sigTop};border-top:1px dashed #cbd5e1}
+    .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;gap:24px}
+    .sig-box{display:flex;flex-direction:column;justify-content:space-between;min-height:${ps.sigMinH}}
+    .footer-meta{margin-top:6px;text-align:center;font-size:${paperSize === "A6" ? "6.5px" : "8.5px"};color:#64748b}
+    @media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
-    <header>
-      <div>
-        <div class="muted">MIMIN ERP · QUẢN LÝ SẢN XUẤT</div>
-        <h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP &amp; SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1>
-        <div class="muted">Mã phiếu: <b>${escapeHtml(order.maPhieu)}</b></div>
+  <div class="print-sheet">
+    <div class="print-main">
+      <header>
+        <div class="brand-left">
+          ${logoSrc ? `<img class="brand-logo" src="${escapeHtml(logoSrc)}" alt="POLOMIMIN">` : ""}
+          <div>
+            <div class="muted"><b>CÔNG TY TNHH DỆT MAY GIÀU SANG</b> · POLOMIMIN® · MST: 0318507560</div>
+            <h1>${isSupplier ? "LỆNH ĐẶT NHÀ CUNG CẤP &amp; SẢN XUẤT VẬT TƯ" : "PHIẾU XÁC NHẬN ĐẶT HÀNG"}</h1>
+            <div class="muted">Mã phiếu: <b style="color:#0F3D4C;font-family:monospace">${escapeHtml(order.maPhieu)}</b> · Khổ in chuẩn <b>${paperSize}</b></div>
+          </div>
+        </div>
+        <div class="meta-right">
+          <div>Ngày đặt: <b>${escapeHtml(order.ngayDat || "---")}</b></div>
+          <div>Hạn giao: <b style="color:#047857">${escapeHtml(order.ngayGiao || "---")}</b></div>
+          <div class="muted">Tổng: <b>${totalQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}</b></div>
+        </div>
+      </header>
+
+      <div class="info-grid">
+        <div class="box">
+          <div class="box-head">
+            <span>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "ĐƠN VỊ CUNG CẤP"}</span>
+            <span class="lc-pill">${escapeHtml(order.maNcc)}</span>
+          </div>
+          <div class="kv">
+            <span class="kv-lbl">Tên NCC:</span><b>${escapeHtml(supplier?.ten_ncc || order.maNcc)}</b>
+            <span class="kv-lbl">SĐT / LH:</span><span><b>${escapeHtml(supplier?.sdt || "Chưa có")}</b>${supplier?.nguoi_lh ? ` (${escapeHtml(supplier.nguoi_lh)})` : ""}</span>
+            <span class="kv-lbl">Địa chỉ:</span><span>${escapeHtml(supplier?.dia_chi || "Theo thỏa thuận")}</span>
+          </div>
+        </div>
+
+        <div class="box">
+          <div class="box-head">
+            <span>${receiverTitle}</span>
+            <span class="lc-pill">${isInternal ? "MIMIN" : escapeHtml(order.maKhachHang || "KH")}</span>
+          </div>
+          <div class="kv">
+            <span class="kv-lbl">Đơn vị:</span><b>${escapeHtml(receiverOrg)}</b>
+            <span class="kv-lbl">Hotline nhận:</span><span><b>0774 480 916</b>${order.nguoiTao ? ` · Tạo: ${escapeHtml(order.nguoiTao)}` : ""}</span>
+            <span class="kv-lbl">Nơi giao:</span><span>${escapeHtml(receiverAddress)}</span>
+          </div>
+        </div>
       </div>
-      <div class="meta-right">
-        <div><b>Ngày đặt: ${escapeHtml(order.ngayDat || "---")}</b></div>
-        <div>Hạn giao: <b>${escapeHtml(order.ngayGiao || "---")}</b></div>
-      </div>
-    </header>
-    <div class="info-grid">
-      <div class="box">
-        <b>${isSupplier ? "NHÀ CUNG CẤP / XƯỞNG DỆT" : "KHÁCH HÀNG / XƯỞNG MAY"}</b>
-        <div style="margin-top:4px"><b>${escapeHtml(isSupplier ? supplier?.ten_ncc || order.maNcc : customer?.ten || order.maKhachHang)}</b></div>
-        <div class="muted">SĐT: ${escapeHtml(isSupplier ? supplier?.sdt || "Chưa có" : customer?.sdt || "Chưa có")}</div>
-        <div class="muted">Địa chỉ: ${escapeHtml(isSupplier ? supplier?.dia_chi || "Theo thỏa thuận" : customer?.diaChi || order.diaChiGiao || "")}</div>
-        ${isSupplier ? `<div class="muted">Nơi giao hàng: ${escapeHtml(order.diaChiGiao || "Kho phụ liệu MIMIN")}</div>` : ""}
-      </div>
+
       ${lcInfoBoxHtml}
-    </div>
-    <table>
-      <thead>
-        <tr>
-          ${isMultiLc ? "<th>Lệnh cắt</th>" : ""}
-          <th>Mẫu vật tư</th>
-          <th>Màu sắc / Quy cách</th>
-          <th class="right">Số lượng</th>
-          <th class="right">Đơn giá</th>
-          <th class="right">Thành tiền</th>
-        </tr>
-      </thead>
-      <tbody>${itemRows}</tbody>
-      <tfoot>
-        <tr>
-          <td colspan="${colSpanBeforeQty}">Tổng cộng (${items.length} dòng vật tư)</td>
-          <td class="right nowrap">${totalQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}</td>
-          <td class="right"></td>
-          <td class="right nowrap">${formatVND(subtotal)}</td>
-        </tr>
-      </tfoot>
-    </table>
-    <div class="bottom-grid">
-      ${imageUrl ? `<div class="box"><b>Hình mẫu vật tư</b><br><img class="photo" src="${escapeHtml(imageUrl)}" alt="Hình mẫu"></div>` : ""}
-      <div style="display:flex;flex-direction:column;gap:10px;justify-content:space-between">
-        <div class="box right">
+
+      <table>
+        <thead>
+          <tr>
+            ${isMultiLc ? "<th>Lệnh cắt</th>" : ""}
+            <th>Mẫu vật tư</th>
+            <th>Màu sắc / Quy cách</th>
+            <th class="right">Số lượng</th>
+            <th class="right">Đơn giá</th>
+            <th class="right">Thành tiền</th>
+          </tr>
+        </thead>
+        <tbody>${itemRows}</tbody>
+        <tfoot>
+          <tr>
+            <td colspan="${colSpanBeforeQty}">Tổng cộng (${items.length} dòng vật tư)</td>
+            <td class="right nowrap">${totalQty.toLocaleString("vi-VN")} ${escapeHtml(totalUnitLabel)}</td>
+            <td class="right"></td>
+            <td class="right nowrap">${formatVND(subtotal)}</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      ${
+        gallery.length > 0
+          ? `<div class="gal-section">
+              <div class="box-head" style="margin-bottom:2px">
+                <span>HÌNH ẢNH MÀU ÁO &amp; MẪU BO CỔ ĐỐI CHIẾU (${gallery.length} màu)</span>
+                <span class="muted">Đúng màu từng dòng lệnh cắt</span>
+              </div>
+              <div class="gal-grid">${galleryCardsHtml}</div>
+            </div>`
+          : ""
+      }
+
+      <div class="summary-note-row">
+        <div class="box note"><b>Ghi chú sản xuất &amp; giao hàng:</b><br>${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
+        <div class="box right" style="display:flex;flex-direction:column;justify-content:center">
           <div>Tạm tính: <b>${formatVND(subtotal)}</b></div>
           ${
             !isSupplier
@@ -966,15 +1419,43 @@ export function buildPhieuDatPrintHtml(params: {
               : `<div class="total">Tổng giá trị đặt hàng: ${formatVND(subtotal)}</div>`
           }
         </div>
-        <div class="box note"><b>Ghi chú:</b> ${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
       </div>
+
+      ${defectBoxHtml}
     </div>
-    ${defectBoxHtml}
-    <div class="signatures">
-      <div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
-      <div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
+
+    <div class="print-footer">
+      <div class="signatures">
+        <div class="sig-box">
+          <div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><div class="muted">Ký, ghi rõ họ tên</div></div>
+          <div class="muted">................................................</div>
+        </div>
+        <div class="sig-box">
+          <div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><div class="muted">Ký xác nhận tiến độ &amp; đơn giá</div></div>
+          <div class="muted">................................................</div>
+        </div>
+      </div>
+      <div class="footer-meta">Hệ thống MIMIN ERP · CÔNG TY TNHH DỆT MAY GIÀU SANG · Hotline: 0774 480 916 · Khổ giấy ${paperSize}</div>
     </div>
-    <script>window.onload=()=>window.print()</script>
+  </div>
+  <script>
+    (function(){
+      function runPrint(){ setTimeout(function(){ window.focus(); window.print(); }, 180); }
+      window.addEventListener("load", function(){
+        var imgs = Array.prototype.slice.call(document.images || []);
+        if (!imgs.length) return runPrint();
+        var pending = imgs.length;
+        var done = false;
+        function tick(){ if(--pending <= 0 && !done){ done = true; runPrint(); } }
+        imgs.forEach(function(img){
+          if (img.complete) return tick();
+          img.addEventListener("load", tick, { once: true });
+          img.addEventListener("error", tick, { once: true });
+        });
+        setTimeout(function(){ if(!done){ done = true; runPrint(); } }, 1800);
+      });
+    })();
+  </script>
   </body></html>`;
 }
 
@@ -982,13 +1463,14 @@ export function buildPhieuDatPrintHtml(params: {
 export function triggerPrintPhieuDatOrder(params: {
   order: PhieuDatNccPhuLieu;
   target: "ncc" | "customer";
-  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null } | null;
+  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null; nguoi_lh?: string | null; mst?: string | null } | null;
   customer?: { ten?: string | null; sdt?: string | null; diaChi?: string | null } | null;
   lenhCatList?: ReadonlyArray<LenhCatLookupLite>;
   visualLookup?: Map<string, AccessoryVisualEntry>;
+  paperSize?: PrintPaperSize;
 }): boolean {
   if (typeof document === "undefined") return false;
-  const { order, target, supplier, customer, lenhCatList, visualLookup } = params;
+  const { order, target, supplier, customer, lenhCatList, visualLookup, paperSize = "A4" } = params;
   const items = getNormalizedOrderItems(order);
   const isSupplier = target === "ncc";
   const subtotal = items.reduce(
@@ -1001,6 +1483,7 @@ export function triggerPrintPhieuDatOrder(params: {
   const resolvedLookup = visualLookup || readLiveAccessoryVisualLookup();
   const firstVis = firstItem ? resolveOrderItemAccessoryVisual(firstItem, resolvedLookup) : null;
   const imageUrl = order.hinhAnh?.[0]?.dataUrl || firstVis?.hinhAnh || firstItem?.hinhAnh || "";
+  const originUrl = typeof window !== "undefined" ? window.location.origin : "";
 
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
@@ -1027,6 +1510,9 @@ export function triggerPrintPhieuDatOrder(params: {
       vatAmount,
       imageUrl,
       lenhCatList,
+      visualLookup: resolvedLookup,
+      paperSize,
+      originUrl,
     })
   );
   popup.document.close();

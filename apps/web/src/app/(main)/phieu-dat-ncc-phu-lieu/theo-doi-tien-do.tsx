@@ -46,10 +46,10 @@ import {
   normalizeTextVi,
   readLiveAccessoryVisualLookup,
   resolveOrderItemAccessoryVisual,
-  triggerPrintPhieuDatOrder,
 } from "./phieu-dat-ncc-utils";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
+import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 
 const STATUS_FLOW: TrangThaiPhieuDatNcc[] = [
   "Nháp",
@@ -123,6 +123,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
   const [sortBy, setSortBy] = useState<ProgressSort>("urgency");
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [importingId, setImportingId] = useState<string | null>(null);
+  const [printPreviewOrder, setPrintPreviewOrder] = useState<PhieuDatNccPhuLieu | null>(null);
 
   const todayStr = getTodayIsoDate();
   const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [orders]);
@@ -574,19 +575,9 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        const ok = triggerPrintPhieuDatOrder({
-                          order,
-                          target: "ncc",
-                          supplier: entry.ncc,
-                          customer: entry.kh,
-                          lenhCatList: dsLenhCat,
-                          visualLookup,
-                        });
-                        if (!ok) toast.error("Không khởi tạo được vùng in");
-                      }}
+                      onClick={() => setPrintPreviewOrder(order)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold transition cursor-pointer"
-                      title="In phiếu lệnh đặt NCC"
+                      title="In phiếu lệnh đặt NCC (chọn khổ A4 / A5 / A6)"
                     >
                       <Printer className="h-3.5 w-3.5" /> In phiếu
                     </button>
@@ -747,6 +738,25 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
           })}
         </div>
       )}
+
+      <PhieuDatPrintPreviewModal
+        open={Boolean(printPreviewOrder)}
+        onClose={() => setPrintPreviewOrder(null)}
+        order={printPreviewOrder}
+        target="ncc"
+        supplier={
+          printPreviewOrder
+            ? nccList.find((n) => n.ma_ncc === printPreviewOrder.maNcc || n.id === printPreviewOrder.maNcc)
+            : null
+        }
+        customer={
+          printPreviewOrder
+            ? khachHangList.find((k) => k.maKH === printPreviewOrder.maKhachHang || k.id === printPreviewOrder.maKhachHang)
+            : null
+        }
+        lenhCatList={dsLenhCat}
+        visualLookup={visualLookup}
+      />
     </div>
   );
 }
