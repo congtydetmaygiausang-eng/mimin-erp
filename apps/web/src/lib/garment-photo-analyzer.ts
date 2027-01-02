@@ -354,9 +354,27 @@ function stripeContrastScore(px: RgbColor, base: RgbColor): number {
   return Math.max(d, lumDiff * 1.18);
 }
 
+function isWarmSkinPixel(px: RgbColor, referenceBody: RgbColor): boolean {
+  // Nếu chính thân áo là màu kem/bò/nâu nhạt thì không loại nhầm vùng trùng màu thân
+  if (colorDist(px, referenceBody) <= 34) return false;
+  const max = Math.max(px.r, px.g, px.b);
+  const min = Math.min(px.r, px.g, px.b);
+  const sat = max === 0 ? 0 : (max - min) / max;
+  return (
+    px.r >= 135 &&
+    px.r > px.g + 12 &&
+    px.g > px.b + 8 &&
+    sat >= 0.14 &&
+    sat <= 0.52
+  );
+}
+
 /**
- * Quét chi tiết 2 cánh bo cổ áo polo (trái & phải, né nhãn mác giữa cổ) kết hợp đối chiếu viền bo tay
- * để nhận diện chính xác: Màu nền bo cổ, Có sọc hay không, Số sọc (1/2/3 sọc) & Màu sọc trên bo cổ.
+ * Quét chi tiết 2 cánh bo cổ áo polo (trái & phải, né nhãn mác giữa cổ & da mặt/tóc/chữ tiêu đề trên ảnh)
+ * kết hợp viền bo tay theo quy tắc chuẩn:
+ * - Màu chiếm diện tích nhiều nhất trên bo cổ = Màu nền bo (`mauNen`), KHÔNG tính là sọc.
+ * - Màu sọc còn lại tương phản rõ rệt = Màu sọc (`mauSoc`).
+ * - Đếm đúng số đường sọc liên tiếp của `mauSoc` trên bo cổ (1 sọc / 2 sọc / 3 sọc).
  */
 export function detectCollarStripeFromRegions(params: {
   pixels: Uint8ClampedArray;
@@ -370,6 +388,11 @@ export function detectCollarStripeFromRegions(params: {
   primaryBodyRgb: RgbColor;
   khoVai: KhoVai[];
   customHexOverrides?: Record<string, string>;
+  /** Optional % chiều cao ảnh (0..100) do AI Vision định vị chân cổ / nách / gấu */
+  collarYStartImgPct?: number;
+  collarYEndImgPct?: number;
+  cuffYStartImgPct?: number;
+  cuffYEndImgPct?: number;
 }): DetectedCollarStripeResult | undefined {
   const {
     pixels,
@@ -383,6 +406,10 @@ export function detectCollarStripeFromRegions(params: {
     primaryBodyRgb,
     khoVai,
     customHexOverrides,
+    collarYStartImgPct,
+    collarYEndImgPct,
+    cuffYStartImgPct,
+    cuffYEndImgPct,
   } = params;
 
   const fgW = Math.max(1, maxX - minX);
@@ -392,45 +419,133 @@ export function detectCollarStripeFromRegions(params: {
     return { r: pixels[idx], g: pixels[idx + 1], b: pixels[idx + 2] };
   };
 
-  // Cho phép giữ lại các vạch sọc sáng màu (trắng/kem) nằm xen giữa vải áo/cổ dù trùng màu nền studio
+  // Cho phép giữ lại các vạch sọc sáng màu (trắng/kem) nằm xen KẸP CHẶT giữa 2 mép vải cùng màu trên cổ
   const isClothPixel = (x: number, y: number): boolean => {
     if (fgMask[y * width + x]) return true;
     if (pixels[(y * width + x) * 4 + 3] < 120) return false;
-    let hasAbove = false;
-    for (let dy = 1; dy <= 8 && y - dy >= minY; dy++) {
+    let abovePx: RgbColor | null = null;
+    for (let dy = 1; dy <= 4 && y - dy >= minY; dy++) {
       if (fgMask[(y - dy) * width + x]) {
-        hasAbove = true;
+        abovePx = getPx(x, y - dy);
         break;
       }
     }
-    if (!hasAbove) return false;
-    for (let dy = 1; dy <= 8 && y + dy <= maxY; dy++) {
-      if (fgMask[(y + dy) * width + x]) return true;
+    if (!abovePx) return false;
+    for (let dy = 1; dy <= 4 && y + dy <= maxY; dy++) {
+      if (fgMask[(y + dy) * width + x]) {
+        const belowPx = getPx(x, y + dy);
+        if (colorDist(abovePx, belowPx) <= 45) return true;
+      }
     }
     return false;
   };
 
-  const sampleBox = (x1Pct: number, x2Pct: number, y1Pct: number, y2Pct: number) => {
+  // Tự định vị mép trên thật của thân áo:
+  // Nếu có vùng da mặt/cổ người mẫu ở nửa trên (ảnh người mặc), tìm đáy cuối của vùng da (`lastSkinY`)
+  // để tránh nhầm tóc đen hoặc chữ tiêu đề top banner thành cổ áo; sau đó tìm mép trên thân áo thật từ đáy cổ xuống.
+  let detectedShirtTopY = minY;
+  let foundModelSkinBlock = false;
+  if (typeof collarYStartImgPct !== "number") {
+    const chestX1 = Math.max(0, Math.floor(minX + fgW * 0.36));
+    const chestX2 = Math.min(width - 1, Math.floor(minX + fgW * 0.64));
+    const shoulderX1 = Math.max(0, Math.floor(minX + fgW * 0.28));
+    const shoulderX2 = Math.min(width - 1, Math.floor(minX + fgW * 0.72));
+    const skinScanEnd = Math.min(maxY, Math.floor(minY + fgH * 0.45));
+    let lastSkinY = -1;
+    let skinRowCount = 0;
+
+    for (let y = minY; y <= skinScanEnd; y++) {
+      let skinHits = 0;
+      let total = 0;
+      for (let x = chestX1; x <= chestX2; x += 2) {
+        total += 1;
+        if (fgMask[y * width + x] && isWarmSkinPixel(getPx(x, y), primaryBodyRgb)) {
+          skinHits += 1;
+        }
+      }
+      if (total > 0 && skinHits / total >= 0.25) {
+        skinRowCount += 1;
+        lastSkinY = y;
+      }
+    }
+
+    foundModelSkinBlock = skinRowCount >= 3 && lastSkinY > minY;
+    const searchYStart = foundModelSkinBlock
+      ? Math.min(maxY, lastSkinY + 1)
+      : Math.max(minY, Math.floor(height * 0.04));
+    const searchYEnd = Math.min(maxY, Math.floor(minY + fgH * 0.60));
+
+    for (let y = searchYStart; y <= searchYEnd; y++) {
+      let bodyHits = 0;
+      let totalSample = 0;
+      for (let x = shoulderX1; x <= shoulderX2; x += 2) {
+        totalSample += 1;
+        if (fgMask[y * width + x] && colorDist(getPx(x, y), primaryBodyRgb) <= 44) {
+          bodyHits += 1;
+        }
+      }
+      if (totalSample > 0 && bodyHits / totalSample >= 0.45) {
+        detectedShirtTopY = y;
+        break;
+      }
+    }
+  }
+
+  const useExplicitLandmark =
+    typeof collarYStartImgPct === "number" && typeof collarYEndImgPct === "number";
+  const hasModelHeadAboveShirt =
+    !useExplicitLandmark &&
+    (foundModelSkinBlock || detectedShirtTopY > minY + Math.floor(fgH * 0.14));
+
+  const collarY1 = useExplicitLandmark
+    ? Math.max(0, Math.floor((height * collarYStartImgPct!) / 100))
+    : hasModelHeadAboveShirt
+      ? Math.max(minY, detectedShirtTopY - 1)
+      : Math.max(minY, minY + Math.floor(fgH * 0.03));
+  const collarY2 = useExplicitLandmark
+    ? Math.min(height - 1, Math.floor((height * collarYEndImgPct!) / 100))
+    : hasModelHeadAboveShirt
+      ? Math.min(maxY, detectedShirtTopY + Math.floor(fgH * 0.14))
+      : Math.min(maxY, minY + Math.floor(fgH * 0.21));
+
+  const cuffY1 =
+    typeof cuffYStartImgPct === "number"
+      ? Math.max(0, Math.floor((height * cuffYStartImgPct) / 100))
+      : hasModelHeadAboveShirt
+        ? Math.max(minY, collarY2 + Math.floor(fgH * 0.04))
+        : Math.max(minY, minY + Math.floor(fgH * 0.36));
+  const cuffY2 =
+    typeof cuffYEndImgPct === "number"
+      ? Math.min(height - 1, Math.floor((height * cuffYEndImgPct) / 100))
+      : hasModelHeadAboveShirt
+        ? Math.min(maxY, cuffY1 + Math.floor(fgH * 0.24))
+        : Math.min(maxY, minY + Math.floor(fgH * 0.57));
+
+  const sampleAbsoluteBox = (x1Pct: number, x2Pct: number, absY1: number, absY2: number) => {
     const x1 = Math.max(0, Math.floor(minX + fgW * x1Pct));
     const x2 = Math.min(width - 1, Math.floor(minX + fgW * x2Pct));
-    const y1 = Math.max(0, Math.floor(minY + fgH * y1Pct));
-    const y2 = Math.min(height - 1, Math.floor(minY + fgH * y2Pct));
+    const y1 = Math.max(0, Math.min(height - 1, absY1));
+    const y2 = Math.max(y1, Math.min(height - 1, absY2));
     const pts: RgbColor[] = [];
     for (let y = y1; y <= y2; y++) {
       for (let x = x1; x <= x2; x++) {
-        if (isClothPixel(x, y)) pts.push(getPx(x, y));
+        if (!isClothPixel(x, y)) continue;
+        const px = getPx(x, y);
+        if (isWarmSkinPixel(px, primaryBodyRgb)) continue;
+        pts.push(px);
       }
     }
     return { pts, x1, x2, y1, y2 };
   };
 
-  // Tách 2 cánh cổ (tránh khe nhãn mác trung tâm x=0.47..0.53) + 2 viền bo tay
-  const leftWing = sampleBox(0.35, 0.46, 0.03, 0.21);
-  const rightWing = sampleBox(0.54, 0.65, 0.03, 0.21);
+  // Tách 2 cánh cổ trái/phải (né khe nhãn/da cổ ở giữa x=0.47..0.53)
+  const leftWing = sampleAbsoluteBox(0.35, 0.46, collarY1, collarY2);
+  const rightWing = sampleAbsoluteBox(0.54, 0.65, collarY1, collarY2);
   const collarAllPts = [...leftWing.pts, ...rightWing.pts];
   if (collarAllPts.length < 18) return undefined;
 
-  const collarBuckets = quantizeBuckets(collarAllPts, 28, 6);
+  // Quy tắc 1: Màu nhiều nhất trên bo cổ là Màu nền (`mauNen`), KHÔNG tính là sọc
+  const collarBuckets = quantizeBuckets(collarAllPts, 30, 6);
   const collarBaseRgb = collarBuckets[0]?.center || primaryBodyRgb;
   const mauNen = resolveStandardMiminColorName(
     collarBaseRgb,
@@ -440,8 +555,9 @@ export function detectCollarStripeFromRegions(params: {
   );
   const mauNenHex = rgbToHex(collarBaseRgb);
 
+  // Quy tắc 2: Loại bỏ màu nền bo -> màu tương phản chiếm ưu thế còn lại trên bo cổ là Màu sọc (`mauSoc`)
   const isStripeCandidate = (px: RgbColor): boolean =>
-    stripeContrastScore(px, collarBaseRgb) >= 38;
+    stripeContrastScore(px, collarBaseRgb) >= 40;
 
   const leftContrast = leftWing.pts.filter(isStripeCandidate);
   const rightContrast = rightWing.pts.filter(isStripeCandidate);
@@ -460,7 +576,7 @@ export function detectCollarStripeFromRegions(params: {
     };
   }
 
-  const stripeBuckets = quantizeBuckets(allContrast, 30, 4);
+  const stripeBuckets = quantizeBuckets(allContrast, 18, 6);
   const topStripe = stripeBuckets[0];
   if (!topStripe) {
     return {
@@ -482,16 +598,27 @@ export function detectCollarStripeFromRegions(params: {
     customHexOverrides
   );
 
-  // Yêu cầu tính nhất quán: cả 2 cánh cổ cùng có cụm màu sọc, HOẶC bo tay có cùng màu sọc
-  const nearStripe = (px: RgbColor) => colorDist(px, stripeRgb) <= 44;
+  // Nếu màu nền sau chuẩn hóa trùng khít với màu sọc -> không coi là sọc
+  if (!mauSoc || mauSoc.toLowerCase() === mauNen.toLowerCase()) {
+    return {
+      coSoc: false,
+      kieuBo: "Bo trơn",
+      mauNen,
+      mauNenHex,
+      soSoc: "",
+      mauSoc: "",
+      method: "local-vision",
+    };
+  }
+
+  const nearStripe = (px: RgbColor) =>
+    isStripeCandidate(px) && colorDist(px, stripeRgb) <= 44;
   const leftNearCount = leftContrast.filter(nearStripe).length;
   const rightNearCount = rightContrast.filter(nearStripe).length;
 
-  const leftCuff = sampleBox(0.06, 0.24, 0.36, 0.57);
-  const rightCuff = sampleBox(0.76, 0.94, 0.36, 0.57);
-  const cuffNearCount = [...leftCuff.pts, ...rightCuff.pts].filter(
-    (px) => isStripeCandidate(px) && nearStripe(px)
-  ).length;
+  const leftCuff = sampleAbsoluteBox(0.06, 0.26, cuffY1, cuffY2);
+  const rightCuff = sampleAbsoluteBox(0.74, 0.94, cuffY1, cuffY2);
+  const cuffNearCount = [...leftCuff.pts, ...rightCuff.pts].filter(nearStripe).length;
   const hasCuffStripe = cuffNearCount >= 3;
 
   if ((leftNearCount === 0 || rightNearCount === 0) && !hasCuffStripe) {
@@ -506,21 +633,8 @@ export function detectCollarStripeFromRegions(params: {
     };
   }
 
-  // Nếu màu nền sau chuẩn hóa trùng khít với màu sọc -> không coi là sọc
-  if (mauSoc.toLowerCase() === mauNen.toLowerCase()) {
-    return {
-      coSoc: false,
-      kieuBo: "Bo trơn",
-      mauNen,
-      mauNenHex,
-      soSoc: "",
-      mauSoc: "",
-      method: "local-vision",
-    };
-  }
-
-  // Đếm số vạch sọc (1 sọc / 2 sọc / 3 sọc) dọc theo cột quét 2 cánh cổ
-  const peakCounts: number[] = [];
+  // Quy tắc 3: Chỉ đếm số vạch sọc (`mauSoc`) tách rời nhau bởi màu nền (`mauNen`), lấy MODE qua các cột quét
+  const histogram: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 0 };
   for (const wing of [leftWing, rightWing]) {
     for (let x = wing.x1; x <= wing.x2; x++) {
       let inRun = false;
@@ -530,7 +644,12 @@ export function detectCollarStripeFromRegions(params: {
           inRun = false;
           continue;
         }
-        const hit = nearStripe(getPx(x, y)) && isStripeCandidate(getPx(x, y));
+        const px = getPx(x, y);
+        if (isWarmSkinPixel(px, primaryBodyRgb)) {
+          inRun = false;
+          continue;
+        }
+        const hit = nearStripe(px);
         if (hit && !inRun) {
           runs += 1;
           inRun = true;
@@ -538,17 +657,22 @@ export function detectCollarStripeFromRegions(params: {
           inRun = false;
         }
       }
-      if (runs > 0) peakCounts.push(runs);
+      if (runs === 1 || runs === 2 || runs === 3) {
+        histogram[runs] += 1;
+      }
     }
   }
-  const freq2OrMore = peakCounts.filter((n) => n === 2).length;
-  const freq3OrMore = peakCounts.filter((n) => n >= 3).length;
-  const soSoc =
-    freq3OrMore >= Math.max(2, Math.floor(peakCounts.length * 0.25))
-      ? "3 sọc"
-      : freq2OrMore >= Math.max(2, Math.floor(peakCounts.length * 0.25))
-        ? "2 sọc"
-        : "1 sọc";
+
+  let bestStripeCount: 1 | 2 | 3 = 1;
+  let bestFreq = histogram[1];
+  if (histogram[2] > bestFreq || (histogram[2] === bestFreq && histogram[2] > 0)) {
+    bestStripeCount = 2;
+    bestFreq = histogram[2];
+  }
+  if (histogram[3] > bestFreq && histogram[3] >= 3) {
+    bestStripeCount = 3;
+  }
+  const soSoc = bestStripeCount === 3 ? "3 sọc" : bestStripeCount === 2 ? "2 sọc" : "1 sọc";
 
   return {
     coSoc: true,
@@ -558,7 +682,7 @@ export function detectCollarStripeFromRegions(params: {
     soSoc,
     mauSoc,
     mauSocHex: rgbToHex(stripeRgb),
-    confidence: hasCuffStripe && leftNearCount > 0 && rightNearCount > 0 ? 0.92 : 0.78,
+    confidence: hasCuffStripe && leftNearCount > 0 && rightNearCount > 0 ? 0.92 : 0.8,
     method: "local-vision",
   };
 }
@@ -734,7 +858,7 @@ export function analyzeGarmentPixelGrid(
     maxX,
     minY,
     maxY,
-    primaryBodyRgb: primaryColor,
+    primaryBodyRgb: upperChest || primaryColor,
     khoVai,
   });
 
@@ -1570,7 +1694,32 @@ export async function analyzeGarmentPhotoFile(
 
     const resolvedCollarSpec: DetectedCollarStripeResult | undefined = (() => {
       const raw = data.collarSpec;
-      if (!raw) return localResult.collarSpec;
+      if (!raw) {
+        // Nếu Edge Function chưa trả về `collarSpec` nhưng đã định vị được `neckY` + màu thân áo AI,
+        // chạy lại bộ quét pixel bo cổ bám đúng tọa độ cổ áo thật (né text banner & đầu người mẫu)
+        if (imageData && mergedLandmarks && mergedLandmarks.neckY > 10) {
+          const aiBodyRgb = colors[0]?.rgb || { r: 40, g: 40, b: 40 };
+          const fgFull = new Uint8Array(width * height).fill(1);
+          const landmarkScan = detectCollarStripeFromRegions({
+            pixels: imageData.data,
+            width,
+            height,
+            fgMask: fgFull,
+            minX: Math.floor(width * 0.14),
+            maxX: Math.floor(width * 0.86),
+            minY: 0,
+            maxY: height - 1,
+            primaryBodyRgb: aiBodyRgb,
+            khoVai,
+            collarYStartImgPct: Math.max(0, mergedLandmarks.neckY - 6),
+            collarYEndImgPct: Math.min(60, mergedLandmarks.neckY + 12),
+            cuffYStartImgPct: mergedLandmarks.armpitY,
+            cuffYEndImgPct: mergedLandmarks.hemY,
+          });
+          if (landmarkScan) return landmarkScan;
+        }
+        return localResult.collarSpec;
+      }
       const cleanHex = (h?: string) =>
         h && /^#?[0-9a-fA-F]{6}$/.test(h)
           ? (h.startsWith("#") ? h.toUpperCase() : `#${h.toUpperCase()}`)

@@ -6,6 +6,7 @@ import {
   computeLenhCatFabricKg,
   extractYearMonthKey,
   formatMonthKeyLabel,
+  formatMonthRangeLabel,
   getLenhCatPieceMultiplier,
   getLenhCatStatusSelectClasses,
   isOrderMissingDiagram,
@@ -343,7 +344,7 @@ test("summarizeLenhCatStageTimeline xu ly dung nhieu khau cho nhan, 8 khau dang 
   assert.ok(doneTimeline.segments.every((s) => s.status === "hoan_thanh"));
 });
 
-test("resolveLenhCatBrand va resolveLenhCatMonthKey loc chinh xac ManPJ/Polomimin va uu tien ngay cat thuc te", () => {
+test("resolveLenhCatBrand va resolveLenhCatMonthKey loc theo thang tu ngay nhap lenh den cuoi thang", () => {
   assert.equal(resolveLenhCatBrand({ thuongHieu: "ManPJ" }), "ManPJ");
   assert.equal(resolveLenhCatBrand({ thuongHieu: "Man PJ" as any }), "ManPJ");
   assert.equal(resolveLenhCatBrand({ thuongHieu: "Polomimin" }), "Polomimin");
@@ -353,29 +354,40 @@ test("resolveLenhCatBrand va resolveLenhCatMonthKey loc chinh xac ManPJ/Polomimi
   assert.equal(extractYearMonthKey("31/12/2026"), "2026-12");
   assert.equal(extractYearMonthKey("2027-01-04T00:00:00+00:00"), "2027-01");
   assert.equal(formatMonthKeyLabel("2026-12"), "Tháng 12/2026");
+  assert.equal(formatMonthRangeLabel("2026-12"), "01/12 – 31/12/2026");
+  assert.equal(formatMonthRangeLabel("2026-11"), "01/11 – 30/11/2026");
+  assert.equal(formatMonthRangeLabel("2024-02"), "01/02 – 29/02/2024");
+  assert.equal(formatMonthRangeLabel("2026-02"), "01/02 – 28/02/2026");
 
-  // Ưu tiên ngày hoàn thành khâu Cắt (cắt ngày 31/12 dù hạn giao 01/01)
-  const cutInDecDueInJan = makeOrder({
-    ngayTao: "2026-12-25",
-    hanHoanThanh: "2027-01-01",
+  // Tạo lệnh ngày 01/12/2026 -> thuộc Tháng 12/2026 dù hạn giao sang Tháng 01/2027
+  const decStartOrder = makeOrder({
+    ngayTao: "2026-12-01",
+    hanHoanThanh: "2027-01-05",
+  });
+  assert.equal(resolveLenhCatMonthKey(decStartOrder), "2026-12");
+
+  // Tạo lệnh ngày 30/12/2026 (cuối tháng) -> vẫn thuộc Tháng 12/2026 dù hạn giao 13/01/2027 hay cắt xong 02/01/2027
+  const decEndOrderCutInJan = makeOrder({
+    ngayTao: "2026-12-30",
+    hanHoanThanh: "2027-01-13",
     phanCong: [
       makeStage({
         id: "cat",
         tenCongDoan: "Cắt",
         trangThaiCD: "hoan_thanh",
-        ngayHoanThanh: "2026-12-31",
+        ngayHoanThanh: "2027-01-02",
       }),
     ],
   });
-  assert.equal(resolveLenhCatMonthKey(cutInDecDueInJan), "2026-12");
+  assert.equal(resolveLenhCatMonthKey(decEndOrderCutInJan), "2026-12");
 
-  // Chưa cắt thực tế -> fallback sang hạn hoàn thành
-  const uncutJanOrder = makeOrder({
-    ngayTao: "2026-12-30",
-    hanHoanThanh: "2027-01-13",
-    phanCong: [makeStage({ id: "cat", tenCongDoan: "Cắt", trangThaiCD: "cho_giao" })],
+  // Sang ngày 01/01/2027 -> sang Tháng 01/2027
+  const janOrder = makeOrder({
+    ngayBatDau: "2027-01-01",
+    ngayTao: "2027-01-01",
+    hanHoanThanh: "2027-01-15",
   });
-  assert.equal(resolveLenhCatMonthKey(uncutJanOrder), "2027-01");
+  assert.equal(resolveLenhCatMonthKey(janOrder), "2027-01");
 });
 
 test("matchesLenhCatLoaiSPFilter va getLenhCatPieceMultiplier tach rieng Bo Tron/Bo Tru (x2) voi Ao Tru/Ao Tron/Quan (x1)", () => {

@@ -13,11 +13,10 @@
 // Giai doan 2 (sau): Auto tru kho + Phan cong/Cong no
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { useRouter } from "next/navigation";
 import {
   X, Plus, Trash2, AlertTriangle, Sparkles, Shirt, Package, Scissors,
   Calculator, TrendingUp, Save, Send, ChevronDown, ChevronUp, Info,
-  Wand2, CheckCircle2, UploadCloud, Download, Eye, Printer, Share2, ClipboardPaste, Loader2, ExternalLink,
+  Wand2, CheckCircle2, UploadCloud, Download, Eye, Printer, Share2, ClipboardPaste, Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { KHO_VAT_TU, formatVND, formatVNDShort, type KhoVai } from "@/lib/data/real-data";
@@ -45,10 +44,8 @@ import {
   type EdgeAnalysisPayload,
 } from "@/lib/garment-photo-analyzer";
 import {
-  BO_SOC_ORDER_PREFILL_STORAGE_KEY,
   formatBoCoSocOrderLabel,
   matchStripedBoInKho,
-  type BoSocOrderPrefill,
 } from "@/lib/bo-soc-builder";
 import {
   applyDetectedFabricToMauSafe,
@@ -2035,7 +2032,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
     }]);
   };
 
-  const router = useRouter();
   // Bo cổ tự động chọn theo màu (chỉ Áo trụ/Bộ trụ) — xác định tên màu bo cổ dựa vào
   // lựa chọn của từng màu: theo màu áo chính, màu phối áo, màu quần chính (Bộ),
   // màu phối quần (Bộ) hoặc Bo cổ sọc nhận diện từ ảnh áo.
@@ -5650,31 +5646,6 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               );
                             };
 
-                            const handleOrderBoSocNcc = () => {
-                              const payload: BoSocOrderPrefill = {
-                                lenhCatId: editId || undefined,
-                                maSP: maSP || undefined,
-                                kieuBo:
-                                  currentSocSpec.kieuBo === "Bo cổ + Bo tay sọc"
-                                    ? "Bo cổ + Bo tay sọc"
-                                    : "Bo cổ sọc",
-                                mauNen: (currentSocSpec.mauNen || mau.ten || "KEM VÀNG").trim(),
-                                soSoc: currentSocSpec.soSoc || "1 sọc",
-                                mauSoc: (currentSocSpec.mauSoc || mau.mauPhoi?.[0] || "XANH ĐEN CM").trim(),
-                                soLuong: Math.max(1, Number(mau.slDuKien) || 0) || 200,
-                                hinhAnhAo: mau.img || undefined,
-                              };
-                              try {
-                                window.localStorage.setItem(
-                                  BO_SOC_ORDER_PREFILL_STORAGE_KEY,
-                                  JSON.stringify(payload)
-                                );
-                              } catch {
-                                /* ignore quota */
-                              }
-                              router.push("/phieu-dat-ncc-phu-lieu?datBoSoc=1");
-                            };
-
                             return (
                               <div className="p-2.5 bg-cyan-50/70 border border-cyan-200 rounded-lg space-y-2">
                                 <label className="text-[10px] font-bold text-cyan-700 block">🧵 Bo cổ tự động theo màu:</label>
@@ -5754,26 +5725,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
 
                                 {showSocEditor && (
                                   <div className="rounded-lg border border-teal-200 bg-white/95 p-2.5 space-y-2">
-                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="text-[10px] font-black text-teal-800 uppercase tracking-wide">
-                                          Quy cách Bo Cổ Sọc
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="text-[10px] font-black text-teal-800 uppercase tracking-wide">
+                                        Quy cách Bo Cổ Sọc
+                                      </span>
+                                      {currentSocSpec.tuDongNhanDien && (
+                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                          <Sparkles className="w-2.5 h-2.5" /> Tự nhận diện từ ảnh
                                         </span>
-                                        {currentSocSpec.tuDongNhanDien && (
-                                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            <Sparkles className="w-2.5 h-2.5" /> Tự nhận diện từ ảnh
-                                          </span>
-                                        )}
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={handleOrderBoSocNcc}
-                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-bold shadow-2xs transition cursor-pointer"
-                                        title="Chuyển sang Phiếu đặt NCC phụ liệu với đúng màu nền & màu sọc bo cổ này"
-                                      >
-                                        <span>Đặt NCC bo sọc</span>
-                                        <ExternalLink className="w-2.5 h-2.5" />
-                                      </button>
+                                      )}
                                     </div>
 
                                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
@@ -5867,7 +5827,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                             </span>
                                           ) : (
                                             <span className="font-semibold text-amber-700">
-                                              Chưa có mã BO-SOC trong kho → Bấm &quot;Đặt NCC bo sọc&quot; để tạo đơn đặt dệt
+                                              Chưa có mã BO-SOC trong kho phụ liệu
                                             </span>
                                           )}
                                         </span>
