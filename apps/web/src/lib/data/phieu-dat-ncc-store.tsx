@@ -2,12 +2,19 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useSupabaseSync, supabase } from "@/lib/supabase/client";
-import type { PhieuDatNccLoiLog, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "./phieu-dat-ncc";
+import type {
+  PhieuDatNccDeliveryProof,
+  PhieuDatNccLoiLog,
+  PhieuDatNccPhuLieu,
+  TrangThaiPhieuDatNcc,
+} from "./phieu-dat-ncc";
 import { useSession } from "@/components/session-provider";
 import { LOCAL_ACCOUNT_MODE } from "../local-account-mode";
 import { localActiveAccount } from "../local-account-store";
 import { canAccessBusinessRecord, hasAccountPermission } from "../account-access";
 import { can } from "../permissions";
+import { isExternalSupplierRole, isOrderOwnedBySupplier } from "../phieu-dat-ncc-isolation";
+import type { UploadedFile } from "@/components/ui/ImageUploader";
 
 const STORAGE_KEY = "mimin_phieu_dat_ncc_phu_lieu_v1";
 
@@ -16,6 +23,15 @@ interface PhieuDatNccContextValue {
   loading: boolean;
   saveOrder: (order: PhieuDatNccPhuLieu) => Promise<void>;
   updateStatus: (id: string, trangThai: TrangThaiPhieuDatNcc, nguoiCapNhat: string, ghiChu?: string) => Promise<void>;
+  confirmDeliveryWithProof: (
+    id: string,
+    payload: {
+      nguoiCapNhat: string;
+      hinhAnh?: UploadedFile[];
+      ghiChu?: string;
+      nextStatus?: TrangThaiPhieuDatNcc;
+    }
+  ) => Promise<void>;
   upsertDefect: (id: string, defect: PhieuDatNccLoiLog) => Promise<void>;
   deleteOrder: (id: string) => Promise<void>;
 }
@@ -136,6 +152,74 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
     }));
   }, [setData]);
 
+  const confirmDeliveryWithProof = useCallback(async (
+    id: string,
+    payload: {
+      nguoiCapNhat: string;
+      hinhAnh?: UploadedFile[];
+      ghiChu?: string;
+      nextStatus?: TrangThaiPhieuDatNcc;
+    }
+  ) => {
+    await setData((current) =>
+      current.map((order) => {
+        if (order.id !== id) return order;
+        const now = new Date().toISOString();
+        const targetStatus: TrangThaiPhieuDatNcc = payload.nextStatus || "Đã giao";
+        const prevProof = order.chungTuGiaoHang;
+        const incomingFiles = Array.isArray(payload.hinhAnh) ? payload.hinhAnh : [];
+        const existingFiles = Array.isArray(prevProof?.hinhAnh) ? prevProof.hinhAnh : [];
+        const mergedFiles =
+          incomingFiles.length > 0
+            ? [
+                ...incomingFiles,
+                ...existingFiles.filter((oldF) => !incomingFiles.some((newF) => newF.id === oldF.id)),
+              ]
+            : existingFiles;
+        const noteText =
+          typeof payload.ghiChu === "string"
+            ? payload.ghiChu.trim()
+            : prevProof?.ghiChu || "";
+        const nextProof: PhieuDatNccDeliveryProof | undefined =
+          mergedFiles.length > 0 || noteText
+            ? {
+                hinhAnh: mergedFiles,
+                ghiChu: noteText || undefined,
+                ngayGiaoThucTe: prevProof?.ngayGiaoThucTe || now,
+                nguoiGiao: payload.nguoiCapNhat,
+              }
+            : prevProof;
+
+        const statusChanged = order.trangThai !== targetStatus;
+        const historyNote = noteText
+          ? `Giao hàng${mergedFiles.length > 0 ? ` (${mergedFiles.length} ảnh bằng chứng)` : ""}: ${noteText}`
+          : mergedFiles.length > 0
+          ? `Giao hàng kèm ${mergedFiles.length} ảnh bằng chứng`
+          : undefined;
+
+        const nextHistory = statusChanged || historyNote
+          ? [
+              ...(order.lichSuTrangThai || []),
+              {
+                trangThai: targetStatus,
+                thoiGian: now,
+                nguoiCapNhat: payload.nguoiCapNhat,
+                ghiChu: historyNote,
+              },
+            ]
+          : order.lichSuTrangThai;
+
+        return {
+          ...order,
+          trangThai: targetStatus,
+          updatedAt: now,
+          chungTuGiaoHang: nextProof,
+          lichSuTrangThai: nextHistory,
+        };
+      })
+    );
+  }, [setData]);
+
   const upsertDefect = useCallback(async (id: string, defect: PhieuDatNccLoiLog) => {
     await setData((current) => current.map((order) => {
       if (order.id !== id) return order;
@@ -219,12 +303,12 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
 
   const activeOrders = data.filter((o) => o.trangThai !== "Đã hủy" && !(o as any).isDeleted && o.maPhieu && o.maPhieu.trim() !== "");
 
-  return <Context.Provider value={{ orders: activeOrders, loading, saveOrder, updateStatus, upsertDefect, deleteOrder }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ orders: activeOrders, loading, saveOrder, updateStatus, confirmDeliveryWithProof, upsertDefect, deleteOrder }}>{children}</Context.Provider>;
 }
 
 export function usePhieuDatNcc() {
   const context = useContext(Context);
-  useSession();
+  const { user } = useSession();
   if (!context) throw new Error("usePhieuDatNcc must be used within PhieuDatNccProvider");
   if (LOCAL_ACCOUNT_MODE) {
     return { ...context,
@@ -243,6 +327,12 @@ export function usePhieuDatNcc() {
         if (account?.kind === "supplier" && !["NCC xác nhận", "Đang dệt", "Hoàn thành", "Đã giao"].includes(args[1])) throw new Error("NCC chỉ được cập nhật xác nhận và tiến độ giao hàng");
         return context.updateStatus(args[0], args[1], account?.id || "", args[3]);
       },
+      confirmDeliveryWithProof: async (...args: Parameters<typeof context.confirmDeliveryWithProof>) => {
+        const account = localActiveAccount();
+        const old = context.orders.find(item => item.id === args[0]);
+        if (!old || !canAccessBusinessRecord(account, old, "dat-ncc-phu-lieu", "edit", can)) throw new Error("Không có quyền cập nhật bằng chứng giao hàng");
+        return context.confirmDeliveryWithProof(...args);
+      },
       upsertDefect: async (...args: Parameters<typeof context.upsertDefect>) => {
         const account = localActiveAccount();
         const old = context.orders.find(item => item.id === args[0]);
@@ -254,6 +344,41 @@ export function usePhieuDatNcc() {
         const old = context.orders.find(item => item.id === id);
         if (!old || !canAccessBusinessRecord(account, old, "dat-ncc-phu-lieu", "delete", can)) throw new Error("Không có quyền xóa đơn đặt NCC");
         return context.deleteOrder(id);
+      },
+    };
+  }
+  if (user && isExternalSupplierRole(user.role)) {
+    const ownedOrders = context.orders.filter((order) => isOrderOwnedBySupplier(order, user));
+    const assertOwned = (id: string) => {
+      const target = ownedOrders.find((o) => o.id === id);
+      if (!target) {
+        throw new Error("Bạn không có quyền truy cập đơn hàng của nhà cung cấp khác.");
+      }
+      return target;
+    };
+    return {
+      ...context,
+      orders: ownedOrders,
+      saveOrder: async () => {
+        throw new Error("Tài khoản NCC không được phép tạo hoặc sửa cấu trúc đơn hàng.");
+      },
+      updateStatus: async (id: string, trangThai: TrangThaiPhieuDatNcc, nguoiCapNhat: string, ghiChu?: string) => {
+        assertOwned(id);
+        if (!["NCC xác nhận", "Đang dệt", "Đã giao", "Hoàn thành"].includes(trangThai)) {
+          throw new Error("NCC chỉ được cập nhật các bước Xác nhận, Giao hàng và Hoàn thành.");
+        }
+        return context.updateStatus(id, trangThai, nguoiCapNhat || user.name || user.maNV || "NCC", ghiChu);
+      },
+      confirmDeliveryWithProof: async (id: string, payload: Parameters<typeof context.confirmDeliveryWithProof>[1]) => {
+        assertOwned(id);
+        return context.confirmDeliveryWithProof(id, payload);
+      },
+      upsertDefect: async (id: string, defect: PhieuDatNccLoiLog) => {
+        assertOwned(id);
+        return context.upsertDefect(id, defect);
+      },
+      deleteOrder: async () => {
+        throw new Error("Tài khoản NCC không được phép xóa phiếu đặt hàng.");
       },
     };
   }

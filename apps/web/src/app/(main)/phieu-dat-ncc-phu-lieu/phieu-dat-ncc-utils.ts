@@ -73,14 +73,14 @@ export function getDeliveryDeadlineInfo(
   trangThai: TrangThaiPhieuDatNcc,
   todayStr: string = getTodayIsoDate()
 ): DeliveryDeadlineInfo {
-  if (trangThai === "Đã giao") {
+  if (trangThai === "Đã giao" || trangThai === "Hoàn thành") {
     return {
       state: "delivered",
       isOverdue: false,
       isUndelivered: false,
       daysOverdue: 0,
       daysRemaining: 0,
-      label: "Đã giao đủ",
+      label: trangThai === "Hoàn thành" ? "Đã hoàn thành" : "Đã giao hàng",
     };
   }
   if (trangThai === "Đã hủy") {
@@ -1592,3 +1592,20 @@ export function triggerPrintPhieuDatOrder(params: {
   window.setTimeout(() => frame.remove(), 60_000);
   return true;
 }
+
+export {
+  SUPPLIER_STAGE_STEPS,
+  INTERNAL_PO_ROLES,
+  getSupplierStageIndex,
+  getSupplierDisplayStatusLabel,
+  getNextSupplierWorkflowStatus,
+  isExternalSupplierRole,
+  resolveSupplierCodesForUser,
+  isOrderOwnedBySupplier,
+  filterOrdersForSupplierIsolation,
+  type SupplierStageStepMeta,
+  type SupplierScopeUserLite,
+  type SupplierScopeWorkspaceLite,
+  type SupplierDirectoryLookupLite,
+} from "../../../lib/phieu-dat-ncc-isolation";
+

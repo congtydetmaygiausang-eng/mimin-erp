@@ -99,30 +99,30 @@ export function SupplierNewOrderPopup({
       <div
         role="dialog"
         aria-modal="true"
-        className="fixed inset-0 z-[10040] flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-0 sm:p-4 animate-in fade-in duration-150"
+        className="fixed inset-0 z-[10040] flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-2 sm:p-4 animate-in fade-in duration-150"
         onClick={onDismissAll}
       >
         <div
-          className="w-full sm:max-w-2xl max-h-[92vh] flex flex-col rounded-t-3xl sm:rounded-3xl bg-white dark:bg-slate-900 border border-teal-200 dark:border-slate-700 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
+          className="w-full max-w-[420px] max-h-[90vh] flex flex-col rounded-3xl bg-white dark:bg-slate-900 border-2 border-teal-200 dark:border-slate-700 shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Header Popup nổi bật kiểu WPA */}
-          <div className="bg-gradient-to-r from-[#0F3D4C] via-[#0D6B68] to-emerald-600 px-4 py-4 sm:px-6 text-white shrink-0">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3 min-w-0">
-                <div className="relative p-2.5 rounded-2xl bg-amber-400 text-slate-950 shadow-md shrink-0">
-                  <BellRing className="h-5 w-5 animate-bounce" />
+          {/* Header Popup đồng bộ kích thước chuẩn thẻ WPA Mobile */}
+          <div className="bg-gradient-to-r from-[#0F3D4C] via-[#0D6B68] to-emerald-600 px-4 py-3 text-white shrink-0">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="relative p-2 rounded-xl bg-amber-400 text-slate-950 shadow-sm shrink-0">
+                  <BellRing className="h-4 w-4 animate-bounce" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[10.5px] font-black uppercase tracking-wider">
-                      <Sparkles className="h-3 w-3" /> Đơn đặt hàng mới ({newOrders.length})
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-300 text-slate-950 text-[10px] font-black uppercase tracking-wider">
+                      <Sparkles className="h-2.5 w-2.5" /> Đơn mới ({newOrders.length})
                     </span>
-                    <span className="text-[11px] font-semibold text-teal-100 truncate">
-                      Gửi tới {supplierName}
+                    <span className="text-[10.5px] font-semibold text-teal-100 truncate max-w-[165px]">
+                      {supplierName}
                     </span>
                   </div>
-                  <h2 className="text-base sm:text-lg font-black mt-1 font-mono tracking-tight truncate">
+                  <h2 className="text-sm font-black mt-1 font-mono tracking-tight truncate">
                     {current.maPhieu}
                   </h2>
                 </div>
@@ -131,7 +131,7 @@ export function SupplierNewOrderPopup({
               <button
                 type="button"
                 onClick={onDismissAll}
-                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white transition cursor-pointer shrink-0"
+                className="p-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition cursor-pointer shrink-0"
                 aria-label="Đóng thông báo đơn mới"
               >
                 <X className="h-4 w-4" />
@@ -139,11 +139,11 @@ export function SupplierNewOrderPopup({
             </div>
 
             {newOrders.length > 1 && (
-              <div className="mt-3 flex items-center justify-between gap-2 bg-black/20 rounded-xl px-3 py-1.5 text-xs">
+              <div className="mt-2.5 flex items-center justify-between gap-2 bg-black/20 rounded-xl px-2.5 py-1 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setActiveIndex((prev) => (prev - 1 + newOrders.length) % newOrders.length)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/15 font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-white/15 font-bold cursor-pointer"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" /> Trước
                 </button>
@@ -153,7 +153,7 @@ export function SupplierNewOrderPopup({
                 <button
                   type="button"
                   onClick={() => setActiveIndex((prev) => (prev + 1) % newOrders.length)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-white/15 font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg hover:bg-white/15 font-bold cursor-pointer"
                 >
                   Tiếp <ChevronRight className="h-3.5 w-3.5" />
                 </button>
@@ -161,64 +161,64 @@ export function SupplierNewOrderPopup({
             )}
           </div>
 
-          {/* Nội dung chi tiết đơn hàng mới */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-            {/* Thông tin nhanh + Giá trị + Hạn giao */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-3">
-                <div className="text-[10.5px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+          {/* Nội dung chi tiết đơn hàng mới đồng bộ bố cục card WPA Mobile */}
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+            {/* Thông tin nhanh 3 ô ngang gọn vừa khung WPA mobile */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 px-2.5 py-2">
+                <div className="text-[9.5px] font-bold uppercase text-emerald-700 dark:text-emerald-300 truncate">
                   Giá trị đơn
                 </div>
-                <div className="text-base sm:text-lg font-black font-mono text-emerald-800 dark:text-emerald-200 mt-0.5">
+                <div className="text-xs sm:text-sm font-black font-mono text-emerald-800 dark:text-emerald-200 mt-0.5 truncate">
                   {formatVND(totalBuy)}
                 </div>
               </div>
-              <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 p-3">
-                <div className="text-[10.5px] font-bold uppercase text-sky-700 dark:text-sky-300">
-                  Tổng số lượng
+              <div className="rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 px-2.5 py-2">
+                <div className="text-[9.5px] font-bold uppercase text-sky-700 dark:text-sky-300 truncate">
+                  Tổng SL
                 </div>
-                <div className="text-base sm:text-lg font-black font-mono text-sky-900 dark:text-sky-100 mt-0.5">
+                <div className="text-xs sm:text-sm font-black font-mono text-sky-900 dark:text-sky-100 mt-0.5 truncate">
                   {totalQty.toLocaleString("vi-VN")} {items[0]?.donVi || current.donVi || "bộ"}
                 </div>
               </div>
               <div
-                className={`col-span-2 sm:col-span-1 rounded-2xl border p-3 ${
+                className={`rounded-xl border px-2.5 py-2 ${
                   deadline.isOverdue
                     ? "bg-rose-50 border-rose-200 text-rose-800"
                     : "bg-amber-50 border-amber-200 text-amber-900"
                 }`}
               >
-                <div className="text-[10.5px] font-bold uppercase flex items-center gap-1">
+                <div className="text-[9.5px] font-bold uppercase flex items-center gap-1 truncate">
                   {deadline.isOverdue ? (
-                    <AlertTriangle className="h-3 w-3" />
+                    <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
                   ) : (
-                    <CalendarClock className="h-3 w-3" />
+                    <CalendarClock className="h-2.5 w-2.5 shrink-0" />
                   )}
-                  Hạn giao MIMIN
+                  <span className="truncate">Hạn giao</span>
                 </div>
-                <div className="text-sm sm:text-base font-black font-mono mt-0.5">
+                <div className="text-xs font-black font-mono mt-0.5 truncate">
                   {current.ngayGiao || "---"}
                 </div>
-                <div className="text-[10.5px] font-semibold opacity-80">{deadline.label}</div>
+                <div className="text-[9.5px] font-semibold opacity-80 truncate">{deadline.label}</div>
               </div>
             </div>
 
             {/* Lệnh cắt liên kết */}
             {lcDetail.groups.length > 0 && (
-              <div className="rounded-2xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 p-3 space-y-1.5">
-                <div className="text-xs font-extrabold text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
-                  <Scissors className="h-3.5 w-3.5" />
-                  <span>Lệnh cắt &amp; Mã sản phẩm liên kết ({lcDetail.groups.length})</span>
+              <div className="rounded-xl bg-teal-50/70 dark:bg-teal-950/20 border border-teal-200 dark:border-teal-800 px-2.5 py-2 space-y-1">
+                <div className="text-[10.5px] font-extrabold text-teal-800 dark:text-teal-300 flex items-center gap-1">
+                  <Scissors className="h-3 w-3 shrink-0" />
+                  <span>Lệnh cắt &amp; SP ({lcDetail.groups.length})</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap gap-1">
                   {lcDetail.groups.map((g) => (
                     <span
                       key={`popup-lc-${g.lenhCatId}`}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-900 border border-teal-200 text-xs font-bold text-slate-800 dark:text-slate-100"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 text-[11px] font-bold text-slate-800 dark:text-slate-100"
                     >
                       <span className="font-mono text-teal-700">{g.lenhCatId}</span>
                       {(g.maSP || g.tenSP) && (
-                        <span className="text-slate-600 dark:text-slate-300">
+                        <span className="text-slate-600 dark:text-slate-300 truncate max-w-[180px]">
                           · {[g.maSP, g.tenSP].filter(Boolean).join(" - ")}
                         </span>
                       )}
@@ -228,19 +228,19 @@ export function SupplierNewOrderPopup({
               </div>
             )}
 
-            {/* Danh sách đầy đủ các màu áo + Bo cổ trong đơn mới (Bấm để phóng to) */}
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5">
-                  <Package className="h-4 w-4 text-teal-600" />
-                  Chi tiết màu áo &amp; Bo cổ ({gallery.length} màu)
+            {/* Danh sách màu áo + Bo cổ gọn chuẩn thẻ WPA Mobile */}
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 uppercase tracking-wider">
+                  <Package className="h-3.5 w-3.5 text-teal-600" />
+                  Màu &amp; Bo cổ ({gallery.length} màu)
                 </span>
-                <span className="text-[11px] font-semibold text-teal-700 dark:text-teal-300 inline-flex items-center gap-1">
-                  <ZoomIn className="h-3 w-3" /> Bấm vào ảnh màu áo để xem lớn
+                <span className="text-[10px] font-semibold text-teal-700 dark:text-teal-300 inline-flex items-center gap-0.5">
+                  <ZoomIn className="h-2.5 w-2.5" /> Bấm ảnh xem lớn
                 </span>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 {gallery.map((g, idx) => {
                   const hasDual =
                     Boolean(g.garmentImage) &&
@@ -249,11 +249,10 @@ export function SupplierNewOrderPopup({
                   return (
                     <div
                       key={`${current.id}-pop-item-${g.itemId || idx}`}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/40 p-2.5 hover:border-teal-300 transition"
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/85 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/45 px-2.5 py-2 hover:border-teal-300 transition"
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        {/* Cặp ảnh màu áo + ảnh bo cổ (bấm để xem ảnh lớn) */}
-                        <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => setZoomIndex(idx)}
@@ -267,11 +266,11 @@ export function SupplierNewOrderPopup({
                               loai={g.loai}
                               mauSac={g.mauSac}
                               hinhAnh={g.garmentImage || g.collarImage}
-                              size="md"
+                              size="sm"
                               className="ring-1 ring-slate-200 group-hover:ring-2 group-hover:ring-[#0F3D4C] transition"
                             />
                             <span className="absolute -bottom-1 -right-1 rounded-full bg-[#0F3D4C] text-white p-0.5 shadow-xs">
-                              <ZoomIn className="h-2.5 w-2.5" />
+                              <ZoomIn className="h-2 w-2" />
                             </span>
                           </button>
 
@@ -280,10 +279,10 @@ export function SupplierNewOrderPopup({
                               type="button"
                               onClick={() => setZoomIndex(idx)}
                               title={g.useCollarCropFromGarment ? "Cổ áo cắt từ ảnh mẫu" : "Ảnh mẫu Bo cổ"}
-                              className="hidden xs:block sm:block cursor-zoom-in rounded-xl"
+                              className="cursor-zoom-in rounded-xl shrink-0"
                             >
                               {g.useCollarCropFromGarment && g.garmentImage ? (
-                                <div className="h-10 w-10 rounded-xl overflow-hidden border border-emerald-200 ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 bg-white">
+                                <div className="h-10 w-10 rounded-xl overflow-hidden border border-emerald-200 bg-white">
                                   <CollarPreviewImg
                                     garmentUrl={g.garmentImage}
                                     fallbackCollarUrl={g.collarImage}
@@ -301,7 +300,7 @@ export function SupplierNewOrderPopup({
                                   mauSac={g.mauSac}
                                   hinhAnh={g.collarImage}
                                   size="sm"
-                                  className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 transition"
+                                  className="ring-1 ring-emerald-200"
                                 />
                               )}
                             </button>
@@ -311,10 +310,10 @@ export function SupplierNewOrderPopup({
                         <button
                           type="button"
                           onClick={() => setZoomIndex(idx)}
-                          className="min-w-0 flex-1 space-y-1 text-left cursor-pointer"
+                          className="min-w-0 flex-1 space-y-0.5 text-left cursor-pointer"
                         >
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-mono text-[11px] font-black px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 text-teal-800 dark:text-teal-300">
+                          <div className="flex items-center gap-1 flex-wrap">
+                            <span className="font-mono text-[10px] font-black px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 text-teal-800 dark:text-teal-300">
                               {g.displaySku}
                             </span>
                             <ColorSwatchBadge
@@ -324,16 +323,16 @@ export function SupplierNewOrderPopup({
                               quyCach={g.quyCach}
                             />
                           </div>
-                          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+                          <div className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
                             {g.tenVatTu}
                           </div>
                         </button>
                       </div>
                       <div className="text-right shrink-0">
-                        <div className="font-mono text-sm font-black text-slate-900 dark:text-white">
+                        <div className="font-mono text-xs font-black text-slate-900 dark:text-white">
                           {g.soLuong.toLocaleString("vi-VN")} {g.donVi}
                         </div>
-                        <div className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <div className="font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
                           {formatVND(g.thanhTienMua)}
                         </div>
                       </div>
@@ -344,23 +343,23 @@ export function SupplierNewOrderPopup({
             </div>
 
             {current.ghiChu && (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 p-3 text-xs text-slate-600 dark:text-slate-300">
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
                 <b>Ghi chú từ MIMIN:</b> {current.ghiChu}
               </div>
             )}
           </div>
 
-          {/* Footer Action Bar chuẩn WPA Mobile - nút to, rõ, dễ chạm */}
-          <div className="p-4 sm:px-6 bg-slate-50 dark:bg-slate-850 border-t border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+          {/* Footer Action Bar đồng bộ nút WPA Mobile */}
+          <div className="p-3.5 bg-slate-50 dark:bg-slate-850 border-t border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
             <button
               type="button"
               disabled={acceptingId === current.id}
               onClick={handleConfirmAccept}
-              className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#0F3D4C] to-emerald-600 hover:from-[#0c323f] hover:to-emerald-700 disabled:opacity-60 text-white font-black text-sm shadow-md flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#0F3D4C] to-emerald-600 hover:from-[#0c323f] hover:to-emerald-700 disabled:opacity-60 text-white font-black text-xs sm:text-sm shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
             >
-              <CheckCircle2 className="h-5 w-5" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>
-                {acceptingId === current.id ? "Đang xác nhận nhận đơn..." : "Nhận đơn & Xác nhận sản xuất ngay"}
+                {acceptingId === current.id ? "Đang xác nhận..." : "Nhận & Xác nhận đơn ngay"}
               </span>
             </button>
 
@@ -368,9 +367,9 @@ export function SupplierNewOrderPopup({
               <button
                 type="button"
                 onClick={() => setShowPrintModal(true)}
-                className="py-2.5 px-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
               >
-                <Printer className="h-4 w-4 shrink-0" />
+                <Printer className="h-3.5 w-3.5 shrink-0" />
                 <span>In phiếu</span>
               </button>
               <button
@@ -379,15 +378,15 @@ export function SupplierNewOrderPopup({
                   onDismissAll();
                   onViewDetails(current);
                 }}
-                className="py-2.5 px-2 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
               >
-                <Eye className="h-4 w-4 shrink-0" />
+                <Eye className="h-3.5 w-3.5 shrink-0" />
                 <span>Chi tiết</span>
               </button>
               <button
                 type="button"
                 onClick={onDismissAll}
-                className="py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1 transition cursor-pointer"
               >
                 <span>Để sau</span>
               </button>

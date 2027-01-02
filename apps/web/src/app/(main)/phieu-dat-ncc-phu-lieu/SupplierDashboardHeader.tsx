@@ -218,21 +218,21 @@ export function SupplierDashboardHeader({
               </div>
             </button>
 
-            {/* KPI 5: Đang sản xuất / dệt */}
+            {/* KPI 5: Đang xác nhận / Chuẩn bị giao */}
             <button
               type="button"
-              onClick={() => onQuickFilterStatus("Đang dệt")}
+              onClick={() => onQuickFilterStatus("NCC xác nhận")}
               className="text-left rounded-2xl bg-white/12 hover:bg-white/18 border border-white/20 p-3 sm:p-3.5 transition cursor-pointer"
             >
               <div className="flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-wider text-sky-100">
                 <Clock className="h-3.5 w-3.5 text-sky-300 shrink-0" />
-                <span className="truncate">Đang dệt / làm</span>
+                <span className="truncate">Xác nhận · Chuẩn bị giao</span>
               </div>
               <div className="text-xl sm:text-2xl font-black font-mono text-white mt-1 tabular-nums">
                 {stats.inProgressCount}
               </div>
               <div className="text-[11px] text-sky-100/80 mt-0.5 truncate">
-                {stats.confirmedCount} xác nhận · {stats.weavingCount} đang dệt
+                {stats.deliveredCount} đang giao · {stats.completedCount} hoàn thành
               </div>
             </button>
 

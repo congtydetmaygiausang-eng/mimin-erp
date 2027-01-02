@@ -1220,8 +1220,8 @@ export default function PhieuDatNccPhuLieuPage() {
   };
 
   const scopedOrders = useMemo(
-    () => scopeOrders(orders, user, workspaces),
-    [orders, user, workspaces]
+    () => scopeOrders(orders, user, workspaces, nccList),
+    [orders, user, workspaces, nccList]
   );
 
   const supplierNewOrders = useMemo(() => {

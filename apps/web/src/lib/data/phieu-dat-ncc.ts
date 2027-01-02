@@ -10,6 +10,13 @@ export type TrangThaiPhieuDatNcc =
   | "Đã giao"
   | "Đã hủy";
 
+export interface PhieuDatNccDeliveryProof {
+  hinhAnh: UploadedFile[];
+  ghiChu?: string;
+  ngayGiaoThucTe?: string;
+  nguoiGiao?: string;
+}
+
 export interface LichSuTrangThaiPhieuDatNcc {
   trangThai: TrangThaiPhieuDatNcc;
   thoiGian: string;
@@ -127,6 +134,7 @@ export interface PhieuDatNccPhuLieu extends RecordAssignment {
   zaloGroupLink?: string;
   daNhapKhoAt?: string;
   daNhapKhoBy?: string;
+  chungTuGiaoHang?: PhieuDatNccDeliveryProof;
   loiPhatSinh?: PhieuDatNccLoiLog[];
 }
 

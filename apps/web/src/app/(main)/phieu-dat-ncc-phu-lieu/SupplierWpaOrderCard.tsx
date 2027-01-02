@@ -4,6 +4,8 @@ import { useState } from "react";
 import {
   AlertTriangle,
   Calendar,
+  Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -22,31 +24,26 @@ import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { CollarPreviewImg } from "./CollarPreviewImg";
 import {
   PHIEU_DAT_STATUS_COLORS,
+  SUPPLIER_STAGE_STEPS,
   getDeliveryDeadlineInfo,
   getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
   getOrderDefectSummary,
   getOrderLenhCatDetail,
+  getSupplierDisplayStatusLabel,
+  getSupplierStageIndex,
   resolveOrderColorGallery,
   type AccessoryVisualEntry,
   type LenhCatLookupLite,
   type OrderItemVisualGalleryEntry,
 } from "./phieu-dat-ncc-utils";
 
-const SUPPLIER_STEPS: TrangThaiPhieuDatNcc[] = [
-  "Đã gửi NCC",
-  "NCC xác nhận",
-  "Đang dệt",
-  "Hoàn thành",
-  "Đã giao",
-];
-
 function getSupplierPrimaryCtaLabel(nextStep: TrangThaiPhieuDatNcc): string {
-  if (nextStep === "NCC xác nhận") return "Nhận đơn ngay";
-  if (nextStep === "Đang dệt") return "Bắt đầu dệt / làm";
-  if (nextStep === "Hoàn thành") return "Báo hoàn thành đơn";
-  return `Chuyển sang ${nextStep}`;
+  if (nextStep === "NCC xác nhận") return "Nhận & Xác nhận đơn";
+  if (nextStep === "Đã giao") return "Giao hàng (Kèm bằng chứng nếu có)";
+  if (nextStep === "Hoàn thành") return "Xác nhận hoàn thành";
+  return `Chuyển sang ${getSupplierDisplayStatusLabel(nextStep)}`;
 }
 
 interface SupplierWpaOrderCardProps {
@@ -57,17 +54,19 @@ interface SupplierWpaOrderCardProps {
   dsLenhCat: ReadonlyArray<LenhCatLookupLite>;
   visualLookup: Map<string, AccessoryVisualEntry>;
   onAdvanceStep: (order: PhieuDatNccPhuLieu, nextStep: TrangThaiPhieuDatNcc) => void;
+  onOpenDeliveryProof?: (order: PhieuDatNccPhuLieu, mode: "deliver" | "update_proof") => void;
   onPrintOrder: (order: PhieuDatNccPhuLieu) => void;
   onOpenDefectModal: (order: PhieuDatNccPhuLieu) => void;
   onOpenDetails: (order: PhieuDatNccPhuLieu) => void;
   onZoomColorGallery?: (maPhieu: string, entries: OrderItemVisualGalleryEntry[], index: number) => void;
+  onZoomProofImage?: (url: string, caption: string) => void;
 }
 
 /**
  * Card đơn đặt hàng đồng bộ chuẩn WPA Mobile dành cho User Nhà Cung Cấp:
  * - Hiển thị đầy đủ các màu sắc + ảnh mẫu + chấm màu/sọc bo rõ ràng
- * - Thanh tiến độ trực quan 5 bước
- * - Nút bấm to rõ, dễ thao tác 1 chạm trên điện thoại + In phiếu + Xử lý lỗi
+ * - Thanh tiến độ tối giản 4 bước: Chờ nhận -> Xác nhận -> Giao hàng -> Hoàn thành
+ * - Hỗ trợ đính kèm & xem bằng chứng giao hàng (nếu có)
  */
 export function SupplierWpaOrderCard({
   order,
@@ -77,10 +76,12 @@ export function SupplierWpaOrderCard({
   dsLenhCat,
   visualLookup,
   onAdvanceStep,
+  onOpenDeliveryProof,
   onPrintOrder,
   onOpenDefectModal,
   onOpenDetails,
   onZoomColorGallery,
+  onZoomProofImage,
 }: SupplierWpaOrderCardProps) {
   const [showAllColors, setShowAllColors] = useState(false);
 
@@ -98,7 +99,12 @@ export function SupplierWpaOrderCard({
 
   const visibleGallery = showAllColors || gallery.length <= 6 ? gallery : gallery.slice(0, 6);
   const hiddenCount = Math.max(0, gallery.length - visibleGallery.length);
-  const stepIndex = Math.max(0, SUPPLIER_STEPS.indexOf(order.trangThai));
+  const stepIndex = Math.max(0, getSupplierStageIndex(order.trangThai));
+  const statusDisplayLabel = getSupplierDisplayStatusLabel(order.trangThai);
+  const proofFiles = order.chungTuGiaoHang?.hinhAnh || [];
+  const proofNote = order.chungTuGiaoHang?.ghiChu || "";
+  const hasDeliveryProof = proofFiles.length > 0 || Boolean(proofNote);
+  const canAttachProof = order.trangThai === "Đã giao" || order.trangThai === "Hoàn thành";
 
   return (
     <article
@@ -162,7 +168,7 @@ export function SupplierWpaOrderCard({
 
         <div className="flex flex-col items-end gap-1 shrink-0">
           <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold border ${statusClass}`}>
-            {order.trangThai}
+            {statusDisplayLabel}
           </span>
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -350,37 +356,102 @@ export function SupplierWpaOrderCard({
           </button>
         )}
 
-        {/* Thanh 5 bước tiến độ gọn chuẩn WPA */}
-        <div className="pt-1">
-          <div className="grid grid-cols-5 gap-1">
-            {SUPPLIER_STEPS.map((st, idx) => {
-              const done = idx < stepIndex;
-              const current = idx === stepIndex;
-              const shortLabel =
-                st === "Đã gửi NCC"
-                  ? "Chờ nhận"
-                  : st === "NCC xác nhận"
-                  ? "Xác nhận"
-                  : st;
-              return (
-                <div
-                  key={st}
-                  className={`rounded-lg px-1 py-1 text-center text-[10px] font-bold border truncate ${
-                    current
-                      ? "bg-[#0F3D4C] text-white border-[#0F3D4C]"
-                      : done
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-50 text-slate-400 border-slate-200"
-                  }`}
-                  title={st}
-                >
-                  {done ? "✓ " : ""}
-                  {shortLabel}
-                </div>
-              );
-            })}
+        {/* Thanh 4 công đoạn tối giản chuẩn WPA: Chờ nhận -> Xác nhận -> Giao hàng -> Hoàn thành */}
+        <div className="pt-2 pb-0.5">
+          <div className="relative px-2">
+            {/* Đường nối nền */}
+            <div className="pointer-events-none absolute top-3 left-[12.5%] right-[12.5%] h-0.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-[#0F3D4C] transition-all duration-300"
+                style={{ width: `${Math.round((stepIndex / (SUPPLIER_STAGE_STEPS.length - 1)) * 100)}%` }}
+              />
+            </div>
+
+            <div className="relative grid grid-cols-4 gap-1">
+              {SUPPLIER_STAGE_STEPS.map((st, idx) => {
+                const done = idx < stepIndex || (idx === 3 && order.trangThai === "Hoàn thành");
+                const current = idx === stepIndex && !done;
+                return (
+                  <div key={st.key} className="flex flex-col items-center gap-1 text-center">
+                    <span
+                      className={`h-6 w-6 rounded-full flex items-center justify-center text-[10px] font-black transition-all ${
+                        done
+                          ? "bg-emerald-500 text-white shadow-2xs"
+                          : current
+                          ? "bg-[#0F3D4C] text-white ring-4 ring-teal-500/20 shadow-xs"
+                          : "bg-white dark:bg-slate-900 text-slate-400 border-2 border-slate-200 dark:border-slate-700"
+                      }`}
+                    >
+                      {done ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : idx + 1}
+                    </span>
+                    <span
+                      className={`text-[10.5px] leading-tight truncate max-w-full ${
+                        current
+                          ? "font-black text-[#0F3D4C] dark:text-teal-300"
+                          : done
+                          ? "font-bold text-emerald-700 dark:text-emerald-400"
+                          : "font-semibold text-slate-400 dark:text-slate-500"
+                      }`}
+                    >
+                      {st.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
+
+        {/* Bằng chứng giao hàng (nếu có) hoặc nút bổ sung khi đã giao */}
+        {(hasDeliveryProof || (canAttachProof && onOpenDeliveryProof)) && (
+          <div className="rounded-xl bg-teal-50/75 dark:bg-teal-950/25 border border-teal-200/80 dark:border-teal-800/60 px-3 py-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-extrabold text-teal-800 dark:text-teal-200 inline-flex items-center gap-1.5">
+                <Camera className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+                <span>
+                  {hasDeliveryProof
+                    ? `Bằng chứng giao hàng${proofFiles.length > 0 ? ` (${proofFiles.length} ảnh)` : ""}`
+                    : "Bằng chứng giao hàng"}
+                </span>
+              </span>
+              {onOpenDeliveryProof && canAttachProof && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDeliveryProof(order, "update_proof")}
+                  className="text-[10.5px] font-bold text-[#0F3D4C] dark:text-teal-300 hover:underline cursor-pointer shrink-0"
+                >
+                  {hasDeliveryProof ? "Bổ sung" : "+ Thêm ảnh"}
+                </button>
+              )}
+            </div>
+
+            {proofFiles.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {proofFiles.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() =>
+                      onZoomProofImage
+                        ? onZoomProofImage(f.dataUrl, `${order.maPhieu} · Bằng chứng giao hàng`)
+                        : onOpenDetails(order)
+                    }
+                    className="h-10 w-10 rounded-lg overflow-hidden border border-teal-200 bg-white shrink-0 hover:ring-2 hover:ring-teal-500 transition cursor-zoom-in"
+                    title="Bấm xem ảnh bằng chứng giao hàng"
+                  >
+                    <img src={f.dataUrl} alt={f.name} className="h-full w-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {proofNote && (
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                {proofNote}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 3. FOOTER TÀI CHÍNH + CỤM NÚT BẤM CHUYÊN NGHIỆP WPA MOBILE */}
@@ -402,11 +473,17 @@ export function SupplierWpaOrderCard({
         {nextStep && (
           <button
             type="button"
-            onClick={() => onAdvanceStep(order, nextStep)}
+            onClick={() => {
+              if (nextStep === "Đã giao" && onOpenDeliveryProof) {
+                onOpenDeliveryProof(order, "deliver");
+              } else {
+                onAdvanceStep(order, nextStep);
+              }
+            }}
             className={`w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-black text-white shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${
               nextStep === "NCC xác nhận"
                 ? "bg-gradient-to-r from-[#0F3D4C] to-emerald-600 hover:from-[#0c323f] hover:to-emerald-700"
-                : nextStep === "Đang dệt"
+                : nextStep === "Đã giao"
                 ? "bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-700 hover:to-teal-700"
                 : "bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800"
             }`}

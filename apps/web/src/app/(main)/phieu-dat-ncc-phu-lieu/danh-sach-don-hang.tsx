@@ -37,6 +37,7 @@ import {
   Wrench,
   ZoomIn,
   Copy,
+  Camera,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -57,6 +58,7 @@ import { GopDonZaloModal } from "./gop-don-zalo-modal";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { SupplierWpaOrderCard } from "./SupplierWpaOrderCard";
 import { SupplierDefectModal } from "./SupplierDefectModal";
+import { DeliveryProofModal } from "./DeliveryProofModal";
 import { OrderColorImageLightbox } from "./OrderColorImageLightbox";
 import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 import { CollarPreviewImg } from "./CollarPreviewImg";
@@ -71,6 +73,7 @@ import {
   getOrderDefectSummary,
   getOrderLenhCatDetail,
   getOrderProfitAmount,
+  getSupplierDisplayStatusLabel,
   getTodayIsoDate,
   isInternalMiminOrder,
   normalizeTextVi,
@@ -88,9 +91,8 @@ const ORDER_FILTER_STATUSES: Array<"all" | "overdue" | "defect" | TrangThaiPhieu
   "Nháp",
   "Đã gửi NCC",
   "NCC xác nhận",
-  "Đang dệt",
-  "Hoàn thành",
   "Đã giao",
+  "Hoàn thành",
 ];
 
 type OrderSortOption =
@@ -126,7 +128,7 @@ export function DanhSachDonHang({
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
   onShareConsolidatedZalo?: (mergedOrder: PhieuDatNccPhuLieu, sourceOrderIds: string[]) => void;
 }) {
-  const { orders, loading, deleteOrder, updateStatus, upsertDefect } = usePhieuDatNcc();
+  const { orders, loading, deleteOrder, updateStatus, confirmDeliveryWithProof, upsertDefect } = usePhieuDatNcc();
   const isAccessorySupplier = isAccessorySupplierRole(user?.role);
   const { workspaces } = useWorkspace();
   const { list: nccList } = useNhaCungCap();
@@ -153,6 +155,14 @@ export function DanhSachDonHang({
   const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
   const [defectModalOrder, setDefectModalOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [deliveryProofModal, setDeliveryProofModal] = useState<{
+    order: PhieuDatNccPhuLieu;
+    mode: "deliver" | "update_proof";
+  } | null>(null);
+  const [proofZoomState, setProofZoomState] = useState<{
+    url: string;
+    caption: string;
+  } | null>(null);
   const [zoomLightboxState, setZoomLightboxState] = useState<{
     maPhieu: string;
     entries: OrderItemVisualGalleryEntry[];
@@ -175,8 +185,8 @@ export function DanhSachDonHang({
   const visualLookup = useMemo(() => readLiveAccessoryVisualLookup(), [orders]);
 
   const scopedOrderList = useMemo(
-    () => scopeOrders(orders, user, workspaces),
-    [orders, user, workspaces]
+    () => scopeOrders(orders, user, workspaces, nccList),
+    [orders, user, workspaces, nccList]
   );
 
   useEffect(() => {
@@ -197,7 +207,8 @@ export function DanhSachDonHang({
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { all: scopedOrderList.length, overdue: 0, defect: 0 };
     for (const order of scopedOrderList) {
-      counts[order.trangThai] = (counts[order.trangThai] || 0) + 1;
+      const normalizedBucket = order.trangThai === "Đang dệt" ? "NCC xác nhận" : order.trangThai;
+      counts[normalizedBucket] = (counts[normalizedBucket] || 0) + 1;
       if (getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) {
         counts.overdue += 1;
       }
@@ -233,12 +244,14 @@ export function DanhSachDonHang({
           if (!getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) return false;
         } else if (filterStatus === "defect") {
           if (getOrderDefectSummary(order).totalDefects === 0) return false;
+        } else if (filterStatus === "NCC xác nhận") {
+          if (order.trangThai !== "NCC xác nhận" && order.trangThai !== "Đang dệt") return false;
         } else if (filterStatus !== "all" && order.trangThai !== filterStatus) {
           return false;
         }
         if (filterPurpose === "internal" && !isInternalMiminOrder(order)) return false;
         if (filterPurpose === "customer" && isInternalMiminOrder(order)) return false;
-        if (filterNcc !== "all" && order.maNcc !== filterNcc) return false;
+        if (!isAccessorySupplier && filterNcc !== "all" && order.maNcc !== filterNcc) return false;
 
         if (normKeyword) {
           const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
@@ -402,6 +415,12 @@ export function DanhSachDonHang({
                   ? "Quá hạn giao"
                   : st === "defect"
                   ? "Có lỗi / Xử lý"
+                  : st === "Đã gửi NCC"
+                  ? "Chờ nhận"
+                  : st === "NCC xác nhận"
+                  ? "Xác nhận"
+                  : st === "Đã giao"
+                  ? "Giao hàng"
                   : st;
               return (
                 <button
@@ -519,29 +538,31 @@ export function DanhSachDonHang({
             </div>
           </div>
 
-          {/* Nhà cung cấp */}
-          <div className="lg:col-span-2 relative">
-            <div className="relative flex items-center">
-              <Building2 className="w-3.5 h-3.5 text-teal-600 absolute left-3 pointer-events-none" />
-              <select
-                aria-label="Lọc theo nhà cung cấp"
-                value={filterNcc}
-                onChange={(e) => setFilterNcc(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
-              >
-                <option value="all">Tất cả NCC ({supplierFilterOptions.length})</option>
-                {supplierFilterOptions.map((opt) => (
-                  <option key={opt.maNcc} value={opt.maNcc}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+          {/* Nhà cung cấp (chỉ hiển thị với nội bộ MIMIN, ẩn hoàn toàn ở cổng NCC) */}
+          {!isAccessorySupplier && (
+            <div className="lg:col-span-2 relative">
+              <div className="relative flex items-center">
+                <Building2 className="w-3.5 h-3.5 text-teal-600 absolute left-3 pointer-events-none" />
+                <select
+                  aria-label="Lọc theo nhà cung cấp"
+                  value={filterNcc}
+                  onChange={(e) => setFilterNcc(e.target.value)}
+                  className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
+                >
+                  <option value="all">Tất cả NCC ({supplierFilterOptions.length})</option>
+                  {supplierFilterOptions.map((opt) => (
+                    <option key={opt.maNcc} value={opt.maNcc}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Sắp xếp */}
-          <div className="lg:col-span-2 relative">
+          <div className={isAccessorySupplier ? "lg:col-span-4 relative" : "lg:col-span-2 relative"}>
             <div className="relative flex items-center">
               <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-3 pointer-events-none" />
               <select
@@ -672,16 +693,28 @@ export function DanhSachDonHang({
                   dsLenhCat={dsLenhCat}
                   visualLookup={visualLookup}
                   onAdvanceStep={(targetOrder, step) => {
+                    if (step === "Đã giao") {
+                      setDeliveryProofModal({ order: targetOrder, mode: "deliver" });
+                      return;
+                    }
                     void updateStatus(targetOrder.id, step, user?.name || user?.email || "NCC")
-                      .then(() => toast.success(`${targetOrder.maPhieu}: đã chuyển sang ${step}`))
+                      .then(() =>
+                        toast.success(
+                          `${targetOrder.maPhieu}: đã chuyển sang ${getSupplierDisplayStatusLabel(step)}`
+                        )
+                      )
                       .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
                   }}
+                  onOpenDeliveryProof={(targetOrder, mode) =>
+                    setDeliveryProofModal({ order: targetOrder, mode })
+                  }
                   onPrintOrder={(targetOrder) => setPrintPreviewOrder({ order: targetOrder, target: "ncc" })}
                   onOpenDefectModal={(targetOrder) => setDefectModalOrder(targetOrder)}
                   onOpenDetails={(targetOrder) => setSelectedOrder(targetOrder)}
                   onZoomColorGallery={(maPhieu, entries, index) =>
                     setZoomLightboxState({ maPhieu, entries, index })
                   }
+                  onZoomProofImage={(url, caption) => setProofZoomState({ url, caption })}
                 />
               );
             }
@@ -1310,7 +1343,7 @@ export function DanhSachDonHang({
                         <span
                           className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold border ${statusClass}`}
                         >
-                          {order.trangThai}
+                          {getSupplierDisplayStatusLabel(order.trangThai)}
                         </span>
                       </td>
 
@@ -1323,15 +1356,23 @@ export function DanhSachDonHang({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (nextStep === "Đã giao") {
+                                    setDeliveryProofModal({ order, mode: "deliver" });
+                                    return;
+                                  }
                                   void updateStatus(order.id, nextStep, user?.name || user?.email || "NCC")
-                                    .then(() => toast.success(`${order.maPhieu}: đã chuyển sang ${nextStep}`))
+                                    .then(() =>
+                                      toast.success(
+                                        `${order.maPhieu}: đã chuyển sang ${getSupplierDisplayStatusLabel(nextStep)}`
+                                      )
+                                    )
                                     .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
                                 }}
                                 className="inline-flex items-center gap-1 rounded-lg bg-[#0F3D4C] hover:bg-[#125263] text-white px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                                title={`Chuyển đơn sang trạng thái ${nextStep}`}
+                                title={`Chuyển đơn sang ${getSupplierDisplayStatusLabel(nextStep)}`}
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>{nextStep === "NCC xác nhận" ? "Nhận đơn" : nextStep}</span>
+                                <span>{getSupplierDisplayStatusLabel(nextStep)}</span>
                               </button>
                             ) : null;
                           })()}
@@ -1439,13 +1480,73 @@ export function DanhSachDonHang({
             setSelectedOrder(null);
             setDefectModalOrder(targetOrder);
           }}
+          onOpenDeliveryProof={(targetOrder, mode) => {
+            setSelectedOrder(null);
+            setDeliveryProofModal({ order: targetOrder, mode });
+          }}
           onOpenPrintPreview={(targetOrder, printTarget) =>
             setPrintPreviewOrder({ order: targetOrder, target: printTarget })
           }
           onOpenZoom={(maPhieu, entries, index) =>
             setZoomLightboxState({ maPhieu, entries, index })
           }
+          onZoomProof={(url, caption) => setProofZoomState({ url, caption })}
         />
+      )}
+
+      <DeliveryProofModal
+        order={deliveryProofModal?.order || null}
+        mode={deliveryProofModal?.mode || "deliver"}
+        onClose={() => setDeliveryProofModal(null)}
+        onConfirm={async ({ hinhAnh, ghiChu }) => {
+          if (!deliveryProofModal) return;
+          const actor = user?.name || user?.email || user?.maNV || "NCC";
+          const targetStatus: TrangThaiPhieuDatNcc =
+            deliveryProofModal.mode === "deliver"
+              ? "Đã giao"
+              : deliveryProofModal.order.trangThai;
+          await confirmDeliveryWithProof(deliveryProofModal.order.id, {
+            nguoiCapNhat: actor,
+            hinhAnh,
+            ghiChu,
+            nextStatus: targetStatus,
+          });
+          toast.success(
+            deliveryProofModal.mode === "deliver"
+              ? `${deliveryProofModal.order.maPhieu}: đã xác nhận Giao hàng`
+              : `${deliveryProofModal.order.maPhieu}: đã lưu bằng chứng giao hàng`
+          );
+        }}
+      />
+
+      {proofZoomState && (
+        <div
+          className="fixed inset-0 z-[10060] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setProofZoomState(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-3 max-w-lg w-full space-y-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                {proofZoomState.caption}
+              </div>
+              <button
+                type="button"
+                onClick={() => setProofZoomState(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={proofZoomState.url}
+              alt={proofZoomState.caption}
+              className="w-full max-h-[75vh] object-contain rounded-xl bg-slate-50 dark:bg-slate-950"
+            />
+          </div>
+        </div>
       )}
 
       <OrderColorImageLightbox
@@ -1538,8 +1639,10 @@ function OrderDetailsModal({
   onDelete,
   onShareZalo,
   onOpenDefectModal,
+  onOpenDeliveryProof,
   onOpenPrintPreview,
   onOpenZoom,
+  onZoomProof,
 }: {
   order: PhieuDatNccPhuLieu;
   onClose: () => void;
@@ -1547,8 +1650,10 @@ function OrderDetailsModal({
   onDelete?: (id: string, maPhieu: string) => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
   onOpenDefectModal?: (order: PhieuDatNccPhuLieu) => void;
+  onOpenDeliveryProof?: (order: PhieuDatNccPhuLieu, mode: "deliver" | "update_proof") => void;
   onOpenPrintPreview: (order: PhieuDatNccPhuLieu, target: "ncc" | "customer") => void;
   onOpenZoom: (maPhieu: string, entries: OrderItemVisualGalleryEntry[], index: number) => void;
+  onZoomProof?: (url: string, caption: string) => void;
 }) {
   const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
@@ -2154,6 +2259,62 @@ function OrderDetailsModal({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {/* 2.6 BẰNG CHỨNG GIAO HÀNG (NẾU CÓ) */}
+          {(order.chungTuGiaoHang?.hinhAnh?.length || order.chungTuGiaoHang?.ghiChu || order.trangThai === "Đã giao" || order.trangThai === "Hoàn thành") && (
+            <div className="rounded-2xl border border-teal-200 dark:border-teal-800 bg-teal-50/60 dark:bg-teal-950/20 p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-teal-900 dark:text-teal-200 flex items-center gap-1.5">
+                  <Camera className="h-4 w-4 text-teal-600" />
+                  <span>
+                    Bằng chứng giao hàng
+                    {order.chungTuGiaoHang?.hinhAnh?.length
+                      ? ` (${order.chungTuGiaoHang.hinhAnh.length} ảnh)`
+                      : ""}
+                  </span>
+                </div>
+                {onOpenDeliveryProof && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDeliveryProof(order, "update_proof")}
+                    className="text-xs font-bold text-[#0F3D4C] dark:text-teal-300 hover:underline cursor-pointer"
+                  >
+                    {order.chungTuGiaoHang?.hinhAnh?.length ? "Bổ sung / sửa bằng chứng →" : "+ Thêm bằng chứng giao hàng"}
+                  </button>
+                )}
+              </div>
+
+              {order.chungTuGiaoHang?.hinhAnh?.length ? (
+                <div className="flex flex-wrap gap-2">
+                  {order.chungTuGiaoHang.hinhAnh.map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() =>
+                        onZoomProof?.(f.dataUrl, `${order.maPhieu} · Bằng chứng giao hàng`)
+                      }
+                      className="h-16 w-16 rounded-xl overflow-hidden border border-teal-200 bg-white shadow-2xs hover:ring-2 hover:ring-teal-500 transition cursor-zoom-in"
+                    >
+                      <img src={f.dataUrl} alt={f.name} className="h-full w-full object-cover" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500">Chưa có ảnh bằng chứng đính kèm.</div>
+              )}
+
+              {order.chungTuGiaoHang?.ghiChu && (
+                <div className="text-xs text-slate-700 dark:text-slate-200 bg-white/80 dark:bg-slate-900 rounded-xl border border-teal-200/70 px-3 py-2">
+                  <b>Ghi chú giao:</b> {order.chungTuGiaoHang.ghiChu}
+                  {order.chungTuGiaoHang.nguoiGiao && (
+                    <span className="ml-2 text-[11px] text-slate-500">
+                      · {order.chungTuGiaoHang.nguoiGiao}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
