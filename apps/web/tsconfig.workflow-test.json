@@ -38,6 +38,7 @@
     "src/lib/zalo-slip-intake.test.ts",
     "src/lib/bo-soc-builder.test.ts",
     "src/lib/phieu-dat-bo-helpers.test.ts",
+    "src/lib/lenh-cat-bao-gia-pdf.test.ts",
     "src/app/(main)/phieu-dat-ncc-phu-lieu/phieu-dat-ncc-utils.test.ts"
   ]
 }
