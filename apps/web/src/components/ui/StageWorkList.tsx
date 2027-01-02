@@ -571,7 +571,7 @@ export function StageWorkList({
   }, [filteredAndSortedList, stage]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 w-full max-w-full min-w-0 overflow-x-hidden">
       {/* ===== BỘ ĐIỀU KHIỂN & BỘ LỌC CHUẨN ERP ===== */}
       <div className="bg-white/95 backdrop-blur-md rounded-2xl border border-slate-200/90 shadow-sm p-3 sm:p-3.5 space-y-2.5 sm:space-y-3">
         {/* Hàng 1: Tabs Trạng thái và Toggle View (Mặc định Dạng Danh Sách) */}

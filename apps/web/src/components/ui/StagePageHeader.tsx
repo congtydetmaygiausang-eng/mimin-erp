@@ -51,7 +51,7 @@ export function StagePageHeader({
         </div>
 
         {actions && (
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:justify-end items-stretch sm:items-center gap-2 w-full sm:w-auto max-w-full shrink-0">
             {actions}
           </div>
         )}

@@ -50,6 +50,7 @@ QUY TẮC BẮT BUỘC:
    - CHỐNG NHẦM HÌNH IN / LOGO NGỰC: Chữ in, hình in hoặc thêu nằm ở giữa ngực (2 bên sườn trái/phải của áo vẫn CÙNG 1 MÀU VẢI) tuyệt đối KHÔNG phải đường cắt phối rã rập → đặt anatomicalCut.isGraphicPrintOnly = true và anatomicalCut.cutShape = "none"!
    - ĐỊNH VỊ MỐC GIẢI PHẪU (imageLandmarks): Đo tọa độ % chiều cao ảnh (0..100 từ mép trên ảnh xuống mép dưới) của chân cổ áo (neckY), ngang nách áo (armpitY) và mép gấu lai áo (hemY). Nếu trên THÂN hoặc TAY thật sự có đường nối hai mảnh vải khác màu chạy xuyên từ mép sườn trái sang mép sườn phải, đo thêm cutLeftY, cutMidY, cutRightY (%) và đặt targetRegion ("torso" | "sleeve") + cutShape ("horizontal" | "diagonal" | "v_cut" | "vertical_side").
    - CHỈ đặt spliceCut.axis = "horizontal" | "vertical" | "diagonal" khi trên THÂN hoặc TAY thật sự có mảng vải phối màu khác ghép nối vào nhau. Nếu thân áo trơn 1 màu, đặt spliceCut.axis = "none".
+   - NHẬN DIỆN BO CỔ SỌC (CHỈ Áo Polo / Cổ trụ): Quan sát kỹ mép ngoài 2 lá cổ áo polo và viền bo tay xem bo cổ là Bo trơn hay Bo có đường sọc mảnh (1 sọc / 2 sọc / 3 sọc / sọc biên). Ghi rõ màu nền của bo cổ (`mauNenLabelVi` + `mauNenHex`) và màu đường sọc trên bo cổ (`mauSocLabelVi` + `mauSocHex`, VD: Trắng, Đen, Xanh đen, Kem, Đỏ đô) vào `collarSpec` để bên sản xuất tiến hành đặt dệt bo cổ với NCC!
    - Nếu file .PLT đang chứa cả mảnh thân trơn lẫn mảnh phối sườn/tay phối (VD: TT SUON, TAY PHOI) nhưng ảnh mẫu KHÔNG có phối sườn / không có phối tay, bắt buộc đặt included = false cho mảnh thừa đó để tiết kiệm vải và không cắt nhầm!
    - Phân nhóm màu:
      * "chinh": Vải chính chiếm diện tích lớn nhất (Thân trước, Thân sau, Tay chính, và Trụ nút nếu trụ đồng màu thân).
@@ -75,6 +76,17 @@ Trả về DUY NHẤT JSON đúng cấu trúc sau (không kèm giải thích ngo
     "hasSidePanelSplice": false,
     "hasColorBlockTorso": false,
     "hasPlacketContrast": false
+  },
+  "collarSpec": {
+    "hasStripe": true,
+    "kieuBo": "Bo cổ sọc | Bo cổ + Bo tay sọc | Bo trơn",
+    "mauNenLabelVi": "Màu nền bo cổ, VD: Kem vàng / Xám chì",
+    "mauNenHex": "#EFE5C8",
+    "soSoc": "1 sọc | 2 sọc | 3 sọc | Sọc biên",
+    "mauSocLabelVi": "Màu đường sọc trên bo cổ, VD: Xanh đen / Đen / Trắng",
+    "mauSocHex": "#1B2845",
+    "matchedNenMaVT": "Mã maVT trong KHO VẢI hoặc null",
+    "matchedSocMaVT": "Mã maVT trong KHO VẢI hoặc null"
   },
   "colors": [
     {

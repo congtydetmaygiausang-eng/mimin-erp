@@ -81,12 +81,25 @@ export interface GarmentAnatomicalCutHint {
   reason: string;
 }
 
+export interface DetectedCollarStripeResult {
+  coSoc: boolean;
+  kieuBo: "Bo cổ sọc" | "Bo cổ + Bo tay sọc" | "Bo trơn";
+  mauNen: string;
+  mauNenHex: string;
+  soSoc: string;
+  mauSoc: string;
+  mauSocHex?: string;
+  confidence?: number;
+  method?: "local-vision" | "gemini-vision" | "openai-vision";
+}
+
 export interface GarmentPhotoAnalysisResult {
   colors: DetectedColorCluster[];
   assignments: SuggestedPieceAssignment[];
   suggestedSpliceRules: PatternSpliceRule[];
   detectedStyle?: string;
   garmentFeatures?: GarmentStructuralFeatures;
+  collarSpec?: DetectedCollarStripeResult;
   anatomicalCut?: GarmentAnatomicalCutHint;
   masterRecommendation?: MasterRecommendation;
   missingAiKey?: boolean;
@@ -304,6 +317,252 @@ function dominantColorOf(pixels: RgbColor[]): RgbColor | null {
   return buckets[0]?.center || null;
 }
 
+function lumOfRgb(c: RgbColor): number {
+  return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+}
+
+function resolveStandardMiminColorName(
+  rgb: RgbColor,
+  khoVai: KhoVai[],
+  labelHint?: string,
+  customHexOverrides?: Record<string, string>
+): string {
+  const { r, g, b } = rgb;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const lum = lumOfRgb(rgb) / 255;
+  const sat = max === 0 ? 0 : (max - min) / max;
+
+  // Chuẩn hóa trắng/đen/xám trung tính trước khi fallback sang Kho Vải để sọc trắng trên áo tối không bị đoán lệch
+  if (lum > 0.87 && sat < 0.14) return "TRẮNG";
+  if (lum < 0.15 && sat < 0.24) return "ĐEN THƯỜNG";
+
+  const matched =
+    (labelHint
+      ? matchLabelToKhoVai(labelHint, rgbToHex(rgb), khoVai, customHexOverrides)
+      : undefined) || matchClusterToKhoVai(rgb, khoVai, customHexOverrides);
+
+  if (matched?.mauSac) {
+    return matched.mauSac.trim().toUpperCase();
+  }
+  return (labelHint || classifyVietnameseColorName(rgb)).trim().toUpperCase();
+}
+
+function stripeContrastScore(px: RgbColor, base: RgbColor): number {
+  const d = colorDist(px, base);
+  const lumDiff = Math.abs(lumOfRgb(px) - lumOfRgb(base));
+  return Math.max(d, lumDiff * 1.18);
+}
+
+/**
+ * Quét chi tiết 2 cánh bo cổ áo polo (trái & phải, né nhãn mác giữa cổ) kết hợp đối chiếu viền bo tay
+ * để nhận diện chính xác: Màu nền bo cổ, Có sọc hay không, Số sọc (1/2/3 sọc) & Màu sọc trên bo cổ.
+ */
+export function detectCollarStripeFromRegions(params: {
+  pixels: Uint8ClampedArray;
+  width: number;
+  height: number;
+  fgMask: Uint8Array;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  primaryBodyRgb: RgbColor;
+  khoVai: KhoVai[];
+  customHexOverrides?: Record<string, string>;
+}): DetectedCollarStripeResult | undefined {
+  const {
+    pixels,
+    width,
+    height,
+    fgMask,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    primaryBodyRgb,
+    khoVai,
+    customHexOverrides,
+  } = params;
+
+  const fgW = Math.max(1, maxX - minX);
+  const fgH = Math.max(1, maxY - minY);
+  const getPx = (x: number, y: number): RgbColor => {
+    const idx = (y * width + x) * 4;
+    return { r: pixels[idx], g: pixels[idx + 1], b: pixels[idx + 2] };
+  };
+
+  // Cho phép giữ lại các vạch sọc sáng màu (trắng/kem) nằm xen giữa vải áo/cổ dù trùng màu nền studio
+  const isClothPixel = (x: number, y: number): boolean => {
+    if (fgMask[y * width + x]) return true;
+    if (pixels[(y * width + x) * 4 + 3] < 120) return false;
+    let hasAbove = false;
+    for (let dy = 1; dy <= 8 && y - dy >= minY; dy++) {
+      if (fgMask[(y - dy) * width + x]) {
+        hasAbove = true;
+        break;
+      }
+    }
+    if (!hasAbove) return false;
+    for (let dy = 1; dy <= 8 && y + dy <= maxY; dy++) {
+      if (fgMask[(y + dy) * width + x]) return true;
+    }
+    return false;
+  };
+
+  const sampleBox = (x1Pct: number, x2Pct: number, y1Pct: number, y2Pct: number) => {
+    const x1 = Math.max(0, Math.floor(minX + fgW * x1Pct));
+    const x2 = Math.min(width - 1, Math.floor(minX + fgW * x2Pct));
+    const y1 = Math.max(0, Math.floor(minY + fgH * y1Pct));
+    const y2 = Math.min(height - 1, Math.floor(minY + fgH * y2Pct));
+    const pts: RgbColor[] = [];
+    for (let y = y1; y <= y2; y++) {
+      for (let x = x1; x <= x2; x++) {
+        if (isClothPixel(x, y)) pts.push(getPx(x, y));
+      }
+    }
+    return { pts, x1, x2, y1, y2 };
+  };
+
+  // Tách 2 cánh cổ (tránh khe nhãn mác trung tâm x=0.47..0.53) + 2 viền bo tay
+  const leftWing = sampleBox(0.35, 0.46, 0.03, 0.21);
+  const rightWing = sampleBox(0.54, 0.65, 0.03, 0.21);
+  const collarAllPts = [...leftWing.pts, ...rightWing.pts];
+  if (collarAllPts.length < 18) return undefined;
+
+  const collarBuckets = quantizeBuckets(collarAllPts, 28, 6);
+  const collarBaseRgb = collarBuckets[0]?.center || primaryBodyRgb;
+  const mauNen = resolveStandardMiminColorName(
+    collarBaseRgb,
+    khoVai,
+    undefined,
+    customHexOverrides
+  );
+  const mauNenHex = rgbToHex(collarBaseRgb);
+
+  const isStripeCandidate = (px: RgbColor): boolean =>
+    stripeContrastScore(px, collarBaseRgb) >= 38;
+
+  const leftContrast = leftWing.pts.filter(isStripeCandidate);
+  const rightContrast = rightWing.pts.filter(isStripeCandidate);
+  const allContrast = [...leftContrast, ...rightContrast];
+
+  const minContrastCount = Math.max(3, Math.floor(collarAllPts.length * 0.012));
+  if (allContrast.length < minContrastCount) {
+    return {
+      coSoc: false,
+      kieuBo: "Bo trơn",
+      mauNen,
+      mauNenHex,
+      soSoc: "",
+      mauSoc: "",
+      method: "local-vision",
+    };
+  }
+
+  const stripeBuckets = quantizeBuckets(allContrast, 30, 4);
+  const topStripe = stripeBuckets[0];
+  if (!topStripe) {
+    return {
+      coSoc: false,
+      kieuBo: "Bo trơn",
+      mauNen,
+      mauNenHex,
+      soSoc: "",
+      mauSoc: "",
+      method: "local-vision",
+    };
+  }
+
+  const stripeRgb = topStripe.center;
+  const mauSoc = resolveStandardMiminColorName(
+    stripeRgb,
+    khoVai,
+    undefined,
+    customHexOverrides
+  );
+
+  // Yêu cầu tính nhất quán: cả 2 cánh cổ cùng có cụm màu sọc, HOẶC bo tay có cùng màu sọc
+  const nearStripe = (px: RgbColor) => colorDist(px, stripeRgb) <= 44;
+  const leftNearCount = leftContrast.filter(nearStripe).length;
+  const rightNearCount = rightContrast.filter(nearStripe).length;
+
+  const leftCuff = sampleBox(0.06, 0.24, 0.36, 0.57);
+  const rightCuff = sampleBox(0.76, 0.94, 0.36, 0.57);
+  const cuffNearCount = [...leftCuff.pts, ...rightCuff.pts].filter(
+    (px) => isStripeCandidate(px) && nearStripe(px)
+  ).length;
+  const hasCuffStripe = cuffNearCount >= 3;
+
+  if ((leftNearCount === 0 || rightNearCount === 0) && !hasCuffStripe) {
+    return {
+      coSoc: false,
+      kieuBo: "Bo trơn",
+      mauNen,
+      mauNenHex,
+      soSoc: "",
+      mauSoc: "",
+      method: "local-vision",
+    };
+  }
+
+  // Nếu màu nền sau chuẩn hóa trùng khít với màu sọc -> không coi là sọc
+  if (mauSoc.toLowerCase() === mauNen.toLowerCase()) {
+    return {
+      coSoc: false,
+      kieuBo: "Bo trơn",
+      mauNen,
+      mauNenHex,
+      soSoc: "",
+      mauSoc: "",
+      method: "local-vision",
+    };
+  }
+
+  // Đếm số vạch sọc (1 sọc / 2 sọc / 3 sọc) dọc theo cột quét 2 cánh cổ
+  const peakCounts: number[] = [];
+  for (const wing of [leftWing, rightWing]) {
+    for (let x = wing.x1; x <= wing.x2; x++) {
+      let inRun = false;
+      let runs = 0;
+      for (let y = wing.y1; y <= wing.y2; y++) {
+        if (!isClothPixel(x, y)) {
+          inRun = false;
+          continue;
+        }
+        const hit = nearStripe(getPx(x, y)) && isStripeCandidate(getPx(x, y));
+        if (hit && !inRun) {
+          runs += 1;
+          inRun = true;
+        } else if (!hit) {
+          inRun = false;
+        }
+      }
+      if (runs > 0) peakCounts.push(runs);
+    }
+  }
+  const freq2OrMore = peakCounts.filter((n) => n === 2).length;
+  const freq3OrMore = peakCounts.filter((n) => n >= 3).length;
+  const soSoc =
+    freq3OrMore >= Math.max(2, Math.floor(peakCounts.length * 0.25))
+      ? "3 sọc"
+      : freq2OrMore >= Math.max(2, Math.floor(peakCounts.length * 0.25))
+        ? "2 sọc"
+        : "1 sọc";
+
+  return {
+    coSoc: true,
+    kieuBo: hasCuffStripe ? "Bo cổ + Bo tay sọc" : "Bo cổ sọc",
+    mauNen,
+    mauNenHex,
+    soSoc,
+    mauSoc,
+    mauSocHex: rgbToHex(stripeRgb),
+    confidence: hasCuffStripe && leftNearCount > 0 && rightNearCount > 0 ? 0.92 : 0.78,
+    method: "local-vision",
+  };
+}
+
 /**
  * Phân tích pixel trên Canvas để lọc nền/móc treo, tách vùng cổ & bo khỏi thân,
  * phát hiện phối màu thực tế và tự đề xuất mảnh rập cần giữ/bỏ trên `.PLT`.
@@ -466,6 +725,18 @@ export function analyzeGarmentPixelGrid(
   }));
 
   const primaryColor = lowerBody || colors[0]?.rgb || { r: 40, g: 40, b: 40 };
+  const collarSpec = detectCollarStripeFromRegions({
+    pixels,
+    width,
+    height,
+    fgMask,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    primaryBodyRgb: primaryColor,
+    khoVai,
+  });
 
   const hasContrastSleeve = Boolean(
     (leftSleeve && colorDist(leftSleeve, primaryColor) > 46) ||
@@ -862,7 +1133,11 @@ export function analyzeGarmentPixelGrid(
   const partsDesc = [
     hasColorBlockTorso ? `Cúp ngang thân (~${bestCutPct}%)` : "Thân liền 1 màu",
     hasContrastSleeve ? "Tay phối khác màu" : hasCuffTrim ? "Tay đồng màu + Bo tay phối" : "Tay đồng màu",
-    hasCollarTrim ? "Bo cổ phối màu" : "Cổ đồng màu",
+    collarSpec?.coSoc
+      ? `${collarSpec.kieuBo} (${collarSpec.soSoc}: Nền ${collarSpec.mauNen} · Sọc ${collarSpec.mauSoc})`
+      : hasCollarTrim
+        ? "Bo cổ phối màu"
+        : "Cổ đồng màu",
     hasSidePanelSplice ? "Có phối sườn" : "Không phối sườn",
   ];
   const colorText = colors.map((c) => `${c.labelVi} (${c.ratioPct}%)`).join(", ");
@@ -873,6 +1148,7 @@ export function analyzeGarmentPixelGrid(
     suggestedSpliceRules,
     detectedStyle: `${features.garmentType} (${features.collarType}) · ${partsDesc.join(" · ")}`,
     garmentFeatures: features,
+    collarSpec,
     anatomicalCut,
     masterRecommendation,
     summary: `Nhận diện (${colors[0]?.labelVi || "1 màu"}): ${colorText || "1 màu chính"}. ${partsDesc.join(". ")}.`,
@@ -967,6 +1243,17 @@ export type EdgeAnalysisPayload = {
   detectedStyle?: string;
   summary?: string;
   garmentFeatures?: Partial<GarmentStructuralFeatures>;
+  collarSpec?: {
+    hasStripe?: boolean;
+    kieuBo?: string;
+    mauNenLabelVi?: string;
+    mauNenHex?: string;
+    soSoc?: string;
+    mauSocLabelVi?: string;
+    mauSocHex?: string;
+    matchedNenMaVT?: string | null;
+    matchedSocMaVT?: string | null;
+  };
   colors?: Array<{
     labelVi: string;
     hex: string;
@@ -1281,12 +1568,63 @@ export async function analyzeGarmentPhotoFile(
         })
       : localResult.masterRecommendation;
 
+    const resolvedCollarSpec: DetectedCollarStripeResult | undefined = (() => {
+      const raw = data.collarSpec;
+      if (!raw) return localResult.collarSpec;
+      const cleanHex = (h?: string) =>
+        h && /^#?[0-9a-fA-F]{6}$/.test(h)
+          ? (h.startsWith("#") ? h.toUpperCase() : `#${h.toUpperCase()}`)
+          : "";
+      const nenHex = cleanHex(raw.mauNenHex);
+      const socHex = cleanHex(raw.mauSocHex);
+      const nenMatched = raw.matchedNenMaVT
+        ? khoVai.find((v) => v.maVT === raw.matchedNenMaVT)
+        : undefined;
+      const socMatched = raw.matchedSocMaVT
+        ? khoVai.find((v) => v.maVT === raw.matchedSocMaVT)
+        : undefined;
+      const nenRgb = parseHexToRgb(nenHex);
+      const socRgb = parseHexToRgb(socHex);
+      const mauNen =
+        nenMatched?.mauSac?.trim().toUpperCase() ||
+        (nenRgb
+          ? resolveStandardMiminColorName(nenRgb, khoVai, raw.mauNenLabelVi)
+          : (raw.mauNenLabelVi || localResult.collarSpec?.mauNen || "").trim().toUpperCase());
+      const mauSoc =
+        socMatched?.mauSac?.trim().toUpperCase() ||
+        (socRgb
+          ? resolveStandardMiminColorName(socRgb, khoVai, raw.mauSocLabelVi)
+          : (raw.mauSocLabelVi || localResult.collarSpec?.mauSoc || "").trim().toUpperCase());
+      const hasStripe = Boolean(raw.hasStripe && mauSoc && mauSoc.toLowerCase() !== mauNen.toLowerCase());
+      if (!hasStripe && localResult.collarSpec?.coSoc) {
+        return localResult.collarSpec;
+      }
+      const kieuRaw = (raw.kieuBo || "").toLowerCase();
+      const kieuBo: DetectedCollarStripeResult["kieuBo"] = !hasStripe
+        ? "Bo trơn"
+        : kieuRaw.includes("tay") || Boolean(normalizedFeatures?.hasCuffTrim)
+          ? "Bo cổ + Bo tay sọc"
+          : "Bo cổ sọc";
+      return {
+        coSoc: hasStripe,
+        kieuBo,
+        mauNen: mauNen || localResult.collarSpec?.mauNen || "",
+        mauNenHex: nenHex || localResult.collarSpec?.mauNenHex || "",
+        soSoc: hasStripe ? (raw.soSoc || localResult.collarSpec?.soSoc || "1 sọc").trim() : "",
+        mauSoc: hasStripe ? mauSoc : "",
+        mauSocHex: hasStripe ? (socHex || localResult.collarSpec?.mauSocHex || "") : undefined,
+        confidence: 0.95,
+        method: data.method === "openai-vision" ? "openai-vision" : "gemini-vision",
+      };
+    })();
+
     return {
       colors,
       assignments,
       suggestedSpliceRules,
       detectedStyle: data.detectedStyle || localResult.detectedStyle,
       garmentFeatures: normalizedFeatures,
+      collarSpec: resolvedCollarSpec,
       anatomicalCut: resolvedAnatomicalCut,
       masterRecommendation,
       summary: data.summary || localResult.summary,
@@ -1302,6 +1640,7 @@ export interface PartKhoVaiMatchResult {
   matchedVai: KhoVai | null;
   primaryCluster: DetectedColorCluster | null;
   trimColorLabels: string[];
+  collarSpec?: DetectedCollarStripeResult;
   method: GarmentPhotoAnalysisResult["method"];
   summary: string;
 }
@@ -1424,8 +1763,18 @@ export function resolvePartColorMatchFromAnalysis(
       analysis.garmentFeatures?.hasContrastSleeve ||
       analysis.garmentFeatures?.hasSidePanelSplice ||
       analysis.garmentFeatures?.hasColorBlockTorso ||
-      analysis.garmentFeatures?.hasPlacketContrast
+      analysis.garmentFeatures?.hasPlacketContrast ||
+      analysis.collarSpec?.coSoc
   );
+
+  if (
+    part === "ao" &&
+    analysis.collarSpec?.coSoc &&
+    analysis.collarSpec.mauSoc &&
+    analysis.collarSpec.mauSoc.toLowerCase() !== primaryColorNameNorm
+  ) {
+    trimColorLabels.push(analysis.collarSpec.mauSoc);
+  }
 
   if (hasRealTrimFeature) {
     for (const cluster of colors) {
@@ -1454,6 +1803,7 @@ export function resolvePartColorMatchFromAnalysis(
     matchedVai,
     primaryCluster,
     trimColorLabels: trimColorLabels.slice(0, 2),
+    collarSpec: part === "ao" ? analysis.collarSpec : undefined,
     method: analysis.method,
     summary: analysis.summary,
   };

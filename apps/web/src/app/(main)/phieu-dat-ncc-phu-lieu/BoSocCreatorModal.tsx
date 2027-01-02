@@ -8,6 +8,7 @@ import { ImageUploader, type UploadedFile } from "@/components/ui/ImageUploader"
 import {
   buildBoSocMaterialSpec,
   buildNextBoSocSku,
+  type BoSocOrderPrefill,
   type BoSocType,
   type BuiltBoSocSpec,
 } from "@/lib/bo-soc-builder";
@@ -48,6 +49,7 @@ interface BoSocCreatorModalProps {
   existingCodes: string[];
   colorPresets: string[];
   initialHint?: string;
+  prefill?: Partial<BoSocOrderPrefill> | null;
   onCreate: (payload: BoSocCreateSubmitPayload) => Promise<void>;
 }
 
@@ -58,6 +60,7 @@ export function BoSocCreatorModal({
   existingCodes,
   colorPresets,
   initialHint = "",
+  prefill = null,
   onCreate,
 }: BoSocCreatorModalProps) {
   const [maMau, setMaMau] = useState("");
@@ -86,21 +89,46 @@ export function BoSocCreatorModal({
   useEffect(() => {
     if (!open) return;
     setMaMau(buildNextBoSocSku(existingCodes));
-    setKieuBo("Bo cổ sọc");
-    setMauNen("TRẮNG");
-    setSoSoc("2 sọc");
-    setMauSoc("ĐEN CM");
+    setKieuBo(prefill?.kieuBo === "Bo cổ + Bo tay sọc" ? "Bo cổ + Bo tay sọc" : "Bo cổ sọc");
+    setMauNen((prefill?.mauNen || "").trim() || "TRẮNG");
+    setSoSoc((prefill?.soSoc || "").trim() || "2 sọc");
+    setMauSoc((prefill?.mauSoc || "").trim() || "ĐEN CM");
     setChieuCao("Cao 8.5cm · Dài 42cm");
-    setGhiChuDet(initialHint && !initialHint.toLowerCase().includes("bo") ? initialHint : "");
+    const prefillNote = [
+      prefill?.lenhCatId ? `Lệnh cắt: ${prefill.lenhCatId}` : "",
+      prefill?.maSP ? `Mã SP: ${prefill.maSP}` : "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    setGhiChuDet(
+      prefillNote ||
+        (initialHint && !initialHint.toLowerCase().includes("bo") ? initialHint : "")
+    );
     setCustomTenMau("");
     setTenManuallyEdited(false);
-    setSoLuongStr("200");
+    setSoLuongStr(
+      prefill?.soLuong && prefill.soLuong > 0 ? String(Math.round(prefill.soLuong)) : "200"
+    );
     setDonGiaMuaStr("6500");
     setDonGiaBanStr("9000");
-    setFiles([]);
+    setFiles(
+      prefill?.hinhAnhAo
+        ? [
+            {
+              id: "prefill-ao",
+              name: "Mẫu áo tham chiếu",
+              type: "image/jpeg",
+              size: 0,
+              dataUrl: prefill.hinhAnhAo,
+              category: "Ảnh sản phẩm",
+              uploadedAt: new Date().toISOString(),
+            },
+          ]
+        : []
+    );
     setSaveToWarehouse(true);
     setSubmitting(false);
-  }, [open, existingCodes, initialHint]);
+  }, [open, existingCodes, initialHint, prefill]);
 
   const builtSpec = useMemo(() => {
     const base = buildBoSocMaterialSpec(

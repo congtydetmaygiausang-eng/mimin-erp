@@ -612,3 +612,63 @@ test("resolveMauDisplayName va khop anh kho khi mau.ten bi trong giong LC-2026-0
   assert.equal(bo14?.mauAoChiTiet?.[0]?.tenMau, "TRẮNG");
   assert.equal(bo14?.hinhAnhVatTu, "https://example.com/bo-14.jpg");
 });
+
+test("phanTichVatTuLenhCat boc tach chinh xac boCoSoc theo mau nen + mau soc de dat NCC bo co", () => {
+  const lc = makeLenhCat({
+    id: "LC-2026-0435",
+    loaiSP: "AoTru",
+    dsMau: [
+      {
+        ten: "KEM VÀNG",
+        maVai: "VAI-36",
+        dinhMuc: 0.3026,
+        slDuKien: 80,
+        ghiChu: "",
+        img: "https://example.com/kem.jpg",
+        phanBoSize: [],
+        boCoTheoMau: "boSoc",
+        boCoSoc: {
+          coSoc: true,
+          kieuBo: "Bo cổ + Bo tay sọc",
+          mauNen: "KEM VÀNG",
+          soSoc: "1 sọc",
+          mauSoc: "XANH ĐEN CM",
+          tuDongNhanDien: true,
+        },
+      },
+    ],
+    dsPhuLieu: [],
+  });
+
+  const kqUnmatched = phanTichVatTuLenhCat(lc, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: MOCK_KHO_PL,
+    nhaCungCapList: MOCK_NCC,
+  });
+  assert.equal(kqUnmatched.boItems.length, 1);
+  assert.equal(kqUnmatched.boItems[0].canDung, 80);
+  assert.equal(kqUnmatched.boItems[0].matchedInKho, false);
+  assert.ok(kqUnmatched.boItems[0].tenVT.includes("KEM VÀNG"));
+  assert.ok(kqUnmatched.boItems[0].tenVT.includes("XANH ĐEN CM"));
+
+  const khoWithSoc: KhoVatTuInput[] = [
+    ...MOCK_KHO_PL,
+    {
+      maVT: "BO-SOC-009",
+      tenVT: "Bo cổ + Bo tay 1 sọc KEM VÀNG · Sọc XANH ĐEN CM",
+      loai: "Bo cổ + Bo tay sọc",
+      mauSac: "Nền KEM VÀNG · Sọc XANH ĐEN CM",
+      dvt: "bộ",
+      donGia: 6500,
+      tonKho: 80,
+    },
+  ];
+  const kqMatched = phanTichVatTuLenhCat(lc, {
+    khoVaiList: MOCK_KHO_VAI,
+    khoPhuLieuList: khoWithSoc,
+    nhaCungCapList: MOCK_NCC,
+  });
+  assert.equal(kqMatched.boItems[0].sku, "BO-SOC-009");
+  assert.equal(kqMatched.boItems[0].matchedInKho, true);
+  assert.equal(kqMatched.boItems[0].trangThai, "du");
+});

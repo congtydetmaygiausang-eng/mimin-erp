@@ -418,7 +418,7 @@ export default function CongViecCatPage() {
 
 
   return (
-    <div className="space-y-5 animate-fade-in">
+    <div className="space-y-5 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
       {/* Header đồng bộ PWA Mobile & Desktop */}
       <StagePageHeader
         title="Tổ Cắt – Công việc"

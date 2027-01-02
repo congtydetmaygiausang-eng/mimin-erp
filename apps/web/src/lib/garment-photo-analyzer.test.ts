@@ -3,6 +3,8 @@ import test from "node:test";
 import type { MauVai } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
 import {
+  analyzeGarmentPixelGrid,
+  createColorProbeTemplates,
   matchClusterToKhoVai,
   matchLabelToKhoVai,
   resolvePartColorMatchFromAnalysis,
@@ -186,4 +188,213 @@ test("applyDetectedFabricToMauSafe auto-fills empty Ao/Quan fabric without overw
   assert.equal(protectedApply.applied, false);
   assert.equal(protectedApply.reason, "existing_fabric_kept");
   assert.equal(protectedApply.nextMau.maVai, "VAI-10");
+});
+
+function buildSyntheticPoloPixels(opts: {
+  width: number;
+  height: number;
+  bodyRgb: [number, number, number];
+  stripeRgb?: [number, number, number];
+  includeCuffStripe?: boolean;
+  doubleStripe?: boolean;
+}): Uint8ClampedArray {
+  const { width, height, bodyRgb, stripeRgb, includeCuffStripe = true, doubleStripe = false } = opts;
+  const buf = new Uint8ClampedArray(width * height * 4);
+  const fillPx = (x: number, y: number, rgb: [number, number, number]) => {
+    const idx = (y * width + x) * 4;
+    buf[idx] = rgb[0];
+    buf[idx + 1] = rgb[1];
+    buf[idx + 2] = rgb[2];
+    buf[idx + 3] = 255;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // Nền trắng tinh xung quanh ngoài biên áo
+      fillPx(x, y, [248, 248, 248]);
+      const inBody =
+        x >= Math.floor(width * 0.22) &&
+        x <= Math.floor(width * 0.78) &&
+        y >= Math.floor(height * 0.08) &&
+        y <= Math.floor(height * 0.90);
+      const inSleeve =
+        ((x >= Math.floor(width * 0.12) && x <= Math.floor(width * 0.24)) ||
+          (x >= Math.floor(width * 0.76) && x <= Math.floor(width * 0.88))) &&
+        y >= Math.floor(height * 0.22) &&
+        y <= Math.floor(height * 0.56);
+      if (inBody || inSleeve) {
+        fillPx(x, y, bodyRgb);
+      }
+    }
+  }
+
+  if (stripeRgb) {
+    // 2 lá bo cổ trái & phải (fg y ~ 0.04..0.20)
+    const fgTop = Math.floor(height * 0.08);
+    const fgH = Math.floor(height * 0.82);
+    const fgLeft = Math.floor(width * 0.12);
+    const fgW = Math.floor(width * 0.76);
+
+    const stripeRow1 = fgTop + Math.floor(fgH * 0.14);
+    const stripeRow2 = fgTop + Math.floor(fgH * 0.18);
+    for (const [x1p, x2p] of [
+      [0.37, 0.45],
+      [0.55, 0.63],
+    ]) {
+      const xStart = fgLeft + Math.floor(fgW * x1p);
+      const xEnd = fgLeft + Math.floor(fgW * x2p);
+      for (let x = xStart; x <= xEnd; x++) {
+        fillPx(x, stripeRow1, stripeRgb);
+        if (doubleStripe) fillPx(x, stripeRow2, stripeRgb);
+      }
+    }
+
+    if (includeCuffStripe) {
+      const cuffRow = fgTop + Math.floor(fgH * 0.48);
+      for (const [x1p, x2p] of [
+        [0.09, 0.20],
+        [0.80, 0.91],
+      ]) {
+        const xStart = fgLeft + Math.floor(fgW * x1p);
+        const xEnd = fgLeft + Math.floor(fgW * x2p);
+        for (let x = xStart; x <= xEnd; x++) {
+          fillPx(x, cuffRow, stripeRgb);
+        }
+      }
+    }
+  }
+
+  return buf;
+}
+
+test("analyzeGarmentPixelGrid nhan dien dung mau soc bo co tren ao polo Kem Vang & Xam Chi 035 va bo qua ao tron", () => {
+  const khoWithKemAndNavy: KhoVai[] = [
+    ...SAMPLE_KHO_VAI,
+    makeKhoVai({
+      maVT: "VAI-36",
+      tenVT: "Vải Cá Sấu Kem Vàng",
+      mauSac: "KEM VÀNG",
+      donGia: 70000,
+      tonKho: 31.58,
+    }),
+    makeKhoVai({
+      maVT: "VAI-12",
+      tenVT: "Vải Cá Sấu Xanh Đen CM",
+      mauSac: "XANH ĐEN CM",
+      donGia: 65000,
+      tonKho: 200,
+    }),
+  ];
+
+  const probe = createColorProbeTemplates("ao", false);
+
+  // Case 1: Kem vàng + sọc Đen / Xanh đen trên bo cổ & bo tay
+  const kemNavyBuf = buildSyntheticPoloPixels({
+    width: 160,
+    height: 160,
+    bodyRgb: [224, 210, 178],
+    stripeRgb: [26, 38, 66],
+    includeCuffStripe: true,
+  });
+  const kemAnalysis = analyzeGarmentPixelGrid(kemNavyBuf, 160, 160, probe, khoWithKemAndNavy);
+  assert.equal(kemAnalysis.collarSpec?.coSoc, true);
+  assert.equal(kemAnalysis.collarSpec?.kieuBo, "Bo cổ + Bo tay sọc");
+  assert.equal(kemAnalysis.collarSpec?.mauNen, "KEM VÀNG");
+  assert.ok(
+    kemAnalysis.collarSpec?.mauSoc === "XANH ĐEN CM" ||
+      kemAnalysis.collarSpec?.mauSoc === "ĐEN THƯỜNG"
+  );
+
+  // Case 2: Xám chì 035 + 2 sọc Trắng trên bo cổ
+  const xamTrangBuf = buildSyntheticPoloPixels({
+    width: 160,
+    height: 160,
+    bodyRgb: [83, 93, 98],
+    stripeRgb: [246, 246, 246],
+    includeCuffStripe: false,
+    doubleStripe: true,
+  });
+  const xamAnalysis = analyzeGarmentPixelGrid(xamTrangBuf, 160, 160, probe, khoWithKemAndNavy);
+  assert.equal(xamAnalysis.collarSpec?.coSoc, true);
+  assert.equal(xamAnalysis.collarSpec?.kieuBo, "Bo cổ sọc");
+  assert.equal(xamAnalysis.collarSpec?.soSoc, "2 sọc");
+  assert.equal(xamAnalysis.collarSpec?.mauNen, "XÁM CHÌ 035");
+  assert.equal(xamAnalysis.collarSpec?.mauSoc, "TRẮNG");
+
+  // Case 3: Áo polo trơn không sọc
+  const plainBuf = buildSyntheticPoloPixels({
+    width: 160,
+    height: 160,
+    bodyRgb: [83, 93, 98],
+  });
+  const plainAnalysis = analyzeGarmentPixelGrid(plainBuf, 160, 160, probe, khoWithKemAndNavy);
+  assert.equal(plainAnalysis.collarSpec?.coSoc, false);
+  assert.equal(plainAnalysis.collarSpec?.kieuBo, "Bo trơn");
+});
+
+test("applyDetectedFabricToMauSafe tu dong dien boCoSoc khi anh da chon san ma vai VAI-36 ma khong ghi de vai", () => {
+  const existingKem: MauVai = {
+    ten: "KEM VÀNG",
+    maSKU: "KEM VÀNG",
+    maVai: "VAI-36",
+    dinhMuc: 0.3026,
+    slDuKien: 80,
+    ghiChu: "",
+    img: "",
+    phanBoSize: [],
+  };
+
+  const kemVai = makeKhoVai({
+    maVT: "VAI-36",
+    tenVT: "Vải Cá Sấu Kem Vàng",
+    mauSac: "KEM VÀNG",
+    donGia: 70000,
+    tonKho: 31.58,
+  });
+
+  const outcome = applyDetectedFabricToMauSafe({
+    mauHienTai: existingKem,
+    vai: SAMPLE_KHO_VAI[3], // thử truyền nhầm VAI-10 nhưng protection bật -> không ghi đè VAI-36
+    phan: "ao",
+    allowOverwriteExisting: false,
+    allowCollarStripeUpdate: true,
+    detectedCollarSpec: {
+      coSoc: true,
+      kieuBo: "Bo cổ + Bo tay sọc",
+      mauNen: "KEM VÀNG",
+      mauNenHex: "#E0D2B2",
+      soSoc: "1 sọc",
+      mauSoc: "XANH ĐEN CM",
+      mauSocHex: "#1A2642",
+      method: "local-vision",
+    },
+  });
+
+  assert.equal(outcome.applied, true);
+  assert.equal(outcome.reason, "collar_stripe_updated");
+  assert.equal(outcome.nextMau.maVai, "VAI-36"); // không ghi đè mã vải đang chọn
+  assert.equal(outcome.nextMau.boCoTheoMau, "boSoc");
+  assert.equal(outcome.nextMau.boCoSoc?.mauSoc, "XANH ĐEN CM");
+  assert.deepEqual(outcome.nextMau.mauPhoi, ["XANH ĐEN CM"]);
+
+  // Khi cùng mã vải VAI-36 vẫn giữ nguoi dùng & thêm boCoSoc
+  const sameOutcome = applyDetectedFabricToMauSafe({
+    mauHienTai: { ...existingKem, boCoTheoMau: "ao" },
+    vai: kemVai,
+    phan: "ao",
+    allowOverwriteExisting: false,
+    allowCollarStripeUpdate: true,
+    detectedCollarSpec: {
+      coSoc: true,
+      kieuBo: "Bo cổ sọc",
+      mauNen: "KEM VÀNG",
+      mauNenHex: "#E0D2B2",
+      soSoc: "1 sọc",
+      mauSoc: "XANH ĐEN CM",
+      method: "local-vision",
+    },
+  });
+  // Đã chọn chủ động "Màu áo" từ trước -> không ép chuyển boCoTheoMau sang "boSoc"
+  assert.equal(sameOutcome.nextMau.boCoTheoMau, "ao");
+  assert.equal(sameOutcome.nextMau.boCoSoc?.mauSoc, "XANH ĐEN CM");
 });

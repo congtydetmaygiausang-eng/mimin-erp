@@ -789,6 +789,8 @@ export function LenhCatListView({
     const actionColWidth =
       stage === "lenh-cat"
         ? 248
+        : stage === "cat"
+        ? 264
         : isCompactProgressStage
         ? hasExtraAction && hasReceiveOrTransfer
           ? 258
@@ -838,19 +840,19 @@ export function LenhCatListView({
     return [
       ...(selectable ? [32] : []), // Checkbox
       30,  // # STT
-      56,  // Ảnh
-      78,  // Mã SP
-      76,  // Loại SP
-      112, // Thương Hiệu
-      160, // Lệnh Cắt & Sản Phẩm
-      108, // Hạn Giao
-      74,  // Kế Hoạch
-      72,  // SL Đạt / Cắt TT
-      74,  // Lỗi / Hụt
-      108, // Người phụ trách
-      96,  // Trạng Thái
-      96,  // Màu Sắc
-      82,  // In / Thêu
+      52,  // Ảnh
+      74,  // Mã SP
+      74,  // Loại SP
+      108, // Thương Hiệu
+      152, // Lệnh Cắt & Sản Phẩm
+      104, // Hạn Giao
+      70,  // Kế Hoạch
+      68,  // SL Đạt / Cắt TT
+      68,  // Lỗi / Hụt
+      102, // Người phụ trách
+      94,  // Trạng Thái
+      94,  // Màu Sắc
+      88,  // In / Thêu
       actionColWidth, // Thao Tác
     ];
   }, [selectable, stage, isCompactProgressStage, onTransferStageClick, onReceiveStageClick, extraActionLabel]);
@@ -2871,7 +2873,157 @@ export function LenhCatListView({
                       </td>
 
                       {/* Thao tác */}
-                      <td rowSpan={sharedRowSpan} className="py-2.5 pl-2 pr-2.5 text-right align-middle">
+                      <td rowSpan={sharedRowSpan} className="py-2.5 pl-2 pr-2.5 text-right align-middle overflow-hidden">
+                        {stage === "cat" ? (
+                          <div className="w-full max-w-[248px] ml-auto space-y-1.5">
+                            {/* Hàng 1: Hành động chính (Chuyển khâu / Nhận việc + Nhập SL) */}
+                            <div className="flex items-center justify-end gap-1.5">
+                              {transferBtnMeta?.kind === "ready" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onTransferStageClick!(lc)}
+                                    className={`flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-white font-bold text-[11px] shadow-2xs transition-all whitespace-nowrap active:scale-95 cursor-pointer ${
+                                      transferBtnMeta.isPartialQc
+                                        ? "bg-emerald-600 hover:bg-emerald-700"
+                                        : "bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700"
+                                    }`}
+                                    title={transferBtnMeta.title}
+                                  >
+                                    <ArrowRight className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">{transferBtnMeta.label}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
+                                    title={nhapSlUi.title}
+                                  >
+                                    {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <CheckSquare className="w-3.5 h-3.5 shrink-0" />}
+                                    <span>{nhapSlUi.label}</span>
+                                  </button>
+                                </>
+                              ) : transferBtnMeta?.kind === "blocked" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onTransferBlockedClick
+                                        ? onTransferBlockedClick(lc, transferBtnMeta.blocker)
+                                        : toast.error(transferBtnMeta.blocker.reason, { duration: 7000 })
+                                    }
+                                    className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[11px] shadow-2xs transition-all whitespace-nowrap active:scale-95 cursor-pointer"
+                                    title={transferBtnMeta.title}
+                                  >
+                                    <AlertTriangle className="w-3 h-3 shrink-0 text-amber-600" />
+                                    <span className="truncate">{transferBtnMeta.label}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
+                                    title={nhapSlUi.title}
+                                  >
+                                    {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <CheckSquare className="w-3.5 h-3.5 shrink-0" />}
+                                    <span>{nhapSlUi.label}</span>
+                                  </button>
+                                </>
+                              ) : receiveBtnMeta?.kind === "receive" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => onReceiveStageClick!(lc)}
+                                    className="flex-1 min-w-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer"
+                                    title={receiveBtnMeta.title}
+                                  >
+                                    <Play className="w-3 h-3 shrink-0" />
+                                    <span className="truncate">{receiveBtnMeta.label}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                                    className={`shrink-0 inline-flex items-center gap-1 px-2 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
+                                    title={nhapSlUi.title}
+                                  >
+                                    {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <CheckSquare className="w-3.5 h-3.5 shrink-0" />}
+                                    <span>{nhapSlUi.label}</span>
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openNhapSLForOrder(lc, colorProgress)}
+                                  className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg font-bold text-[11px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 cursor-pointer ${nhapSlUi.className}`}
+                                  title={nhapSlUi.title}
+                                >
+                                  {nhapSlUi.isComplete ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <CheckSquare className="w-3.5 h-3.5 shrink-0" />}
+                                  <span className="truncate">{nhapSlUi.label}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Hàng 2: Tiện ích (Về Chờ nhận + Bình luận + Menu + Chi tiết) */}
+                            <div className="flex items-center justify-end gap-1">
+                              {receiveBtnMeta?.kind === "reset" && (
+                                <button
+                                  type="button"
+                                  onClick={() => onResetToUnreceivedClick!(lc)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-bold text-[10.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 cursor-pointer"
+                                  title={receiveBtnMeta.title}
+                                >
+                                  <RotateCcw className="w-3 h-3 shrink-0" />
+                                  <span>{receiveBtnMeta.label}</span>
+                                </button>
+                              )}
+
+                              {extraActionLabel && onExtraActionClick && (
+                                <button
+                                  type="button"
+                                  onClick={() => onExtraActionClick(lc)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10.5px] shadow-2xs transition-colors whitespace-nowrap active:scale-95 shrink-0 cursor-pointer"
+                                  title={extraActionLabel}
+                                >
+                                  <ClipboardList className="w-3 h-3 shrink-0" />
+                                  <span>{extraActionLabel}</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => setCommentRowId(isCommentOpen ? null : lc.id)}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors shrink-0 whitespace-nowrap cursor-pointer ${
+                                  isCommentOpen
+                                    ? "bg-teal-600 text-white border-teal-600 shadow-xs"
+                                    : commentCount > 0
+                                    ? "bg-teal-50 hover:bg-teal-100 text-teal-800 border-teal-200"
+                                    : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                                title={`Bình luận (${commentCount}) — Mở bình luận & tag @ nhân sự phụ trách`}
+                              >
+                                <MessageSquare className="w-3 h-3" />
+                                <span>{commentCount}</span>
+                              </button>
+
+                              <RowActionMenu
+                                items={buildOrderRowMenuItems(lc)}
+                                buttonTitle={`Mở menu thao tác cho ${lc.id}`}
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() => setExpandedRowId(isExpanded ? null : lc.id)}
+                                className={`inline-flex items-center gap-1 p-1.5 rounded-lg border text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                                  isExpanded
+                                    ? "bg-teal-50 text-teal-700 border-teal-300"
+                                    : "bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200"
+                                }`}
+                                title={isExpanded ? "Thu gọn" : "Mở chi tiết màu, tiến trình & thao tác khâu"}
+                              >
+                                {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
                         <div className="flex items-center justify-end gap-1 flex-nowrap">
                           {/* Nhập SL (luôn giữ ngoài ở tất cả các khâu) */}
                           <button
@@ -2985,6 +3137,7 @@ export function LenhCatListView({
                             {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                           </button>
                         </div>
+                        )}
                       </td>
                         </>
                       )}
@@ -3199,76 +3352,123 @@ export function LenhCatListView({
                       MIMIN ERP
                     </td>
                   </>
+                ) : stage === "lenh-cat" ? (
+                  <td colSpan={selectable ? 14 : 13} className="p-0">
+                    {(() => {
+                      const prod = summary.lenhCatProd;
+                      const tyLeCut = prod?.tyLeCat ?? summary.tyLe;
+                      return (
+                        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-4 tabular-nums">
+                          {/* Trái: Nhãn Tổng cộng + tách Bộ / Lẻ */}
+                          <div className="min-w-0">
+                            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                              Tổng cộng ({list.length} lệnh sản xuất)
+                            </div>
+                            {prod?.hasBoOrders && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                                <span>
+                                  Gốc cắt:{" "}
+                                  <b className="font-bold text-slate-700">
+                                    {summary.tongCat.toLocaleString("vi-VN")}
+                                  </b>
+                                </span>
+                                <span className="text-slate-300">·</span>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200/80 text-[10.5px] font-bold">
+                                  Bộ ×2: {prod.tongCatBoGoc.toLocaleString("vi-VN")} →{" "}
+                                  {prod.tongCatBoSP.toLocaleString("vi-VN")} SP
+                                </span>
+                                {prod.tongCatLeSP > 0 && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200/80 text-[10.5px] font-bold">
+                                    Áo/Quần lẻ: {prod.tongCatLeSP.toLocaleString("vi-VN")} SP
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Phải: 3 cụm số liệu thẳng hàng, sạch sẽ, không xuống dòng vỡ chữ */}
+                          <div className="flex flex-wrap items-center gap-5 sm:gap-7">
+                            {/* Cụm 1: Kế hoạch & Định lượng vải */}
+                            <div>
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Kế hoạch &amp; Vải
+                              </div>
+                              <div className="mt-0.5 flex items-baseline gap-2 whitespace-nowrap">
+                                <span className="text-sm sm:text-base font-extrabold text-slate-800">
+                                  {(prod?.tongKeHoachSP ?? summary.tongKeHoach).toLocaleString("vi-VN")}
+                                  <span className="ml-1 text-[11px] font-semibold text-slate-400">SP</span>
+                                </span>
+                                {prod?.hasBoOrders && (
+                                  <span className="text-[11px] font-medium text-slate-500">
+                                    (gốc {summary.tongKeHoach.toLocaleString("vi-VN")})
+                                  </span>
+                                )}
+                                {summary.tongKgVai > 0 && (
+                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
+                                    {summary.tongKgVai.toLocaleString("vi-VN", { maximumFractionDigits: 3 })} kg
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Cụm 2: Thực tế cắt & Lỗi */}
+                            <div className="sm:border-l sm:border-slate-200 sm:pl-5">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                Thực tế cắt (quy đổi)
+                              </div>
+                              <div className="mt-0.5 flex items-baseline gap-2.5 whitespace-nowrap">
+                                <span className="text-sm sm:text-base font-black text-emerald-700">
+                                  {(prod?.tongCatSP ?? summary.tongCat).toLocaleString("vi-VN")}
+                                  <span className="ml-1 text-[11px] font-semibold text-emerald-600/80">SP</span>
+                                </span>
+                                <span
+                                  className={`text-xs font-bold ${
+                                    summary.tongLoi > 0 ? "text-rose-600" : "text-slate-400"
+                                  }`}
+                                >
+                                  Lỗi: {summary.tongLoi.toLocaleString("vi-VN")}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Cụm 3: Tiến độ */}
+                            <div className="sm:border-l sm:border-slate-200 sm:pl-5 min-w-[110px]">
+                              <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                <span>Tiến độ cắt</span>
+                                <span className="text-xs font-black text-teal-700">{tyLeCut}%</span>
+                              </div>
+                              <div className="mt-1.5 h-1.5 w-28 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-teal-500 to-emerald-500 transition-all duration-300"
+                                  style={{ width: `${Math.min(100, Math.max(0, tyLeCut))}%` }}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </td>
                 ) : (
                   <>
                     <td colSpan={selectable ? 8 : 7} className="py-3 px-3 uppercase tracking-wider font-black text-slate-700">
                       Tổng cộng ({list.length} lệnh sản xuất)
                     </td>
-                    {stage === "lenh-cat" ? (
-                      <td className="py-3 px-2.5 text-left tabular-nums">
-                        <div className="flex flex-wrap items-baseline gap-1.5">
-                          <span className="font-mono font-black text-slate-800 text-sm">
-                            {summary.tongKeHoach.toLocaleString()}
-                          </span>
-                          <span className="text-[10px] font-normal text-slate-500">
-                            {summary.lenhCatProd?.hasBoOrders ? "đơn vị (KH)" : "SP"}
-                          </span>
-                          {summary.lenhCatProd?.hasBoOrders && (
-                            <span
-                              className="font-mono text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
-                              title="Quy đổi tổng SP kế hoạch (Bộ Tròn & Bộ Trụ ×2 gồm Áo + Quần)"
-                            >
-                              = {summary.lenhCatProd.tongKeHoachSP.toLocaleString()} SP (×2 Bộ)
-                            </span>
-                          )}
-                          {summary.tongKgVai > 0 && (
-                            <span className="font-mono text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded">
-                              {summary.tongKgVai.toLocaleString("vi-VN", { maximumFractionDigits: 3 })} kg
-                            </span>
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-semibold text-slate-600">
-                          <span>
-                            Cắt (quy đổi):{" "}
-                            <span className="font-mono font-black text-emerald-700 text-xs">
-                              {(summary.lenhCatProd?.tongCatSP ?? summary.tongCat).toLocaleString()} SP
-                            </span>
-                          </span>
-                          {summary.lenhCatProd?.hasBoOrders && (
-                            <span className="text-[10px] text-slate-500 font-normal">
-                              (gốc: {summary.tongCat.toLocaleString()}
-                              {summary.lenhCatProd.tongCatBoGoc > 0
-                                ? ` · Bộ ${summary.lenhCatProd.tongCatBoGoc.toLocaleString()}×2=${summary.lenhCatProd.tongCatBoSP.toLocaleString()}`
-                                : ""}
-                              {summary.lenhCatProd.tongCatLeSP > 0
-                                ? ` + Áo/Quần lẻ ${summary.lenhCatProd.tongCatLeSP.toLocaleString()}`
-                                : ""}
-                              )
-                            </span>
-                          )}
-                          <span>·</span>
-                          <span className={summary.tongLoi > 0 ? "text-rose-600 font-bold" : "text-slate-500"}>
-                            Lỗi: <span className="font-mono">{summary.tongLoi.toLocaleString()}</span>
-                          </span>
-                        </div>
+                    <>
+                      <td className="py-3 px-2.5 text-center font-mono font-black text-slate-800 text-sm whitespace-nowrap tabular-nums">
+                        {summary.tongKeHoach.toLocaleString()} <span className="text-[10px] font-normal text-slate-500">SP</span>
                       </td>
-                    ) : (
-                      <>
-                        <td className="py-3 px-2.5 text-center font-mono font-black text-slate-800 text-sm whitespace-nowrap tabular-nums">
-                          {summary.tongKeHoach.toLocaleString()} <span className="text-[10px] font-normal text-slate-500">SP</span>
-                        </td>
-                        <td className="py-3 px-2.5 text-center font-mono font-black text-emerald-800 text-sm whitespace-nowrap tabular-nums">
-                          {summary.tongDat.toLocaleString()} <span className="text-[10px] font-normal text-emerald-600">SP</span>
-                        </td>
-                        <td className="py-3 px-2.5 text-center font-mono font-black text-sm whitespace-nowrap tabular-nums">
-                          {summary.tongLoi > 0 ? (
-                            <span className="text-rose-600">-{summary.tongLoi.toLocaleString()} SP</span>
-                          ) : (
-                            <span className="text-slate-400">0 SP</span>
-                          )}
-                        </td>
-                      </>
-                    )}
+                      <td className="py-3 px-2.5 text-center font-mono font-black text-emerald-800 text-sm whitespace-nowrap tabular-nums">
+                        {summary.tongDat.toLocaleString()} <span className="text-[10px] font-normal text-emerald-600">SP</span>
+                      </td>
+                      <td className="py-3 px-2.5 text-center font-mono font-black text-sm whitespace-nowrap tabular-nums">
+                        {summary.tongLoi > 0 ? (
+                          <span className="text-rose-600">-{summary.tongLoi.toLocaleString()} SP</span>
+                        ) : (
+                          <span className="text-slate-400">0 SP</span>
+                        )}
+                      </td>
+                    </>
                     <td colSpan={2} className="py-3 px-2 text-center text-xs font-bold text-slate-600">
                       Tiến độ: <span className="text-teal-700 font-mono font-black">{summary.tyLe}%</span>
                     </td>
