@@ -475,3 +475,88 @@ test("analyzeGarmentPixelGrid bo qua text banner top & da nguoi mau, tinh dung m
   assert.equal(res1.collarSpec?.mauSoc, "TRẮNG");
   assert.equal(res1.collarSpec?.soSoc, "1 sọc");
 });
+
+test("analyzeGarmentPixelGrid giu dung nen Co Ua 044 khi co ao toi bong nhe va chon dung soc Kem/Trang khi co vien nhoa", () => {
+  const width = 160;
+  const height = 160;
+  const buf = new Uint8ClampedArray(width * height * 4);
+  const setPx = (x: number, y: number, rgb: [number, number, number]) => {
+    const i = (y * width + x) * 4;
+    buf[i] = rgb[0];
+    buf[i + 1] = rgb[1];
+    buf[i + 2] = rgb[2];
+    buf[i + 3] = 255;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      // Nền studio xám sáng
+      setPx(x, y, [224, 224, 224]);
+      const inShirt = y >= 22 && y <= 142 && x >= 38 && x <= 122;
+      const inCollarBand = y >= 22 && y <= 38 && x >= 52 && x <= 108;
+      if (inCollarBand) {
+        // Cổ áo tối bóng nhẹ của Cỏ úa 044 (dễ bị trôi sang Bò 068 #4A452E nếu so RGB thô)
+        setPx(x, y, [78, 70, 42]);
+      } else if (inShirt) {
+        // Thân áo Cỏ úa 044 (#635832) kèm kẻ ô carô kem mảnh
+        const isGrid = x % 14 === 0 || y % 14 === 0;
+        setPx(x, y, isGrid ? [175, 168, 128] : [99, 88, 50]);
+      }
+    }
+  }
+
+  // Vẽ 1 đường sọc kem (#FBF6DB) trên 2 cánh bo cổ kèm 2 viền nhòa biên (50% hòa vào cổ tối)
+  for (const [x1, x2] of [
+    [54, 72],
+    [88, 106],
+  ]) {
+    for (let x = x1; x <= x2; x++) {
+      setPx(x, 28, [164, 152, 110]); // viền nhòa trên
+      setPx(x, 29, [246, 240, 212]); // lõi kem thuần
+      setPx(x, 30, [164, 152, 110]); // viền nhòa dưới
+    }
+  }
+
+  const khoCoUa: KhoVai[] = [
+    ...SAMPLE_KHO_VAI,
+    makeKhoVai({
+      maVT: "VAI-03",
+      tenVT: "KEM 029",
+      mauSac: "KEM 029",
+      donGia: 74000,
+      tonKho: 58,
+    }),
+    makeKhoVai({
+      maVT: "VAI-17",
+      tenVT: "CÀ PHÊ 03",
+      mauSac: "CÀ PHÊ 03",
+      donGia: 74000,
+      tonKho: 32,
+    }),
+    makeKhoVai({
+      maVT: "VAI-18",
+      tenVT: "CỎ ÚA 044",
+      mauSac: "CỎ ÚA 044",
+      donGia: 71786,
+      tonKho: 158,
+    }),
+    makeKhoVai({
+      maVT: "VAI-22",
+      tenVT: "BÒ 068",
+      mauSac: "BÒ 068",
+      donGia: 76825,
+      tonKho: 391,
+    }),
+  ];
+
+  const probe = createColorProbeTemplates("ao", false);
+  const res = analyzeGarmentPixelGrid(buf, width, height, probe, khoCoUa);
+  assert.equal(res.colors[0]?.matchedKhoVai?.maVT, "VAI-18");
+  assert.equal(res.collarSpec?.coSoc, true);
+  assert.equal(res.collarSpec?.mauNen, "CỎ ÚA 044");
+  assert.ok(
+    res.collarSpec?.mauSoc === "KEM 029" || res.collarSpec?.mauSoc === "TRẮNG",
+    `Expected KEM 029 or TRẮNG, got ${res.collarSpec?.mauSoc}`
+  );
+  assert.equal(res.collarSpec?.soSoc, "1 sọc");
+});

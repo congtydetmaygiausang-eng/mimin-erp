@@ -335,4 +335,43 @@ test("buildUniqueFabricColorChoices va filterFabricColorChoices loc dung mau bo 
 
   assert.equal(findFabricColorChoice(choices, "BÒ 068")?.maVT, "VAI-22");
   assert.equal(findFabricColorChoice(choices, "vai-29")?.colorName, "CÀ PHÊ 03");
+
+  // Khi DB ghi maMau dạng mã Pantone (MVA-D0-...) chứ không phải hex #RRGGBB, phải tự tra đúng hex hiệu chuẩn + swatchUrl Kho Vải
+  const pantoneKho = [
+    {
+      maVT: "VAI-17",
+      tenVT: "CÀ PHÊ 03",
+      mauSac: "CÀ PHÊ 03",
+      maMau: "MVA-D0-BR-0-01-00-0068",
+      donGia: 74000,
+      tonKho: 32,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 2,
+      tonCay: 2,
+    },
+    {
+      maVT: "VAI-22",
+      tenVT: "BÒ 068",
+      mauSac: "BÒ 068",
+      maMau: "",
+      donGia: 76825,
+      tonKho: 391,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 20,
+      tonCay: 20,
+    },
+  ] as KhoVai[];
+  const calibratedChoices = buildUniqueFabricColorChoices(pantoneKho);
+  const caPhe = findFabricColorChoice(calibratedChoices, "CÀ PHÊ 03");
+  const bo068 = findFabricColorChoice(calibratedChoices, "BÒ 068");
+  assert.equal(caPhe?.maMau, "#D3AE6D");
+  assert.ok(caPhe?.swatchUrl && caPhe.swatchUrl.length > 0);
+  assert.equal(bo068?.maMau, "#4A452E");
+  assert.ok(bo068?.swatchUrl && bo068.swatchUrl.length > 0);
 });

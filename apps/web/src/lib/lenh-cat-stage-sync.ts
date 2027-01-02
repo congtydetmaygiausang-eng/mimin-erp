@@ -1,6 +1,11 @@
 import type { MauVai, PhanCongGiaCong } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
 import { normalizeSearchText } from "./assignee-search";
+import {
+  readCustomFabricHexOverrides,
+  resolveKnownKhoVaiColorHex,
+} from "./fabric-color-palette";
+import { getFabricSwatchImage } from "./fabric-swatches";
 import { isInTheuStageEntry } from "./in-theu-display";
 
 export type OutsourceStageRole = "in_theu" | "may_ao" | "may_quan";
@@ -264,16 +269,24 @@ export interface KhoVaiColorChoice {
   maVT: string;
   maMoi?: string;
   maMau?: string;
+  swatchUrl?: string;
   tonKho: number;
   donGia: number;
   skus: string[];
 }
 
+const isValidCssHex = (val?: string | null): val is string =>
+  Boolean(val && /^#[0-9a-fA-F]{6}$/.test(val.trim()));
+
 /**
  * Gom nhóm danh sách màu vải duy nhất từ Kho Vải (ưu tiên màu đang còn tồn lên trước)
- * để chọn nhanh cho Màu nền bo / Màu sọc trên bo.
+ * để chọn nhanh cho Màu nền bo / Màu sọc trên bo, kèm mã hex & ảnh swatch chuẩn của Kho Vải.
  */
-export function buildUniqueFabricColorChoices(options: KhoVai[]): KhoVaiColorChoice[] {
+export function buildUniqueFabricColorChoices(
+  options: KhoVai[],
+  customHexOverrides?: Record<string, string>
+): KhoVaiColorChoice[] {
+  const overrides = customHexOverrides ?? readCustomFabricHexOverrides();
   const byColor = new Map<string, KhoVaiColorChoice>();
 
   for (const kv of options) {
@@ -284,22 +297,32 @@ export function buildUniqueFabricColorChoices(options: KhoVai[]): KhoVaiColorCho
 
     const sku = (kv.maMoi || kv.maVT || "").trim();
     const ton = Number(kv.tonKho) || 0;
+    const calibratedHex = resolveKnownKhoVaiColorHex(kv, overrides);
+    const validRawHex = isValidCssHex(kv.maMau) ? kv.maMau.trim().toUpperCase() : undefined;
+    const resolvedHex = validRawHex || calibratedHex || undefined;
+    const rawImg = (kv.hinhAnh || (kv as { imageUrl?: string }).imageUrl || "").trim();
+    const resolvedSwatchUrl = rawImg || getFabricSwatchImage(colorName, sku || kv.maVT);
+
     const existing = byColor.get(key);
     if (existing) {
       existing.tonKho += ton;
       if (sku && !existing.skus.includes(sku)) existing.skus.push(sku);
-      if (!existing.maMau && kv.maMau) existing.maMau = kv.maMau;
+      if (!existing.maMau && resolvedHex) existing.maMau = resolvedHex;
+      if (!existing.swatchUrl && resolvedSwatchUrl) existing.swatchUrl = resolvedSwatchUrl;
       if (!existing.donGia && kv.donGia) existing.donGia = kv.donGia;
       if (ton > 0 && existing.tonKho === ton) {
         existing.maVT = kv.maVT;
         existing.maMoi = kv.maMoi;
+        if (resolvedHex) existing.maMau = resolvedHex;
+        if (resolvedSwatchUrl) existing.swatchUrl = resolvedSwatchUrl;
       }
     } else {
       byColor.set(key, {
         colorName,
         maVT: kv.maVT,
         maMoi: kv.maMoi,
-        maMau: kv.maMau,
+        maMau: resolvedHex,
+        swatchUrl: resolvedSwatchUrl,
         tonKho: ton,
         donGia: kv.donGia || 0,
         skus: sku ? [sku] : [],
