@@ -1030,7 +1030,7 @@ export function DanhSachDonHang({
       ) : (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1040px] text-xs md:text-sm">
+            <table className={`w-full text-xs md:text-sm ${isAccessorySupplier ? "min-w-[860px]" : "min-w-[1040px]"}`}>
               <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                 <tr>
                   {!isAccessorySupplier && (
@@ -1046,13 +1046,13 @@ export function DanhSachDonHang({
                     </th>
                   )}
                   <th className="p-3.5">Mã Phiếu / Ngày Đặt</th>
-                  <th className="p-3.5">Nhà Cung Cấp</th>
-                  <th className="p-3.5">Mục Đích / Khách Hàng</th>
-                  <th className="p-3.5">Vật Tư & Số Lượng</th>
-                  <th className="p-3.5 text-right">Tổng Tiền Đặt NCC</th>
-                  <th className="p-3.5 text-center">Hạn Giao</th>
-                  <th className="p-3.5 text-center">Trạng Thái</th>
-                  <th className="p-3.5 text-center">Thao Tác</th>
+                  {!isAccessorySupplier && <th className="p-3.5">Nhà Cung Cấp</th>}
+                  <th className="p-3.5">Mục Đích · Lệnh Cắt</th>
+                  <th className="p-3.5">Vật Tư &amp; Số Lượng</th>
+                  <th className="p-3.5 text-right whitespace-nowrap">Thành Tiền</th>
+                  <th className="p-3.5 text-center whitespace-nowrap">Hạn Giao</th>
+                  <th className="p-3.5 text-center whitespace-nowrap">Trạng Thái</th>
+                  <th className="p-3.5 text-center whitespace-nowrap w-[235px]">Thao Tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1111,27 +1111,29 @@ export function DanhSachDonHang({
                         </div>
                       </td>
 
-                      {/* Nhà cung cấp đầy đủ */}
-                      <td className="p-3.5 align-top">
-                        <div className="font-bold text-slate-900 dark:text-white leading-snug">
-                          {ncc?.ten_ncc || order.maNcc}
-                        </div>
-                        <div className="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                            {order.maNcc}
-                          </span>
-                          {ncc?.sdt && (
-                            <span className="flex items-center gap-0.5">
-                              <Phone className="h-2.5 w-2.5" /> {ncc.sdt}
+                      {/* Nhà cung cấp đầy đủ (ẩn trên cổng NCC vì mỗi NCC chỉ xem đơn của chính mình) */}
+                      {!isAccessorySupplier && (
+                        <td className="p-3.5 align-top">
+                          <div className="font-bold text-slate-900 dark:text-white leading-snug">
+                            {ncc?.ten_ncc || order.maNcc}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              {order.maNcc}
                             </span>
-                          )}
-                        </div>
-                      </td>
+                            {ncc?.sdt && (
+                              <span className="flex items-center gap-0.5">
+                                <Phone className="h-2.5 w-2.5" /> {ncc.sdt}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                      )}
 
                       {/* Mục đích / Khách hàng & Lệnh cắt */}
-                      <td className="p-3.5 align-top">
+                      <td className="p-3.5 align-top min-w-[165px]">
                         {isInternal ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 whitespace-nowrap">
                             MIMIN (Nội bộ)
                           </span>
                         ) : (
@@ -1145,11 +1147,11 @@ export function DanhSachDonHang({
                           </div>
                         )}
                         {lcDetail.groups.length > 0 && (
-                          <div className="mt-1.5 flex flex-col gap-1 max-w-[230px]">
+                          <div className="mt-1.5 flex flex-col gap-1">
                             {(expandedOrderIds[order.id] ? lcDetail.groups : lcDetail.groups.slice(0, 2)).map((g) => (
                               <div
                                 key={g.lenhCatId}
-                                className="inline-flex items-center gap-1 rounded-md bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800 px-1.5 py-0.5 text-[10.5px]"
+                                className="inline-flex items-center gap-1 rounded-md bg-teal-50/90 dark:bg-teal-950/40 border border-teal-200/80 dark:border-teal-800 px-1.5 py-0.5 text-[10.5px] whitespace-nowrap"
                                 title={[g.lenhCatId, g.maSP, g.tenSP].filter(Boolean).join(" · ")}
                               >
                                 <Scissors className="h-2.5 w-2.5 shrink-0 text-teal-700 dark:text-teal-300" />
@@ -1157,7 +1159,7 @@ export function DanhSachDonHang({
                                   {g.lenhCatId}
                                 </span>
                                 {(g.maSP || g.tenSP) && (
-                                  <span className="font-semibold text-slate-600 dark:text-slate-300 truncate">
+                                  <span className="font-semibold text-slate-600 dark:text-slate-300">
                                     · {g.maSP || g.tenSP}
                                   </span>
                                 )}
@@ -1277,8 +1279,8 @@ export function DanhSachDonHang({
                                           ))}
                                         </div>
                                       ) : (
-                                        <div className="flex flex-wrap items-center gap-1">
-                                          {(isRowExpanded ? rowGallery : rowGallery.slice(0, 3)).map((g, idx) => (
+                                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-1.5">
+                                          {(isRowExpanded ? rowGallery : rowGallery.slice(0, 4)).map((g, idx) => (
                                             <button
                                               key={`${order.id}-row-it-${idx}`}
                                               type="button"
@@ -1291,34 +1293,36 @@ export function DanhSachDonHang({
                                                 });
                                               }}
                                               title={`Bấm xem ảnh màu ${g.colorMeta.displayColorName}`}
-                                              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-50 hover:bg-teal-50 dark:bg-slate-800/60 border border-slate-200/80 hover:border-teal-300 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200 cursor-zoom-in transition"
+                                              className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-slate-50 hover:bg-teal-50 dark:bg-slate-800/60 border border-slate-200/80 hover:border-teal-300 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200 cursor-zoom-in transition min-w-0"
                                             >
-                                              {(g.garmentImage || g.collarImage) && (
-                                                <img
-                                                  src={g.garmentImage || g.collarImage}
-                                                  alt={g.colorMeta.displayColorName}
-                                                  className="h-4 w-4 rounded object-cover border border-slate-200 shrink-0"
+                                              <div className="flex items-center gap-1.5 min-w-0">
+                                                {(g.garmentImage || g.collarImage) && (
+                                                  <img
+                                                    src={g.garmentImage || g.collarImage}
+                                                    alt={g.colorMeta.displayColorName}
+                                                    className="h-5 w-5 rounded object-cover border border-slate-200 shrink-0"
+                                                  />
+                                                )}
+                                                <ColorSwatchBadge
+                                                  maVatTu={g.maVatTu}
+                                                  tenVatTu={g.tenVatTu}
+                                                  mauSac={g.mauSac}
+                                                  quyCach={g.quyCach}
+                                                  className="border-0 bg-transparent px-0 py-0 truncate"
                                                 />
-                                              )}
-                                              <ColorSwatchBadge
-                                                maVatTu={g.maVatTu}
-                                                tenVatTu={g.tenVatTu}
-                                                mauSac={g.mauSac}
-                                                quyCach={g.quyCach}
-                                                className="border-0 bg-transparent px-0 py-0"
-                                              />
-                                              <span className="font-mono font-bold text-emerald-700">
-                                                · {g.soLuong.toLocaleString("vi-VN")} {g.donVi}
+                                              </div>
+                                              <span className="font-mono font-black text-emerald-700 whitespace-nowrap shrink-0">
+                                                {g.soLuong.toLocaleString("vi-VN")} {g.donVi}
                                               </span>
                                             </button>
                                           ))}
-                                          {!isRowExpanded && remainingItems > 0 && (
+                                          {!isRowExpanded && rowGallery.length > 4 && (
                                             <button
                                               type="button"
                                               onClick={toggleRow}
-                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold transition-colors"
+                                              className="inline-flex items-center justify-center rounded-lg px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10.5px] font-bold transition-colors cursor-pointer sm:col-span-2"
                                             >
-                                              +{remainingItems} dòng khác
+                                              +{rowGallery.length - 4} màu khác
                                             </button>
                                           )}
                                         </div>
@@ -1363,125 +1367,141 @@ export function DanhSachDonHang({
                       </td>
 
                       {/* Trạng thái */}
-                      <td className="p-3.5 text-center">
+                      <td className="p-3.5 text-center whitespace-nowrap align-middle">
                         <span
-                          className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-bold border ${statusClass}`}
+                          className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-extrabold border whitespace-nowrap ${statusClass}`}
                         >
                           {getSupplierDisplayStatusLabel(order.trangThai)}
                         </span>
                       </td>
 
-                      {/* Thao tác */}
-                      <td className="p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center justify-center gap-1.5">
-                          {(() => {
-                            const nextStep = isAccessorySupplier ? nextStatus(order, user) : null;
-                            return nextStep ? (
+                      {/* Thao tác bố cục 2 tầng chuyên nghiệp, gọn đều */}
+                      <td className="p-3.5 align-middle" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex flex-col gap-1.5 min-w-[220px]">
+                          <div className="flex items-center gap-1.5">
+                            {(() => {
+                              const nextStep = isAccessorySupplier ? nextStatus(order, user) : null;
+                              return nextStep ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (nextStep === "Đã giao") {
+                                      setDeliveryProofModal({ order, mode: "deliver" });
+                                      return;
+                                    }
+                                    void updateStatus(order.id, nextStep, user?.name || user?.email || "NCC")
+                                      .then(() =>
+                                        toast.success(
+                                          `${order.maPhieu}: đã chuyển sang ${getSupplierDisplayStatusLabel(nextStep)}`
+                                        )
+                                      )
+                                      .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
+                                  }}
+                                  className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg text-white px-3 py-1.5 text-xs font-black transition cursor-pointer whitespace-nowrap shadow-2xs ${
+                                    nextStep === "NCC xác nhận"
+                                      ? "bg-gradient-to-r from-[#0F3D4C] to-emerald-600 hover:from-[#0c323f] hover:to-emerald-700"
+                                      : nextStep === "Đã giao"
+                                      ? "bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-700 hover:to-teal-700"
+                                      : "bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800"
+                                  }`}
+                                  title={`Chuyển đơn sang ${getSupplierDisplayStatusLabel(nextStep)}`}
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    {nextStep === "Đã giao"
+                                      ? "Giao hàng · Bằng chứng"
+                                      : nextStep === "Hoàn thành"
+                                      ? "Hoàn thành"
+                                      : getSupplierDisplayStatusLabel(nextStep)}
+                                  </span>
+                                </button>
+                              ) : null;
+                            })()}
+
+                            {!isAccessorySupplier && onShareZalo && order.trangThai !== "Đã hủy" && (
                               <button
                                 type="button"
-                                onClick={() => {
-                                  if (nextStep === "Đã giao") {
-                                    setDeliveryProofModal({ order, mode: "deliver" });
-                                    return;
-                                  }
-                                  void updateStatus(order.id, nextStep, user?.name || user?.email || "NCC")
-                                    .then(() =>
-                                      toast.success(
-                                        `${order.maPhieu}: đã chuyển sang ${getSupplierDisplayStatusLabel(nextStep)}`
-                                      )
-                                    )
-                                    .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
-                                }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#0F3D4C] hover:bg-[#125263] text-white px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                                title={`Chuyển đơn sang ${getSupplierDisplayStatusLabel(nextStep)}`}
+                                onClick={() => onShareZalo(order)}
+                                className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                                  order.zaloSentAt
+                                    ? "bg-sky-50 hover:bg-sky-100 text-[#0068FF] border-sky-200"
+                                    : "bg-[#0068FF] hover:bg-blue-600 text-white border-[#0068FF]"
+                                }`}
+                                title="Chuyển tiếp phiếu cắt & đơn đặt Bo sang nhóm Zalo NCC"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>{getSupplierDisplayStatusLabel(nextStep)}</span>
+                                <Send className="h-3.5 w-3.5" />
+                                <span>{order.zaloSentAt ? "✓ Zalo" : "Gửi Zalo"}</span>
                               </button>
-                            ) : null;
-                          })()}
+                            )}
+                          </div>
 
-                          {!isAccessorySupplier && onShareZalo && order.trangThai !== "Đã hủy" && (
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => onShareZalo(order)}
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                                order.zaloSentAt
-                                  ? "bg-sky-50 hover:bg-sky-100 text-[#0068FF] border-sky-200"
-                                  : "bg-[#0068FF] hover:bg-blue-600 text-white border-[#0068FF]"
+                              onClick={() => setPrintPreviewOrder({ order, target: "ncc" })}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
+                              title="In phiếu lệnh đặt NCC (chọn khổ A4 / A5 / A6)"
+                            >
+                              <Printer className="h-3 w-3 shrink-0" />
+                              <span>In</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setDefectModalOrder(order)}
+                              className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                getOrderDefectSummary(order).hasOpenDefect
+                                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                                  : getOrderDefectSummary(order).totalDefects > 0
+                                  ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                                  : "bg-white hover:bg-amber-50 text-amber-700 border-amber-200"
                               }`}
-                              title="Chuyển tiếp phiếu cắt & đơn đặt Bo sang nhóm Zalo NCC"
+                              title={isAccessorySupplier ? "Xem & cập nhật xử lý lỗi" : "Báo lỗi / đối soát trừ công nợ NCC"}
                             >
-                              <Send className="h-3.5 w-3.5" />
-                              <span>{order.zaloSentAt ? "✓ Zalo" : "Gửi Zalo"}</span>
+                              <Wrench className="h-3 w-3 shrink-0" />
+                              <span>
+                                {getOrderDefectSummary(order).openDefects > 0
+                                  ? `Lỗi (${getOrderDefectSummary(order).openDefects})`
+                                  : getOrderDefectSummary(order).totalDefects > 0
+                                  ? `Lỗi (${getOrderDefectSummary(order).totalDefects})`
+                                  : isAccessorySupplier
+                                  ? "Lỗi"
+                                  : "Báo lỗi"}
+                              </span>
                             </button>
-                          )}
 
-                          <button
-                            type="button"
-                            onClick={() => setPrintPreviewOrder({ order, target: "ncc" })}
-                            className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                            title="In phiếu lệnh đặt NCC (chọn khổ A4 / A5 / A6)"
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                            <span>In phiếu</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setDefectModalOrder(order)}
-                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
-                              getOrderDefectSummary(order).hasOpenDefect
-                                ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
-                                : getOrderDefectSummary(order).totalDefects > 0
-                                ? "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
-                                : "bg-white hover:bg-amber-50 text-amber-700 border-amber-200"
-                            }`}
-                            title={isAccessorySupplier ? "Xem & cập nhật xử lý lỗi" : "Báo lỗi / đối soát trừ công nợ NCC"}
-                          >
-                            <Wrench className="h-3.5 w-3.5" />
-                            <span>
-                              {getOrderDefectSummary(order).openDefects > 0
-                                ? `Lỗi (${getOrderDefectSummary(order).openDefects})`
-                                : getOrderDefectSummary(order).totalDefects > 0
-                                ? `Lỗi (${getOrderDefectSummary(order).totalDefects})`
-                                : isAccessorySupplier
-                                ? "Xử lý lỗi"
-                                : "Báo lỗi"}
-                            </span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => setSelectedOrder(order)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
-                            title="Xem chi tiết đầy đủ đơn hàng và nhà cung cấp"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>Chi tiết</span>
-                          </button>
-
-                          {!isAccessorySupplier && onEdit && (
                             <button
                               type="button"
-                              onClick={() => onEdit(order)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                              title="Chỉnh sửa đơn này"
+                              onClick={() => setSelectedOrder(order)}
+                              className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 px-2 py-1 text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
+                              title="Xem chi tiết đầy đủ đơn hàng và nhà cung cấp"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Eye className="h-3 w-3 shrink-0" />
+                              <span>Chi tiết</span>
                             </button>
-                          )}
 
-                          {!isAccessorySupplier && (
-                            <button
-                              type="button"
-                              onClick={() => requestDelete(order.id, order.maPhieu)}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                              title="Xóa phiếu đặt"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                            {!isAccessorySupplier && onEdit && (
+                              <button
+                                type="button"
+                                onClick={() => onEdit(order)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
+                                title="Chỉnh sửa đơn này"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+
+                            {!isAccessorySupplier && (
+                              <button
+                                type="button"
+                                onClick={() => requestDelete(order.id, order.maPhieu)}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer shrink-0"
+                                title="Xóa phiếu đặt"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </td>
                     </tr>
