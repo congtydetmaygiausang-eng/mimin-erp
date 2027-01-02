@@ -1,12 +1,18 @@
 "use client";
 
 import { useEffect, useState, useMemo, useRef } from "react";
-import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X, PackageCheck, Loader2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X, PackageCheck, Loader2, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
+import { DatVatTuNhanhModal } from "../ke-hoach-san-xuat/components/DatVatTuNhanhModal";
 import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
+import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
+import { useDieuPhoiKHSX } from "@/lib/data/dieu-phoi-khsx-store";
+import { buildBoOrderTargetFromLenhCats, type LenhCatBoOrderTarget } from "@/lib/phieu-dat-bo-helpers";
 import { useDanhMucSP } from "@/lib/data/danh-muc-sp-store";
 import { checkSupabase, supabaseFetchAllRawWithStatus, supabaseUpsertRaw } from "@/lib/supabase/sync-helper";
 import {
@@ -61,10 +67,15 @@ export default function LenhCatPage() {
   // suaLenhCat + user được dùng ở onSaveTyLe/onSaveGiaCong bên dưới nhưng trước
   // đây không hề được lấy ra -> lưu tỷ lệ size hoặc giao việc là lỗi "suaLenhCat
   // is not defined" ngay tại chỗ.
+  const router = useRouter();
   const { dsLenhCat, themLenhCat, xoaLenhCat, xoaNhieuLenhCat, anNhieuLenhCat, suaLenhCat, capNhatTrangThai, themMauCongDoan, themMauChiPhi, dsMauCongDoan, dsMauChiPhi, xoaMauCongDoan, xoaMauChiPhi, loading } = useLenhCat();
   const { dsSanPham: dsDanhMucSP, refresh: refreshDanhMucSP } = useDanhMucSP();
+  const { list: dsNcc } = useNhaCungCap();
+  const { orders: dsPhieuDat } = usePhieuDatNcc();
+  const { getDieuPhoi, capNhatDieuPhoi } = useDieuPhoiKHSX();
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
+  const [boOrderModalTarget, setBoOrderModalTarget] = useState<LenhCatBoOrderTarget | null>(null);
 
   const [showTaoMauCD, setShowTaoMauCD] = useState(false);
   const [showTaoMauCP, setShowTaoMauCP] = useState(false);
@@ -557,6 +568,35 @@ export default function LenhCatPage() {
     } finally {
       setIsBulkProcessing(false);
     }
+  };
+
+  const handleOpenBoOrderForSelected = () => {
+    if (visibleSelectedIds.length === 0 || isBulkProcessing) return;
+    const selectedOrders = visibleSelectedIds
+      .map((id) => filteredLC.find((lc) => lc.id === id))
+      .filter((lc): lc is LenhCat => Boolean(lc));
+    if (selectedOrders.length === 0) return;
+
+    const target = buildBoOrderTargetFromLenhCats({
+      selectedOrders,
+      khoVaiList: khoVaiAlertList,
+      khoPhuLieuList: khoPhuLieuAlertList,
+      nhaCungCapList: dsNcc,
+      openPhieuDatList: dsPhieuDat,
+    });
+
+    if (target.lines.length === 0) {
+      toast.info("Các lệnh đã chọn không có Bo cổ cần đặt (chỉ Quần / Phụ kiện hoặc chưa có dữ liệu màu).");
+      return;
+    }
+
+    if (target.skippedOrderIds.length > 0) {
+      toast.info(
+        `Đã bỏ qua ${target.skippedOrderIds.length} lệnh không dùng Bo cổ (${target.skippedOrderIds.join(", ")}).`
+      );
+    }
+
+    setBoOrderModalTarget(target);
   };
 
   const handleOpenHiddenSyncPreview = async () => {
@@ -1444,6 +1484,17 @@ export default function LenhCatPage() {
                 Đã chọn {visibleSelectedIds.length} lệnh
               </span>
 
+              <button
+                type="button"
+                disabled={isBulkProcessing}
+                onClick={handleOpenBoOrderForSelected}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-[#0F3D4C] hover:bg-[#125263] text-white disabled:opacity-50 transition-colors cursor-pointer shadow-xs"
+                title="Tạo phiếu đặt Bo cổ NCC cho các lệnh cắt đã chọn và chuyển sang Đặt NCC phụ liệu để gửi Zalo"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Đặt bo NCC ({visibleSelectedIds.length})
+              </button>
+
               {filterTrangThai === "DA_AN" ? (
                 <button
                   type="button"
@@ -1872,6 +1923,59 @@ export default function LenhCatPage() {
           </div>
         )}
       </ResponsiveModal>
+
+      {boOrderModalTarget && (
+        <DatVatTuNhanhModal
+          open={Boolean(boOrderModalTarget)}
+          onClose={() => setBoOrderModalTarget(null)}
+          title={boOrderModalTarget.title}
+          lenhCatId={boOrderModalTarget.lenhCatId}
+          lenhCatIds={boOrderModalTarget.lenhCatIds}
+          lenhCatBreakdowns={boOrderModalTarget.lenhCatBreakdowns}
+          lenhCat={
+            boOrderModalTarget.lenhCatId
+              ? dsLenhCat.find((x) => x.id === boOrderModalTarget.lenhCatId) || null
+              : null
+          }
+          nhom="bo"
+          lines={boOrderModalTarget.lines}
+          preferFullRequiredQty
+          submitLabel="Lưu & Chuyển Sang Đặt NCC"
+          onOrderCreated={(maPhieu, orderedKeys, lcIdsIncluded) => {
+            const targetIds = Array.from(
+              new Set([
+                ...(lcIdsIncluded || []),
+                ...(boOrderModalTarget.lenhCatIds || []),
+                ...(boOrderModalTarget.lenhCatId ? [boOrderModalTarget.lenhCatId] : []),
+              ])
+            ).filter(Boolean);
+            const now = new Date().toISOString();
+            for (const lcId of targetIds) {
+              const lcObj = dsLenhCat.find((x) => x.id === lcId) || ({ id: lcId } as LenhCat);
+              const current = getDieuPhoi(lcObj);
+              const nextXacNhan = { ...(current.xacNhanVatTu || {}) };
+              for (const key of orderedKeys) {
+                nextXacNhan[key] = {
+                  trangThai: "da_dat",
+                  maPhieuDat: maPhieu,
+                  capNhatLuc: now,
+                };
+              }
+              capNhatDieuPhoi(
+                lcId,
+                {
+                  trangThaiBo: "cho_det",
+                  xacNhanVatTu: nextXacNhan,
+                },
+                user?.name
+              );
+            }
+            setBoOrderModalTarget(null);
+            setSelectedIds(new Set());
+            router.push(`/phieu-dat-ncc-phu-lieu/?tab=list&highlight=${encodeURIComponent(maPhieu)}`);
+          }}
+        />
+      )}
     </div>
   );
 }

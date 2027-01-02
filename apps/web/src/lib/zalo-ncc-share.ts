@@ -201,9 +201,12 @@ export function buildZaloDatBoMessage(params: {
   const dvtChinh = items[0]?.donVi || order.donVi || "bộ";
   const nguoiDat = String(order.nguoiTao || staffName || "Hồ Minh Sang").trim();
 
+  const hasMultiBreakdowns = Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 1;
   const headerTarget =
     lcIds.length > 1
       ? `Đơn gộp ${lcIds.length} phiếu (${lcIds.join(", ")})`
+      : hasMultiBreakdowns
+      ? `Đơn gộp ${order.lenhCatBreakdowns!.length} dòng phiếu`
       : lcId
       ? `Phiếu ${lcId}${spName ? ` (${spName})` : ""}`
       : spName || order.maPhieu;
@@ -225,8 +228,8 @@ export function buildZaloDatBoMessage(params: {
     lines.push(`- ${item.tenVatTu}${colorPart}: ${qtyStr} ${item.donVi || dvtChinh}`);
   });
 
-  if (lcIds.length > 1 && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0) {
-    lines.push("Phân bổ theo từng phiếu cắt:");
+  if ((lcIds.length > 1 || hasMultiBreakdowns) && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0) {
+    lines.push("Phân bổ theo từng phiếu:");
     order.lenhCatBreakdowns.forEach((row) => {
       const vtLabel = row.tenVT || row.sku || "Bo cổ";
       const colorPart = row.mauSac && !vtLabel.toLowerCase().includes(row.mauSac.toLowerCase()) ? ` (${row.mauSac})` : "";
@@ -599,7 +602,10 @@ export async function renderPhieuDatBoCanvasPng(params: {
   const items = getNormalizedItems(order);
   const lcIds = extractLenhCatIdsFromOrder(order);
   const lcId = lcIds[0] || lenhCat?.id || "";
-  const isConsolidated = lcIds.length > 1 && Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 0;
+  const isConsolidated =
+    (lcIds.length > 1 || (Array.isArray(order.lenhCatBreakdowns) && order.lenhCatBreakdowns.length > 1)) &&
+    Array.isArray(order.lenhCatBreakdowns) &&
+    order.lenhCatBreakdowns.length > 0;
   const spName = lenhCat?.tenSP || order.tenSanPhamLC || "";
   const spCode = lenhCat?.maSP || order.maSanPhamLC || "";
   const nguoiDat = String(order.nguoiTao || staffName || "Hồ Minh Sang").trim();
@@ -932,7 +938,7 @@ export async function renderPhieuDatBoCanvasPng(params: {
     ctx.fillStyle = "#0f172a";
     ctx.font = "bold 13px Segoe UI, Arial, sans-serif";
     ctx.fillText(
-      `CHI TIẾT PHÂN BỔ CHO TỪNG LỆNH CẮT TRONG ĐƠN GỘP (${lcIds.length} lệnh):`,
+      `CHI TIẾT PHÂN BỔ CHO TỪNG PHIẾU TRONG ĐƠN GỘP (${lcIds.length > 1 ? `${lcIds.length} lệnh` : `${consolidatedList.length} mục`}):`,
       32,
       y + 14
     );
