@@ -63,7 +63,11 @@ import {
   resolvePreferredAccessoryImage,
 } from "../kho-phu-lieu/accessory-utils";
 import { resolveBoCoCatalogImage } from "@/lib/data/bo-co-images";
-import { isStripedBoMaterial } from "@/lib/bo-soc-builder";
+import {
+  BO_SOC_ORDER_PREFILL_STORAGE_KEY,
+  isStripedBoMaterial,
+  type BoSocOrderPrefill,
+} from "@/lib/bo-soc-builder";
 import { BoSocCreatorModal, type BoSocCreateSubmitPayload } from "./BoSocCreatorModal";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "@/lib/fabric-swatches";
 import { getAllInventory, syncInventoryWithSupabase } from "@/lib/inventory-engine";
@@ -301,6 +305,7 @@ export default function PhieuDatNccPhuLieuPage() {
   const [search, setSearch] = useState("");
   const [showCustom, setShowCustom] = useState(false);
   const [showBoSocModal, setShowBoSocModal] = useState(false);
+  const [boSocPrefill, setBoSocPrefill] = useState<Partial<BoSocOrderPrefill> | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [orderItems, setOrderItems] = useState<PhieuDatNccLineItem[]>([]);
   const [files, setFiles] = useState<UploadedFile[]>([]);
@@ -334,6 +339,22 @@ export default function PhieuDatNccPhuLieuPage() {
       const params = new URLSearchParams(window.location.search);
       const hl = params.get("highlight") || "";
       if (hl) setHighlightedMaPhieu(hl);
+      if (params.get("datBoSoc") === "1") {
+        try {
+          const rawPrefill = window.localStorage.getItem(BO_SOC_ORDER_PREFILL_STORAGE_KEY);
+          if (rawPrefill) {
+            const parsed = JSON.parse(rawPrefill) as Partial<BoSocOrderPrefill>;
+            window.localStorage.removeItem(BO_SOC_ORDER_PREFILL_STORAGE_KEY);
+            setOrderPurpose("internal");
+            setActiveTab("create");
+            setIsComposerOpen(true);
+            setBoSocPrefill(parsed);
+            setShowBoSocModal(true);
+          }
+        } catch {
+          /* ignore invalid prefill */
+        }
+      }
     }
   }, []);
 
@@ -2569,11 +2590,15 @@ export default function PhieuDatNccPhuLieuPage() {
       {/* Modal Tạo Bo Cổ Sọc Mới (dùng cho Đặt Nội Bộ MIMIN & Đơn Khách) */}
       <BoSocCreatorModal
         open={showBoSocModal}
-        onClose={() => setShowBoSocModal(false)}
+        onClose={() => {
+          setShowBoSocModal(false);
+          setBoSocPrefill(null);
+        }}
         orderPurpose={orderPurpose}
         existingCodes={allMaterials.map((m) => m.maMau)}
         colorPresets={boColorPresets}
         initialHint={search}
+        prefill={boSocPrefill}
         onCreate={handleCreateBoSoc}
       />
 

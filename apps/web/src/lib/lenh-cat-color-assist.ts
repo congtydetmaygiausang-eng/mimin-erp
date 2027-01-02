@@ -1,12 +1,14 @@
-import type { MauVai } from "./data/lenh-cat-store";
+import type { BoCoSocSpec, MauVai } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
+import type { DetectedCollarStripeResult } from "./garment-photo-analyzer";
 import { applySelectedFabricToMau, resolveFabricColorForSku } from "./lenh-cat-stage-sync";
 
 export interface ApplyDetectedFabricResult {
   applied: boolean;
-  reason: "applied" | "same_fabric" | "existing_fabric_kept";
+  reason: "applied" | "same_fabric" | "existing_fabric_kept" | "collar_stripe_updated";
   nextMau: MauVai;
   addedTrimColors: string[];
+  collarStripeUpdated: boolean;
 }
 
 function dedupeContrastTrimColors(
@@ -42,6 +44,8 @@ export function applyDetectedFabricToMauSafe(params: {
   suggestedTrimColors?: string[];
   allowedColorNames?: string[];
   allowOverwriteExisting?: boolean;
+  detectedCollarSpec?: DetectedCollarStripeResult;
+  allowCollarStripeUpdate?: boolean;
 }): ApplyDetectedFabricResult {
   const {
     mauHienTai,
@@ -50,15 +54,64 @@ export function applyDetectedFabricToMauSafe(params: {
     suggestedTrimColors = [],
     allowedColorNames,
     allowOverwriteExisting = true,
+    detectedCollarSpec,
+    allowCollarStripeUpdate = false,
   } = params;
+
+  const buildCollarPatch = (baseMau: MauVai, fallbackMainColor: string): { next: MauVai; updated: boolean } => {
+    if (
+      phan !== "ao" ||
+      !allowCollarStripeUpdate ||
+      !detectedCollarSpec ||
+      !detectedCollarSpec.coSoc ||
+      !detectedCollarSpec.mauSoc
+    ) {
+      return { next: baseMau, updated: false };
+    }
+    const nextSpec: BoCoSocSpec = {
+      coSoc: true,
+      kieuBo:
+        detectedCollarSpec.kieuBo === "Bo cổ + Bo tay sọc"
+          ? "Bo cổ + Bo tay sọc"
+          : "Bo cổ sọc",
+      mauNen: (detectedCollarSpec.mauNen || fallbackMainColor || baseMau.ten || "").trim(),
+      soSoc: detectedCollarSpec.soSoc || "1 sọc",
+      mauSoc: detectedCollarSpec.mauSoc.trim(),
+      mauNenHex: detectedCollarSpec.mauNenHex,
+      mauSocHex: detectedCollarSpec.mauSocHex,
+      tuDongNhanDien: true,
+    };
+    const nextBoTheoMau =
+      !baseMau.boCoTheoMau || baseMau.boCoTheoMau === "boSoc"
+        ? ("boSoc" as const)
+        : baseMau.boCoTheoMau;
+    const currentPhoi = baseMau.mauPhoi || [];
+    const shouldAddSocToPhoi =
+      currentPhoi.length === 0 &&
+      nextSpec.mauSoc.toLowerCase() !== (fallbackMainColor || "").trim().toLowerCase();
+    return {
+      next: {
+        ...baseMau,
+        boCoSoc: nextSpec,
+        boCoTheoMau: nextBoTheoMau,
+        ...(shouldAddSocToPhoi ? { mauPhoi: [nextSpec.mauSoc] } : {}),
+      },
+      updated: true,
+    };
+  };
 
   const currentMaVai = (phan === "quan" ? mauHienTai.maVaiQuan : mauHienTai.maVai) || "";
   if (currentMaVai && currentMaVai !== vai.maVT && !allowOverwriteExisting) {
+    const collarPatched = buildCollarPatch(
+      mauHienTai,
+      mauHienTai.ten || resolveFabricColorForSku(vai)
+    );
     return {
-      applied: false,
-      reason: "existing_fabric_kept",
-      nextMau: mauHienTai,
+      applied: collarPatched.updated,
+      reason: collarPatched.updated ? "collar_stripe_updated" : "existing_fabric_kept",
+      nextMau: collarPatched.next,
       addedTrimColors: [],
+      collarStripeUpdated: collarPatched.updated,
     };
   }
 
@@ -82,11 +135,15 @@ export function applyDetectedFabricToMauSafe(params: {
         : { ...updated, mauPhoi: addedTrimColors };
   }
 
+  const collarPatched = buildCollarPatch(updated, mainColor);
+  updated = collarPatched.next;
+
   return {
     applied: true,
     reason: currentMaVai === vai.maVT ? "same_fabric" : "applied",
     nextMau: updated,
     addedTrimColors,
+    collarStripeUpdated: collarPatched.updated,
   };
 }
 

@@ -7,6 +7,7 @@ import {
   type KhoVatTuInput,
   type VatTuKhoLine,
 } from "./dieu-phoi-vat-tu";
+import { formatBoCoSocOrderLabel } from "./bo-soc-builder";
 import { supabase, isSupabaseEnabled } from "./supabase/client";
 import { LOCAL_ACCOUNT_MODE } from "./local-account-mode";
 
@@ -428,7 +429,9 @@ export function extractLenhCatBoBreakdownForShare(
     if (slAo <= 0 && !mau.ten) return;
 
     const targetBoColor =
-      mau.boCoTheoMau === "phoiAo" && mau.mauPhoi?.[0]
+      mau.boCoTheoMau === "boSoc" && mau.boCoSoc?.coSoc
+        ? formatBoCoSocOrderLabel(mau.boCoSoc)
+        : mau.boCoTheoMau === "phoiAo" && mau.mauPhoi?.[0]
         ? mau.mauPhoi[0]
         : mau.boCoTheoMau === "phoiQuan" && mau.mauPhoiQuan?.[0]
         ? mau.mauPhoiQuan[0]

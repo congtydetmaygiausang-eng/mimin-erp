@@ -1,6 +1,7 @@
 import type { LenhCat, MauVai } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 import { getFabricSwatchImage } from "./fabric-swatches";
+import { formatBoCoSocOrderLabel, matchStripedBoInKho } from "./bo-soc-builder";
 
 export type KhoVatTuInput = {
   maVT: string;
@@ -21,6 +22,7 @@ export type MauAoBoChiTiet = {
   imgQuan?: string;
   mauPhoi?: string[];
   boCoTheoMau?: MauVai["boCoTheoMau"];
+  boCoSoc?: MauVai["boCoSoc"];
   sl: number;
   boPhan?: "ao" | "quan" | "chung";
 };
@@ -487,8 +489,11 @@ function resolveColorQty(mau: MauVai): number {
 }
 
 export function resolveBoColorForMau(
-  mau: Pick<MauVai, "ten" | "boCoTheoMau" | "mauPhoi" | "mauPhoiQuan">
+  mau: Pick<MauVai, "ten" | "boCoTheoMau" | "boCoSoc" | "mauPhoi" | "mauPhoiQuan">
 ): string {
+  if (mau.boCoTheoMau === "boSoc" && mau.boCoSoc?.coSoc) {
+    return formatBoCoSocOrderLabel(mau.boCoSoc) || mau.ten || "";
+  }
   if (mau.boCoTheoMau === "phoiAo" && mau.mauPhoi?.[0]) return mau.mauPhoi[0];
   if (mau.boCoTheoMau === "phoiQuan" && mau.mauPhoiQuan?.[0]) return mau.mauPhoiQuan[0];
   return mau.ten || "";
@@ -598,6 +603,7 @@ export function phanTichVatTuLenhCat(
         imgQuan: mau.imgQuan || "",
         mauPhoi: Array.isArray(mau.mauPhoi) ? mau.mauPhoi.filter(Boolean) : undefined,
         boCoTheoMau: mau.boCoTheoMau,
+        boCoSoc: mau.boCoSoc,
         sl: qtyOverride ?? resolveColorQty(mau),
         boPhan,
       });
@@ -923,22 +929,46 @@ export function phanTichVatTuLenhCat(
 
   // Nếu lệnh cắt Áo trụ / Bộ trụ chưa nhập mã BO-* trong dsPhuLieu, tự bóc tách Bo theo từng màu trong dsMau
   if (!hasExplicitBoInBom && coBoCo && dsMauList.length > 0) {
+    const boVariants = khoPhuLieuList.filter((k) => {
+      const sku = (k.maVT || "").toUpperCase();
+      return sku.startsWith("BO-") || normalizeMaterialText(k.loai).includes("bo");
+    });
     for (const mau of dsMauList) {
       const qty = resolveColorQty(mau);
       if (qty <= 0) continue;
+      const isStripedChoice =
+        mau.boCoTheoMau === "boSoc" || (!mau.boCoTheoMau && Boolean(mau.boCoSoc?.coSoc));
+      const matchedStriped =
+        isStripedChoice && mau.boCoSoc?.coSoc
+          ? matchStripedBoInKho(boVariants, mau.boCoSoc) || undefined
+          : undefined;
       const colorName = resolveBoColorForMau(mau);
-      const matchedBo = matchBoByColor(colorName, khoPhuLieuList);
+      const matchedBo = isStripedChoice
+        ? matchedStriped
+        : matchBoByColor(colorName, khoPhuLieuList);
       const alternateBo = matchedBo ? findAlternateBoWithStock(matchedBo, khoPhuLieuList) : undefined;
-      const boKey = (matchedBo?.maVT || `BO_MAU_${normalizeMaterialText(colorName)}`).toUpperCase();
+      const boKey = (
+        matchedBo?.maVT ||
+        (isStripedChoice
+          ? `BO_SOC_${normalizeMaterialText(mau.boCoSoc?.mauNen)}_${normalizeMaterialText(mau.boCoSoc?.mauSoc)}`
+          : `BO_MAU_${normalizeMaterialText(colorName)}`)
+      ).toUpperCase();
       const existing = boAggMap.get(boKey);
       if (existing) {
         existing.canDung = roundQty(existing.canDung + qty, 2);
         appendMauAoToEntry(existing, mau);
       } else {
+        const stripedLabel = isStripedChoice ? formatBoCoSocOrderLabel(mau.boCoSoc) : "";
         const nextEntry = {
           sku: matchedBo?.maVT || "",
-          tenVT: matchedBo?.tenVT || `Bo cổ - ${colorName}`,
-          mauSac: matchedBo?.mauSac || colorName,
+          tenVT:
+            matchedBo?.tenVT ||
+            (stripedLabel ? stripedLabel : `Bo cổ - ${colorName}`),
+          mauSac:
+            matchedBo?.mauSac ||
+            (isStripedChoice && mau.boCoSoc?.coSoc
+              ? `Nền ${mau.boCoSoc.mauNen} · Sọc ${mau.boCoSoc.mauSoc}`
+              : colorName),
           dvt: matchedBo?.dvt || "bộ",
           donGia: Number(matchedBo?.donGia) || 6000,
           canDung: qty,

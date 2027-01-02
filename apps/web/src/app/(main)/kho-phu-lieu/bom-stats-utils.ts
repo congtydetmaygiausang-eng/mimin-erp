@@ -3,6 +3,11 @@ import {
   isStandardNutSku,
   type KhoAccessoryItem,
 } from "./accessory-utils";
+import {
+  formatBoCoSocOrderLabel,
+  matchStripedBoInKho,
+  type BoCoSocMetadata,
+} from "@/lib/bo-soc-builder";
 
 export type ProductTypeKey = "AoCoTron" | "AoTru" | "BoCoTron" | "BoTru";
 
@@ -784,7 +789,8 @@ export interface BomColorInput {
   maVaiQuan?: string;
   mauPhoi?: string[];
   mauPhoiQuan?: string[];
-  boCoTheoMau?: "ao" | "phoiAo" | "quan" | "phoiQuan";
+  boCoTheoMau?: "ao" | "phoiAo" | "quan" | "phoiQuan" | "boSoc";
+  boCoSoc?: Partial<BoCoSocMetadata>;
   slDuKien?: number;
   slThucTe?: number;
 }
@@ -945,9 +951,12 @@ export function buildLenhCatPhuLieuFromBom(params: {
       if (validColors.length > 0 && variants.length > 0) {
         let addedPerColor = 0;
         dsMau.forEach((mau, idx) => {
+          const isStripedChoice = isBo && mau.boCoTheoMau === "boSoc" && mau.boCoSoc?.coSoc;
           const { colorName, fabricSku } = resolveColorTarget(mau, isBo);
-          if (!colorName && !fabricSku) return;
-          const matched = matchColorVariantInKho(variants, colorName, fabricSku);
+          if (!isStripedChoice && !colorName && !fabricSku) return;
+          const matched = isStripedChoice
+            ? matchStripedBoInKho(variants, mau.boCoSoc)
+            : matchColorVariantInKho(variants, colorName, fabricSku);
           const colorQtyBase =
             Number(mau.slThucTe || mau.slDuKien || 0) ||
             (safeTongSL > 0 ? Math.round(safeTongSL / Math.max(1, validColors.length)) : 0);
@@ -964,10 +973,11 @@ export function buildLenhCatPhuLieuFromBom(params: {
             });
             addedPerColor += 1;
           } else {
+            const stripedName = isStripedChoice ? formatBoCoSocOrderLabel(mau.boCoSoc) : "";
             const rep = variants[0];
             rows.push({
-              maPL: rep ? rep.maVT : bom.maVT,
-              tenPL: `${isBo ? "Bo cổ" : "Nút"} - ${colorName || `Màu ${idx + 1}`}`,
+              maPL: isStripedChoice ? `BOCO-AUTO-${idx}` : rep ? rep.maVT : bom.maVT,
+              tenPL: stripedName || `${isBo ? "Bo cổ" : "Nút"} - ${colorName || `Màu ${idx + 1}`}`,
               soLuong: qty,
               donGia: fallbackPrice,
               dvt: fallbackDvt,

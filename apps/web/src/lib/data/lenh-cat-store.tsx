@@ -139,6 +139,18 @@ export const TRANG_THAI_LC_STYLE: Record<TrangThaiLenhCat, { bg: string; color: 
   "ChuyenTiep": { bg: "bg-purple-500/15", color: "text-purple-700" },
 };
 
+export type BoCoSocSpec = {
+  coSoc: boolean;
+  kieuBo: "Bo cổ sọc" | "Bo cổ + Bo tay sọc" | "Bo trơn";
+  mauNen: string;
+  soSoc: string;
+  mauSoc: string;
+  mauNenHex?: string;
+  mauSocHex?: string;
+  tuDongNhanDien?: boolean;
+  ghiChuDet?: string;
+};
+
 export type MauVai = {
   ten: string;
   maSKU?: string;
@@ -168,9 +180,14 @@ export type MauVai = {
   mauPhoiQuan?: string[];
 
   // Bo cổ tự động chọn theo màu (Áo trụ/Bộ trụ) - "ao" = theo màu áo chính,
-  // "phoiAo" = theo màu phối áo, "quan"/"phoiQuan" = theo màu quần (hàng Bộ).
+  // "phoiAo" = theo màu phối áo, "quan"/"phoiQuan" = theo màu quần (hàng Bộ),
+  // "boSoc" = Bo cổ sọc nhận diện từ ảnh áo hoặc nhập tay.
   // Không set = không tự động (nhập tay vật tư như cũ).
-  boCoTheoMau?: "ao" | "phoiAo" | "quan" | "phoiQuan";
+  boCoTheoMau?: "ao" | "phoiAo" | "quan" | "phoiQuan" | "boSoc";
+
+  // Quy cách Bo cổ sọc (Áo trụ / Bộ trụ) - tự nhận diện từ ảnh mẫu áo hoặc chỉnh tay
+  // để tiến hành đặt bên NCC bo cổ chính xác màu nền & màu sọc.
+  boCoSoc?: BoCoSocSpec;
 
   // Tracking tỉ lệ size chi tiết theo từng khâu (Cắt, May Áo, May Quần, In/Thêu, Ủi/QC...)
   // Key: id khâu (vidu: "cat", "mayAo") -> Value: list size distribution

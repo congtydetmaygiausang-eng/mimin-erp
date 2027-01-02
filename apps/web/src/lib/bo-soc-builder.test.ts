@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildBoSocMaterialSpec,
   buildNextBoSocSku,
+  formatBoCoSocOrderLabel,
   isStripedBoMaterial,
+  matchStripedBoInKho,
   resolveWarehouseLoaiChiTiet,
 } from "./bo-soc-builder";
 
@@ -62,5 +64,30 @@ test("resolveWarehouseLoaiChiTiet xep dung loai Bo co cho ma BO-SOC moi khi nhap
   assert.equal(
     resolveWarehouseLoaiChiTiet({ maVatTu: "PL-NHAN", tenVatTu: "Nhãn cổ" }),
     "Phụ liệu khác"
+  );
+});
+
+test("formatBoCoSocOrderLabel va matchStripedBoInKho khop dung bo co soc tu kho", () => {
+  const spec = {
+    coSoc: true,
+    kieuBo: "Bo cổ + Bo tay sọc" as const,
+    mauNen: "KEM VÀNG",
+    soSoc: "1 sọc",
+    mauSoc: "XANH ĐEN CM",
+  };
+  assert.equal(
+    formatBoCoSocOrderLabel(spec),
+    "Bo cổ + Bo tay 1 sọc - Nền KEM VÀNG · Sọc XANH ĐEN CM"
+  );
+
+  const inventory = [
+    { maVT: "BO-01", tenVT: "Bo cổ trơn KEM VÀNG", mauSac: "KEM VÀNG", loai: "Bo cổ", tonKho: 100 },
+    { maVT: "BO-SOC-001", tenVT: "Bo cổ 1 sọc KEM VÀNG · Sọc XANH ĐEN CM", mauSac: "Nền KEM VÀNG · Sọc XANH ĐEN CM", loai: "Bo cổ sọc", tonKho: 80 },
+    { maVT: "BO-SOC-002", tenVT: "Bo cổ 2 sọc XÁM CHÌ · Sọc TRẮNG", mauSac: "Nền XÁM CHÌ · Sọc TRẮNG", loai: "Bo cổ sọc", tonKho: 120 },
+  ];
+  assert.equal(matchStripedBoInKho(inventory, spec)?.maVT, "BO-SOC-001");
+  assert.equal(
+    matchStripedBoInKho(inventory, { ...spec, mauSoc: "ĐỎ ĐÔ" }),
+    null
   );
 });

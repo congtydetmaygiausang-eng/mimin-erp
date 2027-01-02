@@ -4,6 +4,18 @@
 
 export type BoSocType = "Bo cổ sọc" | "Bo cổ + Bo tay sọc";
 
+export interface BoCoSocMetadata {
+  coSoc: boolean;
+  kieuBo: BoSocType | "Bo trơn";
+  mauNen: string;
+  soSoc: string;
+  mauSoc: string;
+  mauNenHex?: string;
+  mauSocHex?: string;
+  tuDongNhanDien?: boolean;
+  ghiChuDet?: string;
+}
+
 export interface BoSocSpecInput {
   maMau?: string;
   kieuBo: BoSocType;
@@ -141,4 +153,91 @@ export function resolveWarehouseLoaiChiTiet(item: {
     return "Nút";
   }
   return "Phụ liệu khác";
+}
+
+/** Chuỗi mô tả ngắn chuẩn hóa cho Bo Cổ Sọc dùng trong Lệnh cắt / BOM / Đặt NCC. */
+export function formatBoCoSocOrderLabel(spec?: Partial<BoCoSocMetadata> | null): string {
+  if (!spec || !spec.coSoc) return "";
+  const mauNen = String(spec.mauNen || "").trim();
+  const mauSoc = String(spec.mauSoc || "").trim();
+  const soSoc = String(spec.soSoc || "1 sọc").trim();
+  const kieu = spec.kieuBo === "Bo cổ + Bo tay sọc" ? "Bo cổ + Bo tay" : "Bo cổ";
+  if (mauNen && mauSoc) {
+    return `${kieu} ${soSoc} - Nền ${mauNen} · Sọc ${mauSoc}`;
+  }
+  if (mauSoc) {
+    return `${kieu} ${soSoc} - Sọc ${mauSoc}`;
+  }
+  return mauNen ? `${kieu} - ${mauNen}` : "";
+}
+
+/** Tìm vật tư Bo Cổ Sọc (`BO-SOC-*` hoặc tên có chứa nền + màu sọc) đã có sẵn trong Kho phụ liệu. */
+export function matchStripedBoInKho<
+  T extends {
+    maVT?: string | null;
+    tenVT?: string | null;
+    mauSac?: string | null;
+    loai?: string | null;
+    quyCach?: string | null;
+    tonKho?: number | null;
+  }
+>(variants: T[], spec?: Partial<BoCoSocMetadata> | null): T | null {
+  if (!spec || !spec.coSoc || variants.length === 0) return null;
+  const mauNenNorm = normText(spec.mauNen);
+  const mauSocNorm = normText(spec.mauSoc);
+  if (!mauSocNorm) return null;
+
+  const stripCodeNum = (s: string) => s.replace(/\s+\d+[a-z]*$/, "").trim();
+  const baseNen = stripCodeNum(mauNenNorm);
+  const baseSoc = stripCodeNum(mauSocNorm);
+
+  const stripedVariants = variants.filter((v) =>
+    isStripedBoMaterial({
+      maMau: v.maVT,
+      tenMau: v.tenVT,
+      loai: v.loai,
+      mauSac: v.mauSac,
+      quyCach: v.quyCach,
+    })
+  );
+  if (stripedVariants.length === 0) return null;
+
+  const scored = stripedVariants
+    .map((v) => {
+      const hay = normText([v.tenVT, v.mauSac, v.quyCach].filter(Boolean).join(" "));
+      const hasSocExact = hay.includes(mauSocNorm);
+      const hasSocBase = baseSoc && hay.includes(baseSoc);
+      if (!hasSocExact && !hasSocBase) return null;
+
+      const hasNenExact = mauNenNorm ? hay.includes(mauNenNorm) : false;
+      const hasNenBase = baseNen ? hay.includes(baseNen) : false;
+      if (mauNenNorm && !hasNenExact && !hasNenBase) return null;
+
+      const soSocNorm = normText(spec.soSoc);
+      const hasSoSoc = soSocNorm ? hay.includes(soSocNorm) : false;
+      const stockBonus = (Number(v.tonKho) || 0) > 0 ? 1 : 0;
+      const score =
+        (hasNenExact ? 4 : 2) +
+        (hasSocExact ? 4 : 2) +
+        (hasSoSoc ? 2 : 0) +
+        stockBonus;
+      return { item: v, score };
+    })
+    .filter((x): x is { item: T; score: number } => x !== null)
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.item || null;
+}
+
+export const BO_SOC_ORDER_PREFILL_STORAGE_KEY = "mimin_bo_soc_order_prefill_v1";
+
+export interface BoSocOrderPrefill {
+  lenhCatId?: string;
+  maSP?: string;
+  kieuBo: BoSocType;
+  mauNen: string;
+  soSoc: string;
+  mauSoc: string;
+  soLuong?: number;
+  hinhAnhAo?: string;
 }
