@@ -26,6 +26,8 @@ export interface MaterialThumbnailProps {
   hinhAnh?: string;
   size?: "sm" | "md" | "lg";
   className?: string;
+  onClick?: (e: React.MouseEvent) => void;
+  zoomTitle?: string;
 }
 
 // Icon Dây Kéo (Zipper) chuẩn đồ họa may mặc
@@ -145,6 +147,7 @@ export function isRealMaterialImage(
     hinhAnh.startsWith("http://") ||
     hinhAnh.startsWith("https://") ||
     hinhAnh.startsWith("data:image/") ||
+    hinhAnh.startsWith("/company/") ||
     hinhAnh.startsWith("/product-models/") ||
     hinhAnh.startsWith("/excel_media/") ||
     hinhAnh.startsWith("/swatches/")
@@ -411,6 +414,8 @@ export function MaterialThumbnail({
   hinhAnh,
   size = "md",
   className = "",
+  onClick,
+  zoomTitle,
 }: MaterialThumbnailProps) {
   const effectiveCategory =
     category && category !== "phu_lieu"
@@ -429,7 +434,23 @@ export function MaterialThumbnail({
   if (hasRealImage && hinhAnh) {
     return (
       <div
-        className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 ${sizeClasses} ${className}`}
+        role={onClick ? "button" : undefined}
+        tabIndex={onClick ? 0 : undefined}
+        onClick={onClick}
+        onKeyDown={
+          onClick
+            ? (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onClick(e as unknown as React.MouseEvent);
+                }
+              }
+            : undefined
+        }
+        title={zoomTitle || (onClick ? "Bấm để phóng to xem ảnh lớn" : tenMau || maMau)}
+        className={`group/thumb relative flex shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 ${
+          onClick ? "cursor-zoom-in hover:ring-2 hover:ring-[#0F3D4C]/40 transition" : ""
+        } ${sizeClasses} ${className}`}
       >
         <img
           src={hinhAnh}

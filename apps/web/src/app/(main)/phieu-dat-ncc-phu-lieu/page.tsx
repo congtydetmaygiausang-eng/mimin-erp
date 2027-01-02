@@ -83,7 +83,6 @@ import {
 import {
   PHIEU_DAT_STATUS_COLORS,
   buildAccessoryVisualLookup,
-  buildPhieuDatPrintHtml,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
@@ -94,11 +93,11 @@ import {
   getTodayIsoDate,
   isInternalMiminOrder,
   resolveOrderItemAccessoryVisual,
-  triggerPrintPhieuDatOrder,
   type SupplierDashboardPeriod,
 } from "./phieu-dat-ncc-utils";
 import { SupplierDashboardHeader } from "./SupplierDashboardHeader";
 import { SupplierNewOrderPopup } from "./SupplierNewOrderPopup";
+import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
 
 const today = getTodayIsoDate();
 const deliveryDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -332,6 +331,10 @@ export default function PhieuDatNccPhuLieuPage() {
   const [warehouseMaterials, setWarehouseMaterials] = useState<KhoVai[]>(KHO_VAT_TU);
   const [liveKhoVaiList, setLiveKhoVaiList] = useState<KhoVai[]>(KHO_VAI);
   const [zoomMaterialImg, setZoomMaterialImg] = useState<{ url: string; caption: string } | null>(null);
+  const [quickPrintPreview, setQuickPrintPreview] = useState<{
+    order: PhieuDatNccPhuLieu;
+    target: "ncc" | "customer";
+  } | null>(null);
   const [editingOrderMeta, setEditingOrderMeta] = useState<{
     id: string;
     trangThai: TrangThaiPhieuDatNcc;
@@ -1152,49 +1155,11 @@ export default function PhieuDatNccPhuLieuPage() {
   const printOrder = async (target: "ncc" | "customer") => {
     const order = buildOrder(target === "ncc" ? "Đã gửi NCC" : "Nháp");
     if (!order) return;
-    if (target === "ncc") await saveOrder(order);
-    const customer = khachHangList.find((item) => item.maKH === order.maKhachHang);
-    const supplier = nccList.find((item) => item.ma_ncc === order.maNcc);
-    const isSupplier = target === "ncc";
-    const printItems = order.items || [];
-    const subtotal = printItems.reduce(
-      (sum, item) => sum + item.soLuong * (isSupplier ? item.donGiaMua : item.donGiaBan),
-      0
-    );
-    const vat = isSupplier ? 0 : totals.vatDauRa;
-    const imageUrl = order.hinhAnh.find((file) => file.type.startsWith("image/"))?.dataUrl || selected?.hinhAnh || "";
-
-    const frame = document.createElement("iframe");
-    frame.setAttribute("aria-hidden", "true");
-    frame.style.position = "fixed";
-    frame.style.right = "0";
-    frame.style.bottom = "0";
-    frame.style.width = "0";
-    frame.style.height = "0";
-    frame.style.border = "0";
-    document.body.appendChild(frame);
-    const popup = frame.contentWindow;
-    if (!popup) {
-      frame.remove();
-      toast.error("Không khởi tạo được vùng in");
-      return;
+    if (target === "ncc") {
+      await saveOrder(order);
+      toast.success(`Đã chuyển phiếu ${order.maPhieu} sang trạng thái Đã gửi NCC`);
     }
-
-    popup.document.write(
-      buildPhieuDatPrintHtml({
-        order,
-        target,
-        supplier,
-        customer,
-        subtotal,
-        vatAmount: vat,
-        imageUrl,
-        lenhCatList: dsLenhCat,
-      })
-    );
-    popup.document.close();
-    window.setTimeout(() => frame.remove(), 60_000);
-    if (isSupplier) toast.success(`Đã chuyển phiếu ${order.maPhieu} sang trạng thái Đã gửi NCC`);
+    setQuickPrintPreview({ order, target });
   };
 
   const handleEdit = (order: PhieuDatNccPhuLieu) => {
@@ -1362,14 +1327,7 @@ export default function PhieuDatNccPhuLieuPage() {
           onPrintSummary={() => {
             const firstOrder = overviewStats.recentOrders[0] || scopedOrders[0];
             if (!firstOrder) return;
-            const ok = triggerPrintPhieuDatOrder({
-              order: firstOrder,
-              target: "ncc",
-              supplier: matchedSupplierEntity,
-              lenhCatList: dsLenhCat,
-              visualLookup: warehouseVisualLookup,
-            });
-            if (!ok) toast.error("Không khởi tạo được vùng in");
+            setQuickPrintPreview({ order: firstOrder, target: "ncc" });
           }}
         />
       ) : (
@@ -2843,6 +2801,33 @@ export default function PhieuDatNccPhuLieuPage() {
           </div>
         </div>
       )}
+
+      <PhieuDatPrintPreviewModal
+        open={Boolean(quickPrintPreview)}
+        onClose={() => setQuickPrintPreview(null)}
+        order={quickPrintPreview?.order || null}
+        target={quickPrintPreview?.target || "ncc"}
+        supplier={
+          quickPrintPreview
+            ? nccList.find(
+                (n) =>
+                  n.ma_ncc === quickPrintPreview.order.maNcc ||
+                  n.id === quickPrintPreview.order.maNcc
+              )
+            : null
+        }
+        customer={
+          quickPrintPreview
+            ? khachHangList.find(
+                (k) =>
+                  k.maKH === quickPrintPreview.order.maKhachHang ||
+                  k.id === quickPrintPreview.order.maKhachHang
+              )
+            : null
+        }
+        lenhCatList={dsLenhCat}
+        visualLookup={warehouseVisualLookup}
+      />
     </div>
   );
 }

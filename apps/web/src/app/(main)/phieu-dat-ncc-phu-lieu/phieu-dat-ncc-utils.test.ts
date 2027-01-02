@@ -15,7 +15,9 @@ import {
   isBoMaterialItem,
   buildAccessoryVisualLookup,
   resolveColorSwatchMeta,
+  resolveOrderColorGallery,
   resolveOrderItemAccessoryVisual,
+  sanitizeDisplaySku,
 } from "./phieu-dat-ncc-utils";
 
 function makeOrder(overrides: Partial<PhieuDatNccPhuLieu>): PhieuDatNccPhuLieu {
@@ -362,4 +364,105 @@ test("computeSupplierDashboardStats & getOrderDefectSummary aggregate revenue, c
   assert.match(printWithDefect, /swatch-dot/);
   assert.match(printWithDefect, /Lệch màu \/ Sọc bo/);
   assert.match(printWithDefect, /Đã dệt bù/);
+});
+
+test("sanitizeDisplaySku, resolveOrderColorGallery & A4/A5/A6 print layouts match full shirt & collar images cleanly", () => {
+  assert.equal(sanitizeDisplaySku("bo::BO CO 1 SOC - NEN TRANG - SOC DEN CM"), "BO-SỌC");
+  assert.equal(sanitizeDisplaySku("BO-17"), "BO-17");
+
+  const labelClean = formatOrderMaterialShortLabel({
+    maVatTu: "bo::BO CO 1 SOC - NEN TRANG - SOC DEN CM",
+    tenVatTu: "Bo cổ 1 sọc - Nền TRẮNG · Sọc ĐEN CM",
+    mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+    soLuong: 80,
+    donVi: "bộ",
+  });
+  assert.doesNotMatch(labelClean, /bo::/i);
+  assert.match(labelClean, /\[BO-SỌC\]/);
+
+  const lcOrder = makeOrder({
+    maPhieu: "PDN-20270102-NCC-00-71KE",
+    lenhCatId: "LC-2026-0432",
+    lenhCatIds: ["LC-2026-0432"],
+    maNcc: "NCC-006",
+    items: [
+      { id: "i1", maVatTu: "BO-17", tenVatTu: "Bo Cổ Trơn - XÁM CHÌ 066", mauSac: "XÁM CHÌ 066", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "" },
+      { id: "i2", maVatTu: "BO-10", tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM", mauSac: "XANH ĐEN CM", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "" },
+      { id: "i3", maVatTu: "BO-13", tenVatTu: "Bo Cổ Trơn - XANH ĐEN THƯỜNG", mauSac: "XANH ĐEN THƯỜNG", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "" },
+      { id: "i4", maVatTu: "bo::BO CO 1 SOC - NEN TRANG - SOC DEN CM", tenVatTu: "Bo cổ 1 sọc - Nền TRẮNG · Sọc ĐEN CM", mauSac: "Nền TRẮNG · Sọc ĐEN CM", quyCach: "Bo cổ 1 sọc", donVi: "bộ", soLuong: 80, donGiaMua: 6000, donGiaBan: 0, hinhAnh: "https://cdn.example.com/trang-shirt.jpg" },
+    ],
+  });
+
+  const lenhCatList = [
+    {
+      id: "LC-2026-0432",
+      maSP: "TRANG-20",
+      tenSP: "ÁO TRỤ CÓ TÚI",
+      hanHoanThanh: "2027-01-03",
+      dsMau: [
+        { ten: "XÁM CHÌ 066", img: "https://cdn.example.com/xam-chi-066.jpg" },
+        { ten: "XANH ĐEN CM", img: "https://cdn.example.com/xanh-den-cm.jpg" },
+        { ten: "XANH ĐEN THƯỜNG", img: "https://cdn.example.com/xanh-den-thuong.jpg" },
+        {
+          ten: "TRẮNG",
+          img: "https://cdn.example.com/trang-shirt.jpg",
+          boCoTheoMau: "boSoc",
+          boCoSoc: { coSoc: true, mauNen: "TRẮNG", mauSoc: "ĐEN CM", soSoc: "1 sọc" },
+        },
+      ],
+    },
+  ];
+
+  const lookup = buildAccessoryVisualLookup([]);
+  const gallery = resolveOrderColorGallery(lcOrder, lenhCatList, lookup);
+
+  assert.equal(gallery.length, 4);
+  assert.equal(gallery[0].garmentImage, "https://cdn.example.com/xam-chi-066.jpg");
+  assert.equal(gallery[0].collarImage, "/company/bo-co/bo-17.png");
+  assert.equal(gallery[1].garmentImage, "https://cdn.example.com/xanh-den-cm.jpg");
+  assert.equal(gallery[1].collarImage, "/company/bo-co/bo-10.png");
+  assert.equal(gallery[2].garmentImage, "https://cdn.example.com/xanh-den-thuong.jpg");
+  assert.equal(gallery[2].collarImage, "/company/bo-co/bo-13.png");
+  assert.equal(gallery[3].displaySku, "BO-SỌC");
+  assert.equal(gallery[3].garmentImage, "https://cdn.example.com/trang-shirt.jpg");
+
+  const a4Html = buildPhieuDatPrintHtml({
+    order: lcOrder,
+    target: "ncc",
+    supplier: { ten_ncc: "Hộ kinh doanh Vũ Văn Hiệp", sdt: "0974513950", dia_chi: "Bình Tân" },
+    subtotal: 1680000,
+    lenhCatList,
+    visualLookup: lookup,
+    paperSize: "A4",
+    originUrl: "https://mimin.vn",
+  });
+  assert.match(a4Html, /@page\{size:A4 portrait/);
+  assert.match(a4Html, /HÌNH ẢNH MÀU ÁO &amp; MẪU BO CỔ ĐỐI CHIẾU \(4 màu\)/);
+  assert.match(a4Html, /https:\/\/cdn\.example\.com\/xanh-den-cm\.jpg/);
+  assert.match(a4Html, /https:\/\/mimin\.vn\/company\/bo-co\/bo-10\.png/);
+  assert.match(a4Html, /data:image\/svg\+xml/);
+  assert.match(a4Html, /CÔNG TY TNHH DỆT MAY GIÀU SANG/);
+  assert.doesNotMatch(a4Html, /bo::/i);
+
+  const a5Html = buildPhieuDatPrintHtml({
+    order: lcOrder,
+    target: "ncc",
+    subtotal: 1680000,
+    lenhCatList,
+    visualLookup: lookup,
+    paperSize: "A5",
+  });
+  assert.match(a5Html, /@page\{size:A5 portrait/);
+  assert.match(a5Html, /repeat\(4,minmax\(0,1fr\)\)/);
+
+  const a6Html = buildPhieuDatPrintHtml({
+    order: lcOrder,
+    target: "ncc",
+    subtotal: 1680000,
+    lenhCatList,
+    visualLookup: lookup,
+    paperSize: "A6",
+  });
+  assert.match(a6Html, /@page\{size:A6 portrait/);
+  assert.match(a6Html, /Khổ giấy A6/);
 });

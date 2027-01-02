@@ -13,6 +13,7 @@ import {
   Sparkles,
   Truck,
   Wrench,
+  ZoomIn,
 } from "lucide-react";
 import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "@/lib/data/phieu-dat-ncc";
 import { formatVND } from "@/lib/data/real-data";
@@ -26,9 +27,10 @@ import {
   getOrderBuyAmount,
   getOrderDefectSummary,
   getOrderLenhCatDetail,
-  resolveOrderItemAccessoryVisual,
+  resolveOrderColorGallery,
   type AccessoryVisualEntry,
   type LenhCatLookupLite,
+  type OrderItemVisualGalleryEntry,
 } from "./phieu-dat-ncc-utils";
 
 const SUPPLIER_STEPS: TrangThaiPhieuDatNcc[] = [
@@ -57,6 +59,7 @@ interface SupplierWpaOrderCardProps {
   onPrintOrder: (order: PhieuDatNccPhuLieu) => void;
   onOpenDefectModal: (order: PhieuDatNccPhuLieu) => void;
   onOpenDetails: (order: PhieuDatNccPhuLieu) => void;
+  onZoomColorGallery?: (maPhieu: string, entries: OrderItemVisualGalleryEntry[], index: number) => void;
 }
 
 /**
@@ -76,10 +79,12 @@ export function SupplierWpaOrderCard({
   onPrintOrder,
   onOpenDefectModal,
   onOpenDetails,
+  onZoomColorGallery,
 }: SupplierWpaOrderCardProps) {
   const [showAllColors, setShowAllColors] = useState(false);
 
   const items = getNormalizedOrderItems(order);
+  const gallery = resolveOrderColorGallery(order, dsLenhCat, visualLookup);
   const totalQty = items.reduce((s, it) => s + (Number(it.soLuong) || 0), 0);
   const totalBuy = getOrderBuyAmount(order);
   const boSummary = getOrderBoSummary(order);
@@ -90,8 +95,8 @@ export function SupplierWpaOrderCard({
   const statusClass =
     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
-  const visibleItems = showAllColors || items.length <= 6 ? items : items.slice(0, 6);
-  const hiddenCount = Math.max(0, items.length - visibleItems.length);
+  const visibleGallery = showAllColors || gallery.length <= 6 ? gallery : gallery.slice(0, 6);
+  const hiddenCount = Math.max(0, gallery.length - visibleGallery.length);
   const stepIndex = Math.max(0, SUPPLIER_STEPS.indexOf(order.trangThai));
 
   return (
@@ -183,50 +188,97 @@ export function SupplierWpaOrderCard({
         </div>
 
         <div className="space-y-1.5">
-          {visibleItems.map((item, idx) => {
-            const vis = resolveOrderItemAccessoryVisual(item, visualLookup);
-            const qty = Number(item.soLuong) || 0;
-            const lineMoney = qty * (Number(item.donGiaMua) || 0);
+          {visibleGallery.map((g, idx) => {
+            const hasDual =
+              Boolean(g.garmentImage) &&
+              Boolean(g.collarImage) &&
+              g.garmentImage !== g.collarImage;
             return (
               <div
-                key={`${order.id}-wpa-line-${item.id || idx}`}
+                key={`${order.id}-wpa-line-${g.itemId || idx}`}
                 onClick={() => onOpenDetails(order)}
                 className="flex items-center justify-between gap-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/70 px-2.5 py-2 hover:bg-teal-50/40 transition cursor-pointer"
               >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                  <MaterialThumbnail
-                    maMau={item.maVatTu}
-                    tenMau={item.tenVatTu}
-                    category={vis.category}
-                    loai={vis.loai}
-                    mauSac={vis.mauSac}
-                    hinhAnh={vis.hinhAnh}
-                    size="sm"
-                  />
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <div
+                    className="flex items-center gap-1 shrink-0"
+                    onClick={(e) => {
+                      if (!onZoomColorGallery) return;
+                      e.stopPropagation();
+                      onZoomColorGallery(order.maPhieu, gallery, idx);
+                    }}
+                  >
+                    <div className="relative">
+                      <MaterialThumbnail
+                        maMau={g.maVatTu}
+                        tenMau={g.tenVatTu}
+                        category={g.category}
+                        loai={g.loai}
+                        mauSac={g.mauSac}
+                        hinhAnh={g.garmentImage || g.collarImage}
+                        size="sm"
+                        zoomTitle="Bấm để phóng to ảnh màu áo"
+                        onClick={
+                          onZoomColorGallery
+                            ? (e) => {
+                                e.stopPropagation();
+                                onZoomColorGallery(order.maPhieu, gallery, idx);
+                              }
+                            : undefined
+                        }
+                      />
+                      {onZoomColorGallery && (
+                        <span className="pointer-events-none absolute -bottom-1 -right-1 rounded-full bg-[#0F3D4C] text-white p-0.5 shadow-xs">
+                          <ZoomIn className="h-2 w-2" />
+                        </span>
+                      )}
+                    </div>
+                    {hasDual && (
+                      <MaterialThumbnail
+                        maMau={g.maVatTu}
+                        tenMau={g.tenVatTu}
+                        category="bo_co"
+                        loai="Bo cổ"
+                        mauSac={g.mauSac}
+                        hinhAnh={g.collarImage}
+                        size="sm"
+                        className="hidden sm:flex opacity-90"
+                        zoomTitle="Ảnh Bo cổ"
+                        onClick={
+                          onZoomColorGallery
+                            ? (e) => {
+                                e.stopPropagation();
+                                onZoomColorGallery(order.maPhieu, gallery, idx);
+                              }
+                            : undefined
+                        }
+                      />
+                    )}
+                  </div>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-mono text-[10.5px] font-black px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 text-teal-800 dark:text-teal-300 shrink-0">
-                        {item.maVatTu || "VT"}
+                        {g.displaySku}
                       </span>
                       <ColorSwatchBadge
-                        maVatTu={item.maVatTu}
-                        tenVatTu={item.tenVatTu}
-                        mauSac={vis.mauSac || item.mauSac}
-                        quyCach={item.quyCach}
+                        maVatTu={g.maVatTu}
+                        tenVatTu={g.tenVatTu}
+                        mauSac={g.mauSac}
+                        quyCach={g.quyCach}
                       />
                     </div>
                     <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                      {item.tenVatTu}
+                      {g.tenVatTu}
                     </div>
                   </div>
                 </div>
 
                 <div className="text-right shrink-0">
                   <div className="font-mono text-xs sm:text-sm font-black text-slate-900 dark:text-white">
-                    {qty.toLocaleString("vi-VN")} {item.donVi}
+                    {g.soLuong.toLocaleString("vi-VN")} {g.donVi}
                   </div>
                   <div className="font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
-                    {formatVND(lineMoney)}
+                    {formatVND(g.thanhTienMua)}
                   </div>
                 </div>
               </div>
