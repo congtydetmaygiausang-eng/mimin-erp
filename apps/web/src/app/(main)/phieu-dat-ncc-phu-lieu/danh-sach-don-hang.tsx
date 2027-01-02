@@ -59,6 +59,7 @@ import { SupplierWpaOrderCard } from "./SupplierWpaOrderCard";
 import { SupplierDefectModal } from "./SupplierDefectModal";
 import { OrderColorImageLightbox } from "./OrderColorImageLightbox";
 import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
+import { CollarPreviewImg } from "./CollarPreviewImg";
 import {
   PHIEU_DAT_STATUS_COLORS,
   formatOrderMaterialShortLabel,
@@ -2027,18 +2028,30 @@ function OrderDetailsModal({
                                 type="button"
                                 onClick={() => onOpenZoom(order.maPhieu, gallery, idx)}
                                 className="rounded-xl cursor-zoom-in"
-                                title="Bấm xem ảnh Bo cổ lớn"
+                                title={g.useCollarCropFromGarment ? "Cổ áo cắt từ ảnh mẫu" : "Bấm xem ảnh Bo cổ lớn"}
                               >
-                                <MaterialThumbnail
-                                  maMau={g.maVatTu}
-                                  tenMau={g.tenVatTu}
-                                  category="bo_co"
-                                  loai="Bo cổ"
-                                  mauSac={g.mauSac}
-                                  hinhAnh={g.collarImage}
-                                  size="sm"
-                                  className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500"
-                                />
+                                {g.useCollarCropFromGarment && g.garmentImage ? (
+                                  <div className="h-10 w-10 rounded-xl overflow-hidden border border-emerald-200 ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 bg-white">
+                                    <CollarPreviewImg
+                                      garmentUrl={g.garmentImage}
+                                      fallbackCollarUrl={g.collarImage}
+                                      preferCroppedCollar
+                                      alt={`Cổ ${g.colorMeta.displayColorName}`}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </div>
+                                ) : (
+                                  <MaterialThumbnail
+                                    maMau={g.maVatTu}
+                                    tenMau={g.tenVatTu}
+                                    category="bo_co"
+                                    loai="Bo cổ"
+                                    mauSac={g.mauSac}
+                                    hinhAnh={g.collarImage}
+                                    size="sm"
+                                    className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500"
+                                  />
+                                )}
                               </button>
                             )}
                           </div>

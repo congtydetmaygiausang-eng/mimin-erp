@@ -440,7 +440,8 @@ test("sanitizeDisplaySku, resolveOrderColorGallery & A4/A5/A6 print layouts matc
   assert.match(a4Html, /HÌNH ẢNH MÀU ÁO &amp; MẪU BO CỔ ĐỐI CHIẾU \(4 màu\)/);
   assert.match(a4Html, /https:\/\/cdn\.example\.com\/xanh-den-cm\.jpg/);
   assert.match(a4Html, /https:\/\/mimin\.vn\/company\/bo-co\/bo-10\.png/);
-  assert.match(a4Html, /data:image\/svg\+xml/);
+  assert.match(a4Html, /gal-collar-zoom/);
+  assert.doesNotMatch(a4Html, /data:image\/svg\+xml/);
   assert.match(a4Html, /CÔNG TY TNHH DỆT MAY GIÀU SANG/);
   assert.doesNotMatch(a4Html, /bo::/i);
 
@@ -465,4 +466,45 @@ test("sanitizeDisplaySku, resolveOrderColorGallery & A4/A5/A6 print layouts matc
   });
   assert.match(a6Html, /@page\{size:A6 portrait/);
   assert.match(a6Html, /Khổ giấy A6/);
+
+  // Case thực tế PDN-20270102-NCC-00-71KE: ghép đúng từng cặp [Bo... -> Ao-...] trong order.hinhAnh
+  // kể cả khi user NCC không nhìn thấy đầy đủ Lệnh cắt hoặc màu phối khác màu thân áo
+  const realAttachedOrder = makeOrder({
+    maPhieu: "PDN-20270102-NCC-00-71KE",
+    lenhCatId: "LC-2026-0432",
+    lenhCatIds: ["LC-2026-0432"],
+    hinhAnh: [
+      { id: "h0", name: "Bo Cổ Trơn - XÁM CHÌ 066.jpg", size: 0, type: "image/jpeg", dataUrl: "/company/bo-co/bo-17.png", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+      { id: "h1", name: "Ao-BÒ 068.jpg", size: 0, type: "image/jpeg", dataUrl: "https://cdn.example.com/ao-bo-068.jpg", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+      { id: "h2", name: "Bo Cổ Trơn - XANH ĐEN CM.jpg", size: 0, type: "image/jpeg", dataUrl: "/company/bo-co/bo-10.png", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+      { id: "h3", name: "Ao-XÁM CHÌ 035.jpg", size: 0, type: "image/jpeg", dataUrl: "https://cdn.example.com/ao-xam-chi-035.jpg", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+      { id: "h4", name: "Bo Cổ Trơn - XANH ĐEN THƯỜNG.jpg", size: 0, type: "image/jpeg", dataUrl: "/company/bo-co/bo-13.png", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+      { id: "h5", name: "Ao-ĐEN CM.jpg", size: 0, type: "image/jpeg", dataUrl: "https://cdn.example.com/ao-den-cm.jpg", category: "Ảnh sản phẩm", uploadedAt: "2027-01-02T00:00:00Z" },
+    ],
+    items: [
+      { id: "1", maVatTu: "BO-17", tenVatTu: "Bo Cổ Trơn - XÁM CHÌ 066", mauSac: "XÁM CHÌ 066", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "/company/bo-co/bo-17.png" },
+      { id: "2", maVatTu: "BO-10", tenVatTu: "Bo Cổ Trơn - XANH ĐEN CM", mauSac: "XANH ĐEN CM", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "/company/bo-co/bo-10.png" },
+      { id: "3", maVatTu: "BO-13", tenVatTu: "Bo Cổ Trơn - XANH ĐEN THƯỜNG", mauSac: "XANH ĐEN THƯỜNG", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 5000, donGiaBan: 0, hinhAnh: "/company/bo-co/bo-13.png" },
+      { id: "4", maVatTu: "", tenVatTu: "Bo cổ 1 sọc - Nền TRẮNG · Sọc ĐEN CM", mauSac: "Nền TRẮNG · Sọc ĐEN CM", quyCach: "Bo cổ", donVi: "bộ", soLuong: 80, donGiaMua: 6000, donGiaBan: 0, hinhAnh: "https://cdn.example.com/ao-trang-soc.jpg" },
+    ],
+  });
+
+  const resolvedReal = resolveOrderColorGallery(realAttachedOrder, [], lookup);
+  assert.equal(resolvedReal[0].garmentImage, "https://cdn.example.com/ao-bo-068.jpg");
+  assert.equal(resolvedReal[1].garmentImage, "https://cdn.example.com/ao-xam-chi-035.jpg");
+  assert.equal(resolvedReal[2].garmentImage, "https://cdn.example.com/ao-den-cm.jpg");
+  assert.equal(resolvedReal[3].garmentImage, "https://cdn.example.com/ao-trang-soc.jpg");
+  assert.equal(resolvedReal[3].useCollarCropFromGarment, true);
+  assert.equal(resolvedReal[0].useCollarCropFromGarment, false);
+
+  const printWithRealCollarCrop = buildPhieuDatPrintHtml({
+    order: realAttachedOrder,
+    target: "ncc",
+    subtotal: 1680000,
+    visualLookup: lookup,
+    croppedCollarOverrides: { 3: "data:image/jpeg;base64,/9j/cropped-collar" },
+  });
+  assert.match(printWithRealCollarCrop, /data:image\/jpeg;base64,\/9j\/cropped-collar/);
+  assert.match(printWithRealCollarCrop, /<span>Cổ áo<\/span>/);
+  assert.doesNotMatch(printWithRealCollarCrop, /data:image\/svg\+xml/);
 });

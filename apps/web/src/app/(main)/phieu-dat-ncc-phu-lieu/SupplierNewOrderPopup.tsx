@@ -22,6 +22,7 @@ import { MaterialThumbnail } from "./material-thumbnail";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { OrderColorImageLightbox } from "./OrderColorImageLightbox";
 import { PhieuDatPrintPreviewModal } from "./PhieuDatPrintPreviewModal";
+import { CollarPreviewImg } from "./CollarPreviewImg";
 import {
   getDeliveryDeadlineInfo,
   getNormalizedOrderItems,
@@ -278,19 +279,31 @@ export function SupplierNewOrderPopup({
                             <button
                               type="button"
                               onClick={() => setZoomIndex(idx)}
-                              title="Ảnh mẫu Bo cổ"
+                              title={g.useCollarCropFromGarment ? "Cổ áo cắt từ ảnh mẫu" : "Ảnh mẫu Bo cổ"}
                               className="hidden xs:block sm:block cursor-zoom-in rounded-xl"
                             >
-                              <MaterialThumbnail
-                                maMau={g.maVatTu}
-                                tenMau={g.tenVatTu}
-                                category="bo_co"
-                                loai="Bo cổ"
-                                mauSac={g.mauSac}
-                                hinhAnh={g.collarImage}
-                                size="sm"
-                                className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 transition"
-                              />
+                              {g.useCollarCropFromGarment && g.garmentImage ? (
+                                <div className="h-10 w-10 rounded-xl overflow-hidden border border-emerald-200 ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 bg-white">
+                                  <CollarPreviewImg
+                                    garmentUrl={g.garmentImage}
+                                    fallbackCollarUrl={g.collarImage}
+                                    preferCroppedCollar
+                                    alt={`Cổ ${g.colorMeta.displayColorName}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </div>
+                              ) : (
+                                <MaterialThumbnail
+                                  maMau={g.maVatTu}
+                                  tenMau={g.tenVatTu}
+                                  category="bo_co"
+                                  loai="Bo cổ"
+                                  mauSac={g.mauSac}
+                                  hinhAnh={g.collarImage}
+                                  size="sm"
+                                  className="ring-1 ring-emerald-200 hover:ring-2 hover:ring-emerald-500 transition"
+                                />
+                              )}
                             </button>
                           )}
                         </div>
