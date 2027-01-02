@@ -4,7 +4,10 @@ import type { MauVai, PhanCongGiaCong } from "./data/lenh-cat-store";
 import type { KhoVai } from "./data/real-data";
 import {
   applySelectedFabricToMau,
+  buildUniqueFabricColorChoices,
+  filterFabricColorChoices,
   filterKhoVaiOptions,
+  findFabricColorChoice,
   isMayAoStageEntry,
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
@@ -255,4 +258,81 @@ test("updateStageEntryInPhanCong updates In/Theu & May Ao assignee and rate clea
   // Original input array remains immutable
   assert.equal(stages[1].nguoiMa, "GC-IN-004");
   assert.equal(stages[2].donGia, 13500);
+});
+
+test("buildUniqueFabricColorChoices va filterFabricColorChoices loc dung mau bo co tu Kho Vai", () => {
+  const khoSample = [
+    {
+      maVT: "VAI-18",
+      tenVT: "Vải Cỏ Úa 044",
+      mauSac: "CỎ ÚA 044",
+      maMau: "#555837",
+      donGia: 71786,
+      tonKho: 158,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 10,
+      tonCay: 10,
+    },
+    {
+      maVT: "VAI-22",
+      tenVT: "Vải Bò 068",
+      mauSac: "BÒ 068",
+      maMau: "#2F3D34",
+      donGia: 76825,
+      tonKho: 391,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 20,
+      tonCay: 20,
+    },
+    {
+      maVT: "VAI-29",
+      tenVT: "Vải Cà Phê 03",
+      mauSac: "CÀ PHÊ 03",
+      maMau: "#6E4A35",
+      donGia: 74000,
+      tonKho: 0,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 0,
+      tonCay: 0,
+    },
+    {
+      maVT: "VAI-22B",
+      tenVT: "Vải Bò 068 lô 2",
+      mauSac: "BÒ 068",
+      donGia: 76825,
+      tonKho: 25,
+      kho: "Kho Vải",
+      dvt: "kg",
+      tonToiThieu: 0,
+      loai: "Vải",
+      soCayNhap: 1,
+      tonCay: 1,
+    },
+  ] as KhoVai[];
+
+  const choices = buildUniqueFabricColorChoices(khoSample);
+  assert.equal(choices.length, 3);
+  // Còn tồn kho lên trước, cộng dồn tồn kho khi trùng tên màu
+  assert.equal(choices[0].colorName, "BÒ 068");
+  assert.equal(choices[0].tonKho, 416);
+  assert.equal(choices[0].maMau, "#2F3D34");
+  assert.equal(choices[2].colorName, "CÀ PHÊ 03");
+  assert.equal(choices[2].tonKho, 0);
+
+  // Tìm kiếm không dấu theo tên màu hoặc mã VAI
+  assert.equal(filterFabricColorChoices(choices, "ca phe").length, 1);
+  assert.equal(filterFabricColorChoices(choices, "ca phe")[0].colorName, "CÀ PHÊ 03");
+  assert.equal(filterFabricColorChoices(choices, "vai-18")[0].colorName, "CỎ ÚA 044");
+
+  assert.equal(findFabricColorChoice(choices, "BÒ 068")?.maVT, "VAI-22");
+  assert.equal(findFabricColorChoice(choices, "vai-29")?.colorName, "CÀ PHÊ 03");
 });

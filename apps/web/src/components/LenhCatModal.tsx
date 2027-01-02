@@ -27,6 +27,7 @@ import { DOI_TAC_GIA_CONG, type DoiTacGiaCong } from "@/lib/doi-tac-gia-cong";
 import { useDoiTac } from "@/lib/data/doi-tac-store";
 import { SearchableAssigneeSelect, mergeOutsourcePartners, type AssigneeOption } from "@/components/ui/SearchableAssigneeSelect";
 import { SearchableFabricSelect } from "@/components/ui/SearchableFabricSelect";
+import { SearchableFabricColorSelect } from "@/components/ui/SearchableFabricColorSelect";
 import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import { openZaloTarget } from "@/lib/zalo-open";
 import {
@@ -670,8 +671,8 @@ function MauPhoiPicker({
   excludedColors,
   colorOptions,
   isLoading,
-  selectMaxWidthClass = "sm:max-w-[160px]",
-  containerClassName = "mt-2 p-1.5 bg-fuchsia-50/60 border border-fuchsia-200 rounded",
+  selectMaxWidthClass = "sm:max-w-[175px]",
+  containerClassName = "rounded-xl border border-slate-200 bg-slate-50/70 p-2.5",
   onAdd,
   onRemove,
 }: {
@@ -697,10 +698,10 @@ function MauPhoiPicker({
 
   return (
     <div className={containerClassName}>
-      <div className="flex flex-wrap items-center justify-between mb-1.5 gap-1.5">
-        <label className="text-[10px] font-bold text-fuchsia-700">{label}</label>
+      <div className="flex flex-wrap items-center justify-between mb-1.5 gap-2">
+        <label className="text-[11px] font-bold text-slate-700">{label}</label>
         <select
-          className={`text-[11px] px-1.5 py-1 border border-fuchsia-200 rounded bg-white w-full sm:w-auto ${selectMaxWidthClass}`}
+          className={`h-8 text-[11px] px-2 border border-slate-200 rounded-lg bg-white font-medium text-slate-700 focus:outline-none focus:border-fuchsia-400 w-full sm:w-auto ${selectMaxWidthClass}`}
           value=""
           onChange={(e) => {
             const ten = e.target.value;
@@ -752,18 +753,18 @@ function MauPhoiPicker({
       </div>
       <div className="flex flex-wrap gap-1.5">
         {selectedColors.length === 0 && (
-          <span className="text-[11px] text-fuchsia-400 italic">{emptyText}</span>
+          <span className="text-[11px] text-slate-400 italic">{emptyText}</span>
         )}
         {selectedColors.map((ten, mpIdx) => (
           <span
             key={`${ten}-${mpIdx}`}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-fuchsia-100 text-fuchsia-800 text-[11px] font-medium"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-fuchsia-50 border border-fuchsia-200 text-fuchsia-800 text-[11px] font-semibold"
           >
             {ten}
             <button
               type="button"
               onClick={() => onRemove(mpIdx)}
-              className="hover:text-fuchsia-950"
+              className="text-fuchsia-500 hover:text-fuchsia-900"
             >
               <X className="w-3 h-3" />
             </button>
@@ -5493,8 +5494,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 excludedColors={[mau.ten || "", v?.mauChuan || "", v?.mauSac || ""]}
                                 colorOptions={khoVaiColorOptions}
                                 isLoading={isKhoVaiLoading}
-                                selectMaxWidthClass="sm:max-w-[150px]"
-                                containerClassName="mt-2 p-1.5 bg-fuchsia-50/60 border border-fuchsia-200 rounded"
+                                selectMaxWidthClass="sm:max-w-[175px]"
+                                containerClassName="mt-1 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
                                 onAdd={(ten) =>
                                   setDsMau((prev) =>
                                     prev.map((m, i) =>
@@ -5582,8 +5583,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                 excludedColors={[mau.ten || "", v?.mauChuan || "", v?.mauSac || ""]}
                                 colorOptions={khoVaiColorOptions}
                                 isLoading={isKhoVaiLoading}
-                                selectMaxWidthClass="sm:max-w-[160px]"
-                                containerClassName="bg-fuchsia-50/60 border border-fuchsia-200 rounded p-2"
+                                selectMaxWidthClass="sm:max-w-[175px]"
+                                containerClassName="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
                                 onAdd={(ten) =>
                                   setDsMau((prev) =>
                                     prev.map((m, i) =>
@@ -5618,13 +5619,15 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   : "") ||
                                 mau.ten ||
                                 "",
+                              mauNenHex: matchedKhoVaiForColor?.maMau || undefined,
                               soSoc: "1 sọc",
                               mauSoc: (mau.mauPhoi && mau.mauPhoi[0]) || "",
                             };
-                            const showSocEditor = mau.boCoTheoMau === "boSoc" || Boolean(mau.boCoSoc?.coSoc);
-                            const matchedStripedWarehouse = currentSocSpec.coSoc
-                              ? matchStripedBoInKho(boKhoVariants, currentSocSpec)
-                              : null;
+                            const showSocEditor = mau.boCoTheoMau === "boSoc";
+                            const matchedStripedWarehouse =
+                              showSocEditor && currentSocSpec.coSoc
+                                ? matchStripedBoInKho(boKhoVariants, currentSocSpec)
+                                : null;
 
                             const updateBoSocField = (patch: Partial<BoCoSocSpec>) => {
                               manualBoSocEditedRef.current[idx] = true;
@@ -5646,114 +5649,162 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                               );
                             };
 
+                            const boModes = [
+                              { key: "ao", label: "Màu áo" },
+                              { key: "phoiAo", label: "Màu phối áo" },
+                              { key: "boSoc", label: "Bo cổ sọc" },
+                              ...(isBo
+                                ? ([
+                                    { key: "quan", label: "Màu quần" },
+                                    { key: "phoiQuan", label: "Màu phối quần" },
+                                  ] as const)
+                                : []),
+                            ] as const;
+
                             return (
-                              <div className="p-2.5 bg-cyan-50/70 border border-cyan-200 rounded-lg space-y-2">
-                                <label className="text-[10px] font-bold text-cyan-700 block">🧵 Bo cổ tự động theo màu:</label>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {([
-                                    { key: "ao", label: "Màu áo" },
-                                    { key: "phoiAo", label: "Màu phối áo" },
-                                    { key: "boSoc", label: "Bo cổ sọc" },
-                                    ...(isBo ? [{ key: "quan", label: "Màu quần" }, { key: "phoiQuan", label: "Màu phối quần" }] as const : []),
-                                  ] as const).map((opt) => (
-                                    <button
-                                      key={opt.key}
-                                      type="button"
-                                      onClick={() => {
-                                        if (opt.key === "boSoc") {
-                                          manualBoSocEditedRef.current[idx] = true;
-                                          setDsMau((prev) =>
-                                            prev.map((m, i) => {
-                                              if (i !== idx) return m;
-                                              const isTurningOff = m.boCoTheoMau === "boSoc";
-                                              if (isTurningOff) {
-                                                return { ...m, boCoTheoMau: undefined };
-                                              }
-                                              const fallbackNen =
-                                                currentSocSpec.mauNen ||
-                                                mau.ten ||
-                                                "";
-                                              const fallbackSoc =
-                                                currentSocSpec.mauSoc ||
-                                                (mau.mauPhoi && mau.mauPhoi[0]) ||
-                                                "ĐEN THƯỜNG";
-                                              return {
-                                                ...m,
-                                                boCoTheoMau: "boSoc",
-                                                boCoSoc: {
-                                                  ...currentSocSpec,
-                                                  coSoc: true,
-                                                  kieuBo:
-                                                    currentSocSpec.kieuBo === "Bo cổ + Bo tay sọc"
-                                                      ? "Bo cổ + Bo tay sọc"
-                                                      : "Bo cổ sọc",
-                                                  mauNen: fallbackNen,
-                                                  soSoc: currentSocSpec.soSoc || "1 sọc",
-                                                  mauSoc: fallbackSoc,
-                                                },
-                                              };
-                                            })
-                                          );
-                                          return;
-                                        }
-                                        setDsMau((prev) =>
-                                          prev.map((m, i) =>
-                                            i === idx
-                                              ? {
+                              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-[11px] font-bold text-slate-700">
+                                      Bo cổ theo màu
+                                    </span>
+                                    {currentSocSpec.tuDongNhanDien && showSocEditor && (
+                                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        <Sparkles className="w-2.5 h-2.5" /> Tự nhận diện
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {boModes.map((opt) => {
+                                      const active = mau.boCoTheoMau === opt.key;
+                                      return (
+                                        <button
+                                          key={opt.key}
+                                          type="button"
+                                          onClick={() => {
+                                            if (opt.key === "boSoc") {
+                                              manualBoSocEditedRef.current[idx] = true;
+                                              setDsMau((prev) =>
+                                                prev.map((m, i) => {
+                                                  if (i !== idx) return m;
+                                                  const isTurningOff = m.boCoTheoMau === "boSoc";
+                                                  if (isTurningOff) {
+                                                    return {
+                                                      ...m,
+                                                      boCoTheoMau: undefined,
+                                                      ...(m.boCoSoc
+                                                        ? { boCoSoc: { ...m.boCoSoc, coSoc: false } }
+                                                        : {}),
+                                                    };
+                                                  }
+                                                  const fallbackNen =
+                                                    currentSocSpec.mauNen || mau.ten || "";
+                                                  const fallbackSoc =
+                                                    currentSocSpec.mauSoc ||
+                                                    (mau.mauPhoi && mau.mauPhoi[0]) ||
+                                                    "ĐEN THƯỜNG";
+                                                  return {
+                                                    ...m,
+                                                    boCoTheoMau: "boSoc",
+                                                    boCoSoc: {
+                                                      ...currentSocSpec,
+                                                      coSoc: true,
+                                                      kieuBo:
+                                                        currentSocSpec.kieuBo === "Bo cổ + Bo tay sọc"
+                                                          ? "Bo cổ + Bo tay sọc"
+                                                          : "Bo cổ sọc",
+                                                      mauNen: fallbackNen,
+                                                      soSoc: currentSocSpec.soSoc || "1 sọc",
+                                                      mauSoc: fallbackSoc,
+                                                    },
+                                                  };
+                                                })
+                                              );
+                                              return;
+                                            }
+                                            setDsMau((prev) =>
+                                              prev.map((m, i) => {
+                                                if (i !== idx) return m;
+                                                const nextMode =
+                                                  m.boCoTheoMau === opt.key
+                                                    ? undefined
+                                                    : (opt.key as MauVai["boCoTheoMau"]);
+                                                return {
                                                   ...m,
-                                                  boCoTheoMau:
-                                                    m.boCoTheoMau === opt.key
-                                                      ? undefined
-                                                      : (opt.key as MauVai["boCoTheoMau"]),
-                                                }
-                                              : m
-                                          )
-                                        );
-                                      }}
-                                      className={`px-2 py-1 rounded-full text-[10px] font-bold border transition ${
-                                        mau.boCoTheoMau === opt.key
-                                          ? opt.key === "boSoc"
-                                            ? "bg-teal-700 text-white border-teal-700 shadow-2xs"
-                                            : "bg-cyan-600 text-white border-cyan-600"
-                                          : "bg-white text-cyan-700 border-cyan-300 hover:bg-cyan-100"
-                                      }`}
-                                    >
-                                      {opt.label}
-                                    </button>
-                                  ))}
+                                                  boCoTheoMau: nextMode,
+                                                  ...(m.boCoSoc
+                                                    ? { boCoSoc: { ...m.boCoSoc, coSoc: false } }
+                                                    : {}),
+                                                };
+                                              })
+                                            );
+                                          }}
+                                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                                            active
+                                              ? opt.key === "boSoc"
+                                                ? "bg-teal-700 text-white border-teal-700 shadow-xs"
+                                                : "bg-slate-800 text-white border-slate-800 shadow-xs"
+                                              : "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-100/70"
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
 
                                 {showSocEditor && (
-                                  <div className="rounded-lg border border-teal-200 bg-white/95 p-2.5 space-y-2">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      <span className="text-[10px] font-black text-teal-800 uppercase tracking-wide">
+                                  <div className="rounded-xl border border-teal-200/90 bg-white p-3 space-y-2.5 shadow-2xs">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                                      <span className="text-[11px] font-bold text-teal-800 uppercase tracking-wide">
                                         Quy cách Bo Cổ Sọc
                                       </span>
-                                      {currentSocSpec.tuDongNhanDien && (
-                                        <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                          <Sparkles className="w-2.5 h-2.5" /> Tự nhận diện từ ảnh
+                                      {matchedStripedWarehouse ? (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                          ✓ Khớp kho: {matchedStripedWarehouse.maVT} (Tồn: {matchedStripedWarehouse.tonKho})
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                          Chưa có mã BO-SOC trong kho phụ liệu
                                         </span>
                                       )}
                                     </div>
 
-                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                                       <div>
-                                        <label className="text-[9.5px] font-bold text-slate-500 block mb-0.5">Kiểu bo</label>
+                                        <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
+                                          Kiểu bo
+                                        </label>
                                         <select
-                                          value={currentSocSpec.kieuBo === "Bo cổ + Bo tay sọc" ? "Bo cổ + Bo tay sọc" : "Bo cổ sọc"}
-                                          onChange={(e) => updateBoSocField({ kieuBo: e.target.value as BoCoSocSpec["kieuBo"] })}
-                                          className="w-full px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700"
+                                          value={
+                                            currentSocSpec.kieuBo === "Bo cổ + Bo tay sọc"
+                                              ? "Bo cổ + Bo tay sọc"
+                                              : "Bo cổ sọc"
+                                          }
+                                          onChange={(e) =>
+                                            updateBoSocField({
+                                              kieuBo: e.target.value as BoCoSocSpec["kieuBo"],
+                                            })
+                                          }
+                                          className="h-9 w-full px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-teal-500"
                                         >
                                           <option value="Bo cổ sọc">Bo cổ sọc</option>
                                           <option value="Bo cổ + Bo tay sọc">Bo cổ + Bo tay sọc</option>
                                         </select>
                                       </div>
+
                                       <div>
-                                        <label className="text-[9.5px] font-bold text-slate-500 block mb-0.5">Số sọc</label>
+                                        <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
+                                          Số sọc
+                                        </label>
                                         <select
                                           value={currentSocSpec.soSoc || "1 sọc"}
-                                          onChange={(e) => updateBoSocField({ soSoc: e.target.value })}
-                                          className="w-full px-1.5 py-1 rounded border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700"
+                                          onChange={(e) =>
+                                            updateBoSocField({ soSoc: e.target.value })
+                                          }
+                                          className="h-9 w-full px-2.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-teal-500"
                                         >
                                           <option value="1 sọc">1 sọc</option>
                                           <option value="2 sọc">2 sọc</option>
@@ -5762,83 +5813,84 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                           <option value="Sọc nhuyễn">Sọc nhuyễn</option>
                                         </select>
                                       </div>
+
                                       <div>
-                                        <label className="text-[9.5px] font-bold text-slate-500 block mb-0.5">Màu nền bo</label>
-                                        <input
-                                          type="text"
-                                          list={`bo-color-list-${idx}`}
+                                        <label className="text-[10.5px] font-bold text-slate-600 block mb-1">
+                                          Màu nền bo (Kho vải)
+                                        </label>
+                                        <SearchableFabricColorSelect
+                                          tone="default"
+                                          ariaLabel="Màu nền bo từ Kho Vải"
                                           value={currentSocSpec.mauNen}
-                                          onChange={(e) => updateBoSocField({ mauNen: e.target.value })}
-                                          placeholder="VD: KEM VÀNG"
-                                          className="w-full px-1.5 py-1 rounded border border-slate-200 bg-white text-[11px] font-bold text-slate-800"
+                                          swatchHex={currentSocSpec.mauNenHex}
+                                          options={khoVaiReals}
+                                          isLoading={isKhoVaiLoading}
+                                          placeholder="Chọn màu nền từ kho vải..."
+                                          onChange={(colorName, hex) =>
+                                            updateBoSocField({
+                                              mauNen: colorName,
+                                              mauNenHex: hex,
+                                            })
+                                          }
                                         />
                                       </div>
+
                                       <div>
-                                        <label className="text-[9.5px] font-bold text-teal-700 block mb-0.5">Màu sọc trên bo</label>
-                                        <input
-                                          type="text"
-                                          list={`bo-color-list-${idx}`}
+                                        <label className="text-[10.5px] font-bold text-teal-700 block mb-1">
+                                          Màu sọc trên bo (Kho vải)
+                                        </label>
+                                        <SearchableFabricColorSelect
+                                          tone="teal"
+                                          ariaLabel="Màu sọc trên bo từ Kho Vải"
                                           value={currentSocSpec.mauSoc}
-                                          onChange={(e) => updateBoSocField({ mauSoc: e.target.value })}
-                                          placeholder="VD: XANH ĐEN CM / TRẮNG"
-                                          className="w-full px-1.5 py-1 rounded border border-teal-300 bg-teal-50/40 text-[11px] font-bold text-teal-900"
+                                          swatchHex={currentSocSpec.mauSocHex}
+                                          options={khoVaiReals}
+                                          isLoading={isKhoVaiLoading}
+                                          placeholder="Chọn màu sọc từ kho vải..."
+                                          onChange={(colorName, hex) =>
+                                            updateBoSocField({
+                                              mauSoc: colorName,
+                                              mauSocHex: hex,
+                                            })
+                                          }
                                         />
-                                      </div>
-                                    </div>
-
-                                    <datalist id={`bo-color-list-${idx}`}>
-                                      {Array.from(
-                                        new Set([
-                                          "TRẮNG",
-                                          "ĐEN THƯỜNG",
-                                          "XANH ĐEN CM",
-                                          "KEM VÀNG",
-                                          "XÁM CHÌ 035",
-                                          "XÁM 005",
-                                          "XÁM TRẮNG",
-                                          "ĐỎ ĐÔ",
-                                          ...khoVaiColorOptions.map((c) => c.ten),
-                                        ])
-                                      ).map((ten) => (
-                                        <option key={ten} value={ten} />
-                                      ))}
-                                    </datalist>
-
-                                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] pt-0.5">
-                                      <div className="flex items-center gap-1.5 text-slate-600">
-                                        {currentSocSpec.mauNenHex && (
-                                          <span
-                                            className="inline-block w-3 h-3 rounded-full border border-slate-300"
-                                            style={{ backgroundColor: currentSocSpec.mauNenHex }}
-                                            title={`Nền: ${currentSocSpec.mauNen}`}
-                                          />
-                                        )}
-                                        {currentSocSpec.mauSocHex && (
-                                          <span
-                                            className="inline-block w-3 h-3 rounded-full border border-slate-300"
-                                            style={{ backgroundColor: currentSocSpec.mauSocHex }}
-                                            title={`Sọc: ${currentSocSpec.mauSoc}`}
-                                          />
-                                        )}
-                                        <span>
-                                          {matchedStripedWarehouse ? (
-                                            <span className="font-bold text-emerald-700">
-                                              ✓ Khớp kho: {matchedStripedWarehouse.maVT} (Tồn: {matchedStripedWarehouse.tonKho})
-                                            </span>
-                                          ) : (
-                                            <span className="font-semibold text-amber-700">
-                                              Chưa có mã BO-SOC trong kho phụ liệu
-                                            </span>
-                                          )}
-                                        </span>
                                       </div>
                                     </div>
                                   </div>
                                 )}
 
                                 {mau.boCoTheoMau && (
-                                  <div className="text-[10px] text-cyan-800">
-                                    → Bo cổ: <b>{resolveMauBoCo(mau) || "(chưa xác định được màu — kiểm tra lựa chọn trên)"}</b> · SL: {mau.slDuKien || 0}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/90 border border-slate-200/80 text-[11px] text-slate-700">
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      {showSocEditor && (currentSocSpec.mauNenHex || currentSocSpec.mauSocHex) && (
+                                        <span className="inline-flex items-center gap-1 shrink-0">
+                                          {currentSocSpec.mauNenHex && (
+                                            <span
+                                              className="w-3 h-3 rounded-full border border-slate-300"
+                                              style={{ backgroundColor: currentSocSpec.mauNenHex }}
+                                              title={`Nền: ${currentSocSpec.mauNen}`}
+                                            />
+                                          )}
+                                          {currentSocSpec.mauSocHex && (
+                                            <span
+                                              className="w-3 h-3 rounded-full border border-slate-300"
+                                              style={{ backgroundColor: currentSocSpec.mauSocHex }}
+                                              title={`Sọc: ${currentSocSpec.mauSoc}`}
+                                            />
+                                          )}
+                                        </span>
+                                      )}
+                                      <span className="truncate">
+                                        Bo cổ:{" "}
+                                        <b className="text-slate-900">
+                                          {resolveMauBoCo(mau) ||
+                                            "(chưa xác định được màu — kiểm tra lựa chọn trên)"}
+                                        </b>
+                                      </span>
+                                    </div>
+                                    <span className="text-[10.5px] font-bold text-slate-500 tabular-nums shrink-0">
+                                      SL: {(mau.slDuKien || 0).toLocaleString("vi-VN")}
+                                    </span>
                                   </div>
                                 )}
                               </div>
