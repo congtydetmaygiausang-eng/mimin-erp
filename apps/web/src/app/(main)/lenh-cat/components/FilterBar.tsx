@@ -209,13 +209,14 @@ export function FilterBar({
             </div>
           )}
 
-          {/* Tháng cắt / hoàn thành */}
+          {/* Tháng nhập lệnh cắt (từ ngày 01 đến hết cuối tháng) */}
           {setSelectedMonth && (
             <div className="col-span-1 lg:col-span-2 relative">
               <div className="relative flex items-center">
                 <Calendar className="w-3.5 h-3.5 text-emerald-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
                   aria-label="Lọc theo tháng"
+                  title="Lọc lệnh cắt theo tháng từ ngày nhập/bắt đầu lệnh cắt (01) đến hết cuối tháng"
                   value={selectedMonth}
                   onChange={(e) => setSelectedMonth(e.target.value)}
                   className={`w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-semibold transition appearance-none cursor-pointer truncate ${

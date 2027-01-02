@@ -783,20 +783,28 @@ export function extractYearMonthKey(raw?: string | null): string | null {
 }
 
 /**
- * Xác định tháng sản xuất/cắt (`YYYY-MM`) của một lệnh cắt:
- * - Ưu tiên ngày hoàn thành thực tế của khâu Cắt (`cat.ngayHoanThanh`) để phản ánh đúng "SL SP cắt được trong tháng đó".
- * - Nếu chưa có ngày cắt thực tế, fallback theo `hanHoanThanh` -> `ngayBatDau` -> `ngayTao`.
+ * Xác định tháng của lệnh cắt (`YYYY-MM`) tính bắt đầu từ ngày nhập/tạo lệnh cắt đến cuối tháng
+ * (từ mùng 01 đến ngày 28/29/30/31 của tháng đó):
+ * - Ưu tiên `ngayBatDau` -> `ngayTao` (ngày nhập lệnh cắt trên phiếu), để mọi lệnh tạo trong
+ *   khoảng `01/MM/YYYY` – cuối tháng `MM/YYYY` luôn gom đúng vào `Tháng MM/YYYY`, không bị nhảy tháng
+ *   khi hạn giao hoặc ngày cắt xong sang đầu tháng sau.
+ * - Chỉ fallback sang `created_at` / `hanHoanThanh` / `cat.ngayHoanThanh` nếu lệnh thiếu ngày nhập.
  */
 export function resolveLenhCatMonthKey(
-  lc: Pick<Partial<LenhCat>, "phanCong" | "hanHoanThanh" | "ngayBatDau" | "ngayTao">
+  lc: Pick<Partial<LenhCat>, "phanCong" | "hanHoanThanh" | "ngayBatDau" | "ngayTao"> & {
+    createdAt?: string | null;
+    created_at?: string | null;
+  }
 ): string | null {
   const stages = Array.isArray(lc?.phanCong) ? lc.phanCong : [];
   const cutStage = stages.find((pc) => isCuttingStage(pc));
   const candidates = [
-    cutStage?.ngayHoanThanh,
-    lc?.hanHoanThanh,
     lc?.ngayBatDau,
     lc?.ngayTao,
+    lc?.createdAt,
+    lc?.created_at,
+    lc?.hanHoanThanh,
+    cutStage?.ngayHoanThanh,
   ];
   for (const c of candidates) {
     const key = extractYearMonthKey(c);
@@ -809,6 +817,21 @@ export function formatMonthKeyLabel(monthKey: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
   if (!match) return monthKey;
   return `Tháng ${match[2]}/${match[1]}`;
+}
+
+/**
+ * Trả về khoảng ngày đầy đủ của tháng (`01/MM – DD/MM/YYYY`) để hiển thị rõ phạm vi bộ lọc.
+ */
+export function formatMonthRangeLabel(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!year || month < 1 || month > 12) return "";
+  const lastDay = new Date(year, month, 0).getDate();
+  const mm = String(month).padStart(2, "0");
+  const dd = String(lastDay).padStart(2, "0");
+  return `01/${mm} – ${dd}/${mm}/${year}`;
 }
 
 /**

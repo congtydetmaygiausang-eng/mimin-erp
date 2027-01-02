@@ -43,6 +43,7 @@ import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils
 import { evaluateLenhCatMaterialShortage, type LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-alert";
 import {
   formatMonthKeyLabel,
+  formatMonthRangeLabel,
   getLocalTodayIsoDate,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
@@ -247,7 +248,7 @@ export default function LenhCatPage() {
     return { ALL: tabScopedList.length, ManPJ: manpj, Polomimin: polomimin };
   }, [tabScopedList]);
 
-  // Danh sách các tháng (ưu tiên ngày cắt thực tế, fallback hạn giao/ngày tạo) theo tab + thương hiệu đang chọn
+  // Danh sách các tháng (tính từ ngày nhập/bắt đầu lệnh cắt đến hết cuối tháng) theo tab + thương hiệu đang chọn
   const monthOptions = useMemo<LenhCatMonthOption[]>(() => {
     const map = new Map<string, number>();
     for (const lc of tabScopedList) {
@@ -326,7 +327,7 @@ export default function LenhCatPage() {
       // 1. Filter Thương hiệu (ManPJ / Polomimin)
       if (selectedThuongHieu !== "ALL" && resolveLenhCatBrand(l) !== selectedThuongHieu) return false;
 
-      // 2. Filter Tháng (ưu tiên ngày cắt thực tế, fallback hạn giao / ngày tạo)
+      // 2. Filter Tháng (tính từ ngày nhập/bắt đầu lệnh cắt đến cuối tháng)
       if (selectedMonth !== "ALL" && resolveLenhCatMonthKey(l) !== selectedMonth) return false;
 
       // 3. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
@@ -1177,8 +1178,11 @@ export default function LenhCatPage() {
                     </span>
                   )}
                   {selectedMonth !== "ALL" && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                      {formatMonthKeyLabel(selectedMonth)}
+                    <span
+                      title={`Tính lệnh cắt có ngày nhập từ ${formatMonthRangeLabel(selectedMonth)}`}
+                      className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold"
+                    >
+                      {formatMonthKeyLabel(selectedMonth)} ({formatMonthRangeLabel(selectedMonth)})
                     </span>
                   )}
                 </div>
@@ -1194,17 +1198,22 @@ export default function LenhCatPage() {
                 </div>
 
                 <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-medium text-slate-500 tabular-nums">
-                  <span>
+                  <span title="Tổng SL kế hoạch dự kiến của các lệnh đang lọc sau khi nhân ×2 Hàng Bộ (cùng đơn vị SP với Sản lượng cắt thực tế)">
                     KH quy đổi:{" "}
                     <b className="font-bold text-slate-700">
                       {filteredProductionSummary.tongKeHoachSP.toLocaleString("vi-VN")} SP
                     </b>
+                    {filteredProductionSummary.hasBoOrders && (
+                      <span className="text-slate-400">
+                        {" "}({filteredProductionSummary.tongKeHoachGoc.toLocaleString("vi-VN")} gốc)
+                      </span>
+                    )}
                   </span>
                   {filteredProductionSummary.hasBoOrders && (
                     <>
                       <span className="text-slate-300">·</span>
                       <span>
-                        Gốc:{" "}
+                        Cắt gốc:{" "}
                         <b className="font-bold text-slate-700">
                           {filteredProductionSummary.tongCatGoc.toLocaleString("vi-VN")}
                         </b>{" "}

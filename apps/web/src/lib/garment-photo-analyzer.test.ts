@@ -398,3 +398,80 @@ test("applyDetectedFabricToMauSafe tu dong dien boCoSoc khi anh da chon san ma v
   assert.equal(sameOutcome.nextMau.boCoTheoMau, "ao");
   assert.equal(sameOutcome.nextMau.boCoSoc?.mauSoc, "XANH ĐEN CM");
 });
+
+test("analyzeGarmentPixelGrid bo qua text banner top & da nguoi mau, tinh dung mau nen va so soc (1 soc vs 2 soc)", () => {
+  const width = 160;
+  const height = 160;
+  const buildModelPhoto = (stripes: 1 | 2) => {
+    const buf = new Uint8ClampedArray(width * height * 4);
+    const setPx = (x: number, y: number, rgb: [number, number, number]) => {
+      const i = (y * width + x) * 4;
+      buf[i] = rgb[0];
+      buf[i + 1] = rgb[1];
+      buf[i + 2] = rgb[2];
+      buf[i + 3] = 255;
+    };
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        // Nền xám đường phố ngoài
+        setPx(x, y, [215, 220, 224]);
+        // Chữ tiêu đề vàng TRANG 02 ở mép trên ảnh (y: 4..14)
+        if (y >= 4 && y <= 14 && x >= 35 && x <= 125) {
+          setPx(x, y, [222, 178, 42]);
+        }
+        // Tóc + khuôn mặt + cổ người mẫu (y: 16..42)
+        if (y >= 16 && y <= 42 && x >= 62 && x <= 98) {
+          setPx(x, y, y <= 24 ? [26, 26, 28] : [218, 172, 145]);
+        }
+        // Thân áo + cánh tay người mẫu mặc (Bò 068 / Xanh rêu tối, y: 44..120)
+        const inShirt = y >= 44 && y <= 120 && x >= 44 && x <= 116;
+        const inSleeve =
+          y >= 54 && y <= 88 && ((x >= 30 && x < 44) || (x > 116 && x <= 130));
+        if (inShirt || inSleeve) {
+          setPx(x, y, [28, 34, 30]);
+        }
+        // Quần jean xanh dưới thân (y: 121..152)
+        if (y >= 121 && y <= 152 && x >= 48 && x <= 112) {
+          setPx(x, y, [95, 130, 170]);
+        }
+      }
+    }
+
+    // Cổ áo gập ngay dưới cằm người mẫu (y: 44..56), vẽ 1 hoặc 2 vạch sọc TRẮNG sắc nét
+    for (const [x1, x2] of [
+      [58, 72],
+      [88, 102],
+    ]) {
+      for (let x = x1; x <= x2; x++) {
+        setPx(x, 46, [246, 246, 246]);
+        if (stripes === 2) {
+          setPx(x, 51, [246, 246, 246]);
+        }
+      }
+    }
+    return buf;
+  };
+
+  const khoModel: KhoVai[] = [
+    ...SAMPLE_KHO_VAI,
+    makeKhoVai({
+      maVT: "VAI-22",
+      tenVT: "Vải Cá Sấu Bò 068",
+      mauSac: "BÒ 068",
+      donGia: 76825,
+      tonKho: 391,
+    }),
+  ];
+  const probe = createColorProbeTemplates("ao", false);
+
+  const res2 = analyzeGarmentPixelGrid(buildModelPhoto(2), width, height, probe, khoModel);
+  assert.equal(res2.collarSpec?.coSoc, true);
+  assert.equal(res2.collarSpec?.mauSoc, "TRẮNG");
+  assert.equal(res2.collarSpec?.soSoc, "2 sọc");
+
+  const res1 = analyzeGarmentPixelGrid(buildModelPhoto(1), width, height, probe, khoModel);
+  assert.equal(res1.collarSpec?.coSoc, true);
+  assert.equal(res1.collarSpec?.mauSoc, "TRẮNG");
+  assert.equal(res1.collarSpec?.soSoc, "1 sọc");
+});
