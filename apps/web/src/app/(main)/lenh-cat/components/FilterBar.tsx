@@ -18,16 +18,35 @@ import {
   ChevronDown,
   ChevronRight,
   Wallet,
+  Calendar,
+  Tag,
 } from "lucide-react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/ui";
 import { TRANG_THAI_LC_LABELS, LOAI_SP_LABELS, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
+import {
+  formatMonthKeyLabel,
+  type LenhCatBrandFilter,
+  type LenhCatLoaiSPFilter,
+} from "@/lib/lenh-cat-list-helpers";
 import {
   isStageOutsourceType,
   STANDARD_MAU_CONG_DOAN_IDS,
   summarizeMauCongDoan,
 } from "@/lib/mau-cong-doan-defaults";
 import { FILTER_STATUSES, type FilterLenhCatTab } from "../data";
+
+export interface LenhCatMonthOption {
+  key: string;
+  label: string;
+  count: number;
+}
+
+export interface LenhCatLoaiSPOption {
+  value: LenhCatLoaiSPFilter;
+  label: string;
+  count?: number;
+}
 
 interface FilterBarProps {
   filterTrangThai: FilterLenhCatTab;
@@ -38,9 +57,16 @@ interface FilterBarProps {
   onCreateCP: () => void;
   searchTerm?: string;
   setSearchTerm?: (v: string) => void;
+  selectedThuongHieu?: LenhCatBrandFilter;
+  setSelectedThuongHieu?: (v: LenhCatBrandFilter) => void;
+  brandCounts?: { ALL: number; ManPJ: number; Polomimin: number };
+  selectedMonth?: string;
+  setSelectedMonth?: (v: string) => void;
+  monthOptions?: LenhCatMonthOption[];
   selectedLoaiSP?: string;
   setSelectedLoaiSP?: (v: string) => void;
   danhSachLoaiSP?: string[];
+  loaiSPOptions?: LenhCatLoaiSPOption[];
   selectedGiaCong?: string;
   setSelectedGiaCong?: (v: string) => void;
   danhSachGiaCong?: string[];
@@ -59,9 +85,16 @@ export function FilterBar({
   onCreateCP,
   searchTerm = "",
   setSearchTerm,
+  selectedThuongHieu = "ALL",
+  setSelectedThuongHieu,
+  brandCounts,
+  selectedMonth = "ALL",
+  setSelectedMonth,
+  monthOptions = [],
   selectedLoaiSP = "ALL",
   setSelectedLoaiSP,
   danhSachLoaiSP = [],
+  loaiSPOptions,
   selectedGiaCong = "ALL",
   setSelectedGiaCong,
   danhSachGiaCong = [],
@@ -120,11 +153,11 @@ export function FilterBar({
         </div>
       </div>
 
-      {/* Hàng 2: Thanh tìm kiếm Mã SP, Mã Lệnh, Phân loại, Gia công nhận, Sắp xếp */}
+      {/* Hàng 2: Thanh tìm kiếm Mã SP, Mã Lệnh, Thương hiệu, Tháng, Phân loại, Gia công nhận, Sắp xếp */}
       {setSearchTerm && (
-        <div className="grid grid-cols-2 lg:grid-cols-12 gap-2 sm:gap-2.5 pt-2 border-t border-slate-100">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-12 gap-2 sm:gap-2.5 pt-2 border-t border-slate-100">
           {/* Ô tìm kiếm */}
-          <div className="col-span-2 lg:col-span-5 relative">
+          <div className="col-span-2 md:col-span-3 lg:col-span-3 relative">
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
               <input
@@ -146,22 +179,92 @@ export function FilterBar({
             </div>
           </div>
 
+          {/* Thương hiệu */}
+          {setSelectedThuongHieu && (
+            <div className="col-span-1 lg:col-span-2 relative">
+              <div className="relative flex items-center">
+                <Tag className="w-3.5 h-3.5 text-sky-600 absolute left-2.5 sm:left-3 pointer-events-none" />
+                <select
+                  aria-label="Lọc theo thương hiệu"
+                  value={selectedThuongHieu}
+                  onChange={(e) => setSelectedThuongHieu(e.target.value as LenhCatBrandFilter)}
+                  className={`w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm border rounded-xl focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 font-semibold transition appearance-none cursor-pointer truncate ${
+                    selectedThuongHieu !== "ALL"
+                      ? "bg-sky-50 border-sky-300 text-sky-900"
+                      : "bg-slate-50 border-slate-200 text-slate-700"
+                  }`}
+                >
+                  <option value="ALL">
+                    Thương hiệu ({brandCounts ? brandCounts.ALL : "Tất cả"})
+                  </option>
+                  <option value="ManPJ">
+                    Man PJ ({brandCounts?.ManPJ ?? 0})
+                  </option>
+                  <option value="Polomimin">
+                    Polomimin ({brandCounts?.Polomimin ?? 0})
+                  </option>
+                </select>
+                <div className="absolute right-2 sm:right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              </div>
+            </div>
+          )}
+
+          {/* Tháng cắt / hoàn thành */}
+          {setSelectedMonth && (
+            <div className="col-span-1 lg:col-span-2 relative">
+              <div className="relative flex items-center">
+                <Calendar className="w-3.5 h-3.5 text-emerald-600 absolute left-2.5 sm:left-3 pointer-events-none" />
+                <select
+                  aria-label="Lọc theo tháng"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                  className={`w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm border rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-semibold transition appearance-none cursor-pointer truncate ${
+                    selectedMonth !== "ALL"
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                      : "bg-slate-50 border-slate-200 text-slate-700"
+                  }`}
+                >
+                  <option value="ALL">Tất cả tháng ({monthOptions.length})</option>
+                  {monthOptions.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label || formatMonthKeyLabel(m.key)} ({m.count})
+                    </option>
+                  ))}
+                </select>
+                <div className="absolute right-2 sm:right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              </div>
+            </div>
+          )}
+
           {/* Phân loại SP */}
           {setSelectedLoaiSP && (
-            <div className="col-span-1 lg:col-span-3 relative">
+            <div className="col-span-1 lg:col-span-2 relative">
               <div className="relative flex items-center">
                 <Layers className="w-3.5 h-3.5 text-teal-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
+                  aria-label="Lọc theo loại sản phẩm"
                   value={selectedLoaiSP}
                   onChange={(e) => setSelectedLoaiSP(e.target.value)}
-                  className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
+                  className={`w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm border rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-semibold transition appearance-none cursor-pointer truncate ${
+                    selectedLoaiSP !== "ALL"
+                      ? "bg-teal-50 border-teal-300 text-teal-900"
+                      : "bg-slate-50 border-slate-200 text-slate-700"
+                  }`}
                 >
-                  <option value="ALL">Loại SP ({danhSachLoaiSP.length})</option>
-                  {danhSachLoaiSP.map((loai) => (
-                    <option key={loai} value={loai}>
-                      {LOAI_SP_LABELS[loai as keyof typeof LOAI_SP_LABELS] || loai}
-                    </option>
-                  ))}
+                  <option value="ALL">
+                    Loại SP ({loaiSPOptions ? loaiSPOptions.length : danhSachLoaiSP.length})
+                  </option>
+                  {loaiSPOptions && loaiSPOptions.length > 0
+                    ? loaiSPOptions.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}{typeof opt.count === "number" ? ` (${opt.count})` : ""}
+                        </option>
+                      ))
+                    : danhSachLoaiSP.map((loai) => (
+                        <option key={loai} value={loai}>
+                          {LOAI_SP_LABELS[loai as keyof typeof LOAI_SP_LABELS] || loai}
+                        </option>
+                      ))}
                 </select>
                 <div className="absolute right-2 sm:right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
               </div>
@@ -174,6 +277,7 @@ export function FilterBar({
               <div className="relative flex items-center">
                 <User className="w-3.5 h-3.5 text-indigo-600 absolute left-2.5 sm:left-3 pointer-events-none" />
                 <select
+                  aria-label="Lọc theo người phụ trách"
                   value={selectedGiaCong}
                   onChange={(e) => setSelectedGiaCong(e.target.value)}
                   className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
@@ -192,22 +296,23 @@ export function FilterBar({
 
           {/* Sắp xếp theo mã mới nhất / cũ nhất */}
           {setSortBy && (
-            <div className="col-span-2 lg:col-span-2 relative">
+            <div className="col-span-2 md:col-span-1 lg:col-span-1 relative">
               <div className="relative flex items-center">
-                <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 sm:left-3 pointer-events-none" />
+                <ArrowUpDown className="w-3.5 h-3.5 text-amber-600 absolute left-2.5 pointer-events-none" />
                 <select
+                  aria-label="Sắp xếp lệnh cắt"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value)}
-                  className="w-full pl-7 sm:pl-8 pr-6 sm:pr-7 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer"
+                  className="w-full pl-7 pr-5 py-1.5 sm:py-2 text-xs md:text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 font-medium text-slate-700 transition appearance-none cursor-pointer truncate"
                 >
-                  <option value="id_desc">Mã mới nhất ↓</option>
-                  <option value="id_asc">Mã cũ nhất ↑</option>
-                  <option value="deadline_asc">Hạn giao gần nhất</option>
-                  <option value="deadline_desc">Hạn giao xa nhất</option>
-                  <option value="sl_desc">Số lượng nhiều nhất</option>
-                  <option value="sl_asc">Số lượng ít nhất</option>
+                  <option value="id_desc">Mới ↓</option>
+                  <option value="id_asc">Cũ ↑</option>
+                  <option value="deadline_asc">Hạn gần</option>
+                  <option value="deadline_desc">Hạn xa</option>
+                  <option value="sl_desc">SL ↓</option>
+                  <option value="sl_asc">SL ↑</option>
                 </select>
-                <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+                <div className="absolute right-1.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
               </div>
             </div>
           )}

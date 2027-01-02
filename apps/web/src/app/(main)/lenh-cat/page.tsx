@@ -26,10 +26,10 @@ import { isCuttingStage } from "@/lib/production-stage-order";
 import { shouldShowLenhCatInTab } from "@/lib/lenh-cat-complete";
 import { DataViewToggle, type ViewMode } from "@/components/DataViewToggle";
 import { PremiumHeader } from "./components/Header";
-import { FilterBar, MauSection } from "./components/FilterBar";
 import { LenhCatCard } from "./components/LCard";
 import { MauCDModal, MauCPModal } from "./components/MauModals";
 import { type FilterLenhCatTab } from "./data";
+import { FilterBar, MauSection, type LenhCatLoaiSPOption, type LenhCatMonthOption } from "./components/FilterBar";
 import { useNhanSu, resolveTenNhanSu } from "@/lib/data/nhan-su-store";
 import { buildDefaultGiaCongForModal, cloneGiaCongStages, cloneMauCongDoanItem } from "@/lib/mau-cong-doan-defaults";
 import { KHO_VAT_TU, type KhoVai } from "@/lib/data/real-data";
@@ -42,10 +42,17 @@ import {
 import type { KhoAccessoryItem } from "@/app/(main)/kho-phu-lieu/accessory-utils";
 import { evaluateLenhCatMaterialShortage, type LenhCatMaterialShortageSummary } from "@/lib/lenh-cat-material-alert";
 import {
+  formatMonthKeyLabel,
   getLocalTodayIsoDate,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
+  matchesLenhCatLoaiSPFilter,
   resolveConsistentLenhCatStatus,
+  resolveLenhCatBrand,
+  resolveLenhCatMonthKey,
+  resolveCanonicalLoaiSP,
+  summarizeFilteredLenhCatProduction,
+  type LenhCatBrandFilter,
   type LenhCatQuickFilterKey,
 } from "@/lib/lenh-cat-list-helpers";
 
@@ -112,6 +119,8 @@ export default function LenhCatPage() {
       setShowModal(true);
     }
   }, [dsLenhCat]);
+  const [selectedThuongHieu, setSelectedThuongHieu] = useState<LenhCatBrandFilter>("ALL");
+  const [selectedMonth, setSelectedMonth] = useState<string>("ALL");
   const [selectedLoaiSP, setSelectedLoaiSP] = useState("ALL");
   const [selectedGiaCong, setSelectedGiaCong] = useState("ALL");
   const [sortBy, setSortBy] = useState<"id_desc" | "id_asc" | "deadline_asc" | "deadline_desc" | "sl_desc" | "sl_asc">("id_desc");
@@ -222,12 +231,78 @@ export default function LenhCatPage() {
 
   const sourceList = filterTrangThai === "DA_AN" ? hiddenLenhCat : activeLenhCat;
 
-  // Thu thập danh sách Loại SP
+  const tabScopedList = useMemo(
+    () => sourceList.filter((l) => shouldShowLenhCatInTab(l, filterTrangThai)),
+    [sourceList, filterTrangThai]
+  );
+
+  // Thống kê số lượng lệnh theo Thương hiệu trong tab trạng thái hiện tại
+  const brandCounts = useMemo(() => {
+    let manpj = 0;
+    let polomimin = 0;
+    for (const lc of tabScopedList) {
+      if (resolveLenhCatBrand(lc) === "ManPJ") manpj += 1;
+      else polomimin += 1;
+    }
+    return { ALL: tabScopedList.length, ManPJ: manpj, Polomimin: polomimin };
+  }, [tabScopedList]);
+
+  // Danh sách các tháng (ưu tiên ngày cắt thực tế, fallback hạn giao/ngày tạo) theo tab + thương hiệu đang chọn
+  const monthOptions = useMemo<LenhCatMonthOption[]>(() => {
+    const map = new Map<string, number>();
+    for (const lc of tabScopedList) {
+      if (selectedThuongHieu !== "ALL" && resolveLenhCatBrand(lc) !== selectedThuongHieu) continue;
+      const key = resolveLenhCatMonthKey(lc);
+      if (!key) continue;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([key, count]) => ({
+        key,
+        label: formatMonthKeyLabel(key),
+        count,
+      }));
+  }, [tabScopedList, selectedThuongHieu]);
+
+  // Thu thập danh sách Loại SP (giữ tương thích) & tùy chọn tách rõ Bộ Tròn / Bộ Trụ (×2) và Áo Trụ / Áo Cổ Tròn / Quần
   const danhSachLoaiSP = useMemo(() => {
     const set = new Set<string>();
     sourceList.forEach(lc => { if (lc.loaiSP) set.add(lc.loaiSP); });
     return Array.from(set);
   }, [sourceList]);
+
+  const loaiSPOptions = useMemo<LenhCatLoaiSPOption[]>(() => {
+    const counts = {
+      BoCoTron: 0,
+      BoTru: 0,
+      AoTru: 0,
+      AoCoTron: 0,
+      Quan: 0,
+      PhuKien: 0,
+    };
+    for (const lc of tabScopedList) {
+      if (selectedThuongHieu !== "ALL" && resolveLenhCatBrand(lc) !== selectedThuongHieu) continue;
+      if (selectedMonth !== "ALL" && resolveLenhCatMonthKey(lc) !== selectedMonth) continue;
+      const k = resolveCanonicalLoaiSP(lc);
+      counts[k] += 1;
+    }
+    const opts: LenhCatLoaiSPOption[] = [
+      { value: "BoCoTron", label: "Bộ Cổ Tròn (×2 SP)", count: counts.BoCoTron },
+      { value: "BoTru", label: "Bộ Trụ (×2 SP)", count: counts.BoTru },
+      { value: "GROUP_BO", label: "Tất cả Hàng Bộ (Tròn + Trụ ×2)", count: counts.BoCoTron + counts.BoTru },
+      { value: "AoTru", label: "Áo Trụ (tính riêng)", count: counts.AoTru },
+      { value: "AoCoTron", label: "Áo Cổ Tròn (tính riêng)", count: counts.AoCoTron },
+      { value: "GROUP_AO_LE", label: "Tất cả Áo lẻ (Trụ + Tròn)", count: counts.AoTru + counts.AoCoTron },
+    ];
+    if (counts.Quan > 0 || selectedLoaiSP === "Quan") {
+      opts.push({ value: "Quan", label: "Quần lẻ (tính riêng)", count: counts.Quan });
+    }
+    if (counts.PhuKien > 0 || selectedLoaiSP === "PhuKien") {
+      opts.push({ value: "PhuKien", label: "Phụ Kiện", count: counts.PhuKien });
+    }
+    return opts;
+  }, [tabScopedList, selectedThuongHieu, selectedMonth, selectedLoaiSP]);
 
   // Thu thập danh sách Người phụ trách / Gia công
   const danhSachGiaCong = useMemo(() => {
@@ -247,11 +322,14 @@ export default function LenhCatPage() {
   }, [sourceList, dsNhanSu]);
 
   const baseFilteredLC = useMemo(() => {
-    let result = sourceList.filter((l) => {
-      // 1. Filter Trạng thái (tab Tất cả mặc định ẩn các lệnh Hoàn thành và Chuyển tiếp — chúng chuyển sang tab riêng)
-      if (!shouldShowLenhCatInTab(l, filterTrangThai)) return false;
+    let result = tabScopedList.filter((l) => {
+      // 1. Filter Thương hiệu (ManPJ / Polomimin)
+      if (selectedThuongHieu !== "ALL" && resolveLenhCatBrand(l) !== selectedThuongHieu) return false;
 
-      // 2. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
+      // 2. Filter Tháng (ưu tiên ngày cắt thực tế, fallback hạn giao / ngày tạo)
+      if (selectedMonth !== "ALL" && resolveLenhCatMonthKey(l) !== selectedMonth) return false;
+
+      // 3. Filter Từ khóa (Mã LC, Mã SP, Tên SP, Tên gia công, Tên màu)
       if (searchTerm.trim()) {
         const q = searchTerm.trim().toLowerCase();
         const matchId = (l.id || "").toLowerCase().includes(q);
@@ -270,10 +348,10 @@ export default function LenhCatPage() {
         if (!matchId && !matchMaSP && !matchTenSP && !matchGiaCong && !matchMau) return false;
       }
 
-      // 3. Filter Loại SP
-      if (selectedLoaiSP !== "ALL" && l.loaiSP !== selectedLoaiSP) return false;
+      // 4. Filter Loại SP (tách riêng Bộ Cổ Tròn / Bộ Trụ / Áo Trụ / Áo Cổ Tròn / Quần)
+      if (!matchesLenhCatLoaiSPFilter(l, selectedLoaiSP)) return false;
 
-      // 4. Filter Người phụ trách
+      // 5. Filter Người phụ trách
       if (selectedGiaCong !== "ALL") {
         const ptSX = ((l as any).phuTrachSX || "").trim();
         const ptCat = ((l as any).phuTrachCat || "").trim();
@@ -290,7 +368,7 @@ export default function LenhCatPage() {
       return true;
     });
 
-    // 5. Sắp xếp
+    // 6. Sắp xếp
     result = [...result].sort((a, b) => {
       if (sortBy === "id_desc") return b.id.localeCompare(a.id, undefined, { numeric: true });
       if (sortBy === "id_asc") return a.id.localeCompare(b.id, undefined, { numeric: true });
@@ -310,7 +388,7 @@ export default function LenhCatPage() {
     });
 
     return result;
-  }, [sourceList, filterTrangThai, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy, dsNhanSu]);
+  }, [tabScopedList, selectedThuongHieu, selectedMonth, searchTerm, selectedLoaiSP, selectedGiaCong, sortBy, dsNhanSu]);
 
   const materialShortagesById = useMemo<Record<string, LenhCatMaterialShortageSummary>>(() => {
     const map: Record<string, LenhCatMaterialShortageSummary> = {};
@@ -350,6 +428,11 @@ export default function LenhCatPage() {
     return baseFilteredLC;
   }, [baseFilteredLC, quickChipFilter, materialShortagesById, todayLocalIso]);
 
+  const filteredProductionSummary = useMemo(
+    () => summarizeFilteredLenhCatProduction(filteredLC),
+    [filteredLC]
+  );
+
   useEffect(() => {
     setSelectedIds(new Set());
   }, [filterTrangThai]);
@@ -361,10 +444,18 @@ export default function LenhCatPage() {
   const selectedIdSet = useMemo(() => new Set(visibleSelectedIds), [visibleSelectedIds]);
   const allVisibleSelected = filteredLC.length > 0 && visibleSelectedIds.length === filteredLC.length;
 
-  const hasActiveFilters = searchTerm !== "" || selectedLoaiSP !== "ALL" || selectedGiaCong !== "ALL" || sortBy !== "id_desc";
+  const hasActiveFilters =
+    searchTerm !== "" ||
+    selectedThuongHieu !== "ALL" ||
+    selectedMonth !== "ALL" ||
+    selectedLoaiSP !== "ALL" ||
+    selectedGiaCong !== "ALL" ||
+    sortBy !== "id_desc";
 
   const handleResetFilters = () => {
     setSearchTerm("");
+    setSelectedThuongHieu("ALL");
+    setSelectedMonth("ALL");
     setSelectedLoaiSP("ALL");
     setSelectedGiaCong("ALL");
     setSortBy("id_desc");
@@ -1002,9 +1093,16 @@ export default function LenhCatPage() {
         onCreateCP={handleCreateCP}
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
+        selectedThuongHieu={selectedThuongHieu}
+        setSelectedThuongHieu={setSelectedThuongHieu}
+        brandCounts={brandCounts}
+        selectedMonth={selectedMonth}
+        setSelectedMonth={setSelectedMonth}
+        monthOptions={monthOptions}
         selectedLoaiSP={selectedLoaiSP}
         setSelectedLoaiSP={setSelectedLoaiSP}
         danhSachLoaiSP={danhSachLoaiSP}
+        loaiSPOptions={loaiSPOptions}
         selectedGiaCong={selectedGiaCong}
         setSelectedGiaCong={setSelectedGiaCong}
         danhSachGiaCong={danhSachGiaCong}
@@ -1013,6 +1111,112 @@ export default function LenhCatPage() {
         hasActiveFilters={hasActiveFilters}
         onResetFilters={handleResetFilters}
       />
+
+      {/* Bảng thống kê nhanh Sản lượng cắt thực tế (tự ×2 cho Bộ Cổ Tròn & Bộ Trụ, tách riêng Áo Trụ / Áo Cổ Tròn / Quần) */}
+      {filteredLC.length > 0 && (
+        <div className="bg-gradient-to-r from-emerald-50/90 via-white to-sky-50/90 rounded-2xl border border-emerald-200/80 shadow-xs px-3.5 py-2.5 sm:px-4 sm:py-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-7 h-7 rounded-xl bg-emerald-600 text-white shadow-2xs">
+                  <Scissors className="w-3.5 h-3.5" />
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-500 uppercase tracking-wide">
+                    <span>Sản lượng cắt thực tế</span>
+                    {selectedThuongHieu !== "ALL" && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[10px]">
+                        {selectedThuongHieu === "ManPJ" ? "Man PJ" : "Polomimin"}
+                      </span>
+                    )}
+                    {selectedMonth !== "ALL" && (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">
+                        {formatMonthKeyLabel(selectedMonth)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="font-mono text-lg sm:text-xl font-black text-emerald-700 tabular-nums">
+                      {filteredProductionSummary.tongCatSP.toLocaleString("vi-VN")} SP
+                    </span>
+                    {filteredProductionSummary.hasBoOrders && (
+                      <span className="text-[11px] font-semibold text-slate-600">
+                        (Gốc {filteredProductionSummary.tongCatGoc.toLocaleString("vi-VN")} ·{" "}
+                        <b className="text-purple-700">Bộ Tròn/Trụ ×2</b> gồm Áo + Quần)
+                      </span>
+                    )}
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      · KH quy đổi: <b className="font-mono text-slate-700">{filteredProductionSummary.tongKeHoachSP.toLocaleString("vi-VN")} SP</b> ({filteredProductionSummary.tyLeCat}%)
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Các nhóm tách riêng để kiểm tra / lọc nhanh 1 chạm */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {(
+                [
+                  {
+                    bucket: filteredProductionSummary.byLoai.BoCoTron,
+                    activeClass: "bg-amber-600 text-white border-amber-700",
+                    idleClass: "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200",
+                  },
+                  {
+                    bucket: filteredProductionSummary.byLoai.BoTru,
+                    activeClass: "bg-purple-600 text-white border-purple-700",
+                    idleClass: "bg-purple-50 hover:bg-purple-100 text-purple-900 border-purple-200",
+                  },
+                  {
+                    bucket: filteredProductionSummary.byLoai.AoTru,
+                    activeClass: "bg-blue-600 text-white border-blue-700",
+                    idleClass: "bg-blue-50 hover:bg-blue-100 text-blue-900 border-blue-200",
+                  },
+                  {
+                    bucket: filteredProductionSummary.byLoai.AoCoTron,
+                    activeClass: "bg-teal-600 text-white border-teal-700",
+                    idleClass: "bg-teal-50 hover:bg-teal-100 text-teal-900 border-teal-200",
+                  },
+                  {
+                    bucket: filteredProductionSummary.byLoai.Quan,
+                    activeClass: "bg-emerald-600 text-white border-emerald-700",
+                    idleClass: "bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200",
+                  },
+                ] as const
+              )
+                .filter(({ bucket }) => bucket.orders > 0 || selectedLoaiSP === bucket.key)
+                .map(({ bucket, activeClass, idleClass }) => {
+                  const isActive = selectedLoaiSP === bucket.key;
+                  return (
+                    <button
+                      key={bucket.key}
+                      type="button"
+                      onClick={() => setSelectedLoaiSP((prev) => (prev === bucket.key ? "ALL" : bucket.key))}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border font-bold transition-all cursor-pointer tabular-nums ${
+                        isActive ? activeClass : idleClass
+                      }`}
+                      title={
+                        bucket.multiplier === 2
+                          ? `${bucket.label}: ${bucket.orders} lệnh · Đã cắt ${bucket.catGoc.toLocaleString("vi-VN")} bộ × 2 = ${bucket.catSP.toLocaleString("vi-VN")} SP (Kế hoạch ${bucket.keHoachSP.toLocaleString("vi-VN")} SP)`
+                          : `${bucket.label}: ${bucket.orders} lệnh · Đã cắt ${bucket.catSP.toLocaleString("vi-VN")} SP (Kế hoạch ${bucket.keHoachSP.toLocaleString("vi-VN")} SP)`
+                      }
+                    >
+                      <span>{bucket.label}{bucket.multiplier === 2 ? " ×2" : ""}:</span>
+                      <span className="font-mono font-black">
+                        {bucket.catSP.toLocaleString("vi-VN")} SP
+                      </span>
+                      {bucket.multiplier === 2 && bucket.catGoc > 0 && (
+                        <span className={`text-[10px] font-semibold ${isActive ? "text-white/85" : "opacity-75"}`}>
+                          ({bucket.catGoc.toLocaleString("vi-VN")} bộ)
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
 
       <MauSection
         dsMauCongDoan={dsMauCongDoan}
@@ -1246,19 +1450,33 @@ export default function LenhCatPage() {
               />
             ))}
           </div>
-          {filteredLC.length > 0 && (() => {
-            const tongKH = filteredLC.reduce((s, l) => s + (l.tongSL || 0), 0);
-            const tongTT = filteredLC.reduce((s, l) => s + (l.tongSLThucTe || 0), 0);
-            return (
-              <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700">
-                <span className="uppercase tracking-wider text-slate-500">Tổng cộng ({filteredLC.length} lệnh sản xuất)</span>
-                <div className="flex flex-wrap items-center gap-4">
-                  <span>Kế hoạch: <b className="font-mono text-sm text-slate-900">{tongKH.toLocaleString("vi-VN")} SP</b></span>
-                  <span>Thực tế cắt: <b className="font-mono text-sm text-emerald-700">{tongTT.toLocaleString("vi-VN")} SP</b></span>
-                </div>
+          {filteredLC.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-2xs flex flex-wrap items-center justify-between gap-3 text-xs font-bold text-slate-700">
+              <span className="uppercase tracking-wider text-slate-500">Tổng cộng ({filteredLC.length} lệnh sản xuất)</span>
+              <div className="flex flex-wrap items-center gap-4 tabular-nums">
+                <span>
+                  Kế hoạch:{" "}
+                  <b className="font-mono text-sm text-slate-900">
+                    {filteredProductionSummary.tongKeHoachGoc.toLocaleString("vi-VN")}
+                    {filteredProductionSummary.hasBoOrders
+                      ? ` (= ${filteredProductionSummary.tongKeHoachSP.toLocaleString("vi-VN")} SP ×2 Bộ)`
+                      : " SP"}
+                  </b>
+                </span>
+                <span>
+                  Thực tế cắt:{" "}
+                  <b className="font-mono text-sm text-emerald-700">
+                    {filteredProductionSummary.tongCatSP.toLocaleString("vi-VN")} SP
+                  </b>
+                  {filteredProductionSummary.hasBoOrders && (
+                    <span className="ml-1 font-normal text-slate-500">
+                      (gốc {filteredProductionSummary.tongCatGoc.toLocaleString("vi-VN")})
+                    </span>
+                  )}
+                </span>
               </div>
-            );
-          })()}
+            </div>
+          )}
         </div>
       ) : (
         <LenhCatTableView
