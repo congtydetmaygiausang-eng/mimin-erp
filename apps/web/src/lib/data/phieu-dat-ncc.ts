@@ -17,6 +17,31 @@ export interface LichSuTrangThaiPhieuDatNcc {
   ghiChu?: string;
 }
 
+export type LoaiLoiPhieuDatNcc =
+  | "Lệch màu / Sọc bo"
+  | "Thiếu số lượng"
+  | "Lỗi dệt / Xước sợi"
+  | "Sai quy cách"
+  | "Trễ hạn giao"
+  | "Khác";
+
+export type TrangThaiXuLyLoiNcc = "cho_xu_ly" | "dang_xu_ly" | "da_khac_phuc";
+
+export interface PhieuDatNccLoiLog {
+  id: string;
+  ngayBao: string;
+  nguoiBao: string;
+  loaiLoi: LoaiLoiPhieuDatNcc | string;
+  soLuongLoi: number;
+  maVatTu?: string;
+  mauSac?: string;
+  moTa: string;
+  trangThai: TrangThaiXuLyLoiNcc;
+  cachXuLy?: string;
+  ngayXuLy?: string;
+  nguoiXuLy?: string;
+}
+
 export type TrangThaiVatTuDatSanXuat = "Đang dùng" | "Tạm ngưng";
 
 export interface VatTuDatSanXuat {
@@ -102,6 +127,7 @@ export interface PhieuDatNccPhuLieu extends RecordAssignment {
   zaloGroupLink?: string;
   daNhapKhoAt?: string;
   daNhapKhoBy?: string;
+  loiPhatSinh?: PhieuDatNccLoiLog[];
 }
 
 export function tinhTongTienPhieuDatNcc(input: Pick<PhieuDatNccPhuLieu, "soLuong" | "donGiaMua" | "donGiaBan" | "phiVanChuyen" | "chiPhiKhac" | "thueVat">) {

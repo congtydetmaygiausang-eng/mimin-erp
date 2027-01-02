@@ -8,7 +8,7 @@ import {
   isStripedBoMaterial,
   matchStripedBoInKho,
   type BoCoSocMetadata,
-} from "@/lib/bo-soc-builder";
+} from "../../../lib/bo-soc-builder";
 
 export type ProductTypeKey = "AoCoTron" | "AoTru" | "BoCoTron" | "BoTru";
 

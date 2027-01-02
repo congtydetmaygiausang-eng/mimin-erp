@@ -2,12 +2,13 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X, PackageCheck, Loader2, ShoppingBag } from "lucide-react";
+import { Scissors, Eye, EyeOff, Trash2, CheckSquare, Square, X, PackageCheck, Loader2, ShoppingBag, FileText } from "lucide-react";
 import { toast } from "sonner";
 import { LenhCatModal } from "@/components/LenhCatModal";
 import { GiaCongModal } from "@/components/modals/GiaCongModal";
 import { TyLeSizeModal } from "@/components/modals/TyLeSizeModal";
 import { DatVatTuNhanhModal } from "../ke-hoach-san-xuat/components/DatVatTuNhanhModal";
+import { LenhCatBaoGiaPdfModal } from "./components/LenhCatBaoGiaPdfModal";
 import { useLenhCat, generateLenhCatId, TRANG_THAI_LC_LABELS, type LenhCat, type TrangThaiLenhCat } from "@/lib/data/lenh-cat-store";
 import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { usePhieuDatNcc } from "@/lib/data/phieu-dat-ncc-store";
@@ -76,6 +77,7 @@ export default function LenhCatPage() {
   const { user } = useSession();
   const { list: dsNhanSu } = useNhanSu();
   const [boOrderModalTarget, setBoOrderModalTarget] = useState<LenhCatBoOrderTarget | null>(null);
+  const [showBatchQuotationModal, setShowBatchQuotationModal] = useState(false);
 
   const [showTaoMauCD, setShowTaoMauCD] = useState(false);
   const [showTaoMauCP, setShowTaoMauCP] = useState(false);
@@ -454,6 +456,10 @@ export default function LenhCatPage() {
     [filteredLC, selectedIds]
   );
   const selectedIdSet = useMemo(() => new Set(visibleSelectedIds), [visibleSelectedIds]);
+  const selectedOrdersForQuotation = useMemo(
+    () => filteredLC.filter((l) => selectedIdSet.has(l.id)),
+    [filteredLC, selectedIdSet]
+  );
   const allVisibleSelected = filteredLC.length > 0 && visibleSelectedIds.length === filteredLC.length;
 
   const hasActiveFilters =
@@ -1495,6 +1501,17 @@ export default function LenhCatPage() {
                 Đặt bo NCC ({visibleSelectedIds.length})
               </button>
 
+              <button
+                type="button"
+                disabled={isBulkProcessing}
+                onClick={() => setShowBatchQuotationModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 transition-colors cursor-pointer shadow-xs"
+                title="Xuất bảng báo giá cơ cấu giá vốn & màu sắc sản phẩm thành file PDF (A4 ngang)"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                Xuất Báo Giá PDF ({visibleSelectedIds.length})
+              </button>
+
               {filterTrangThai === "DA_AN" ? (
                 <button
                   type="button"
@@ -1976,6 +1993,13 @@ export default function LenhCatPage() {
           }}
         />
       )}
+
+      <LenhCatBaoGiaPdfModal
+        open={showBatchQuotationModal && selectedOrdersForQuotation.length > 0}
+        onClose={() => setShowBatchQuotationModal(false)}
+        selectedOrders={selectedOrdersForQuotation}
+        khoVaiList={khoVaiAlertList}
+      />
     </div>
   );
 }

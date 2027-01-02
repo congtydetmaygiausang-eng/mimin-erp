@@ -1,0 +1,383 @@
+"use client";
+
+import { useState } from "react";
+import {
+  AlertTriangle,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Printer,
+  Scissors,
+  Sparkles,
+  Truck,
+  Wrench,
+} from "lucide-react";
+import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "@/lib/data/phieu-dat-ncc";
+import { formatVND } from "@/lib/data/real-data";
+import { MaterialThumbnail } from "./material-thumbnail";
+import { ColorSwatchBadge } from "./ColorSwatchBadge";
+import {
+  PHIEU_DAT_STATUS_COLORS,
+  getDeliveryDeadlineInfo,
+  getNormalizedOrderItems,
+  getOrderBoSummary,
+  getOrderBuyAmount,
+  getOrderDefectSummary,
+  getOrderLenhCatDetail,
+  resolveOrderItemAccessoryVisual,
+  type AccessoryVisualEntry,
+  type LenhCatLookupLite,
+} from "./phieu-dat-ncc-utils";
+
+const SUPPLIER_STEPS: TrangThaiPhieuDatNcc[] = [
+  "Đã gửi NCC",
+  "NCC xác nhận",
+  "Đang dệt",
+  "Hoàn thành",
+  "Đã giao",
+];
+
+function getSupplierPrimaryCtaLabel(nextStep: TrangThaiPhieuDatNcc): string {
+  if (nextStep === "NCC xác nhận") return "Nhận đơn ngay";
+  if (nextStep === "Đang dệt") return "Bắt đầu dệt / làm";
+  if (nextStep === "Hoàn thành") return "Báo hoàn thành đơn";
+  return `Chuyển sang ${nextStep}`;
+}
+
+interface SupplierWpaOrderCardProps {
+  order: PhieuDatNccPhuLieu;
+  todayStr: string;
+  isHighlighted?: boolean;
+  nextStep: TrangThaiPhieuDatNcc | null;
+  dsLenhCat: ReadonlyArray<LenhCatLookupLite>;
+  visualLookup: Map<string, AccessoryVisualEntry>;
+  onAdvanceStep: (order: PhieuDatNccPhuLieu, nextStep: TrangThaiPhieuDatNcc) => void;
+  onPrintOrder: (order: PhieuDatNccPhuLieu) => void;
+  onOpenDefectModal: (order: PhieuDatNccPhuLieu) => void;
+  onOpenDetails: (order: PhieuDatNccPhuLieu) => void;
+}
+
+/**
+ * Card đơn đặt hàng đồng bộ chuẩn WPA Mobile dành cho User Nhà Cung Cấp:
+ * - Hiển thị đầy đủ các màu sắc + ảnh mẫu + chấm màu/sọc bo rõ ràng
+ * - Thanh tiến độ trực quan 5 bước
+ * - Nút bấm to rõ, dễ thao tác 1 chạm trên điện thoại + In phiếu + Xử lý lỗi
+ */
+export function SupplierWpaOrderCard({
+  order,
+  todayStr,
+  isHighlighted = false,
+  nextStep,
+  dsLenhCat,
+  visualLookup,
+  onAdvanceStep,
+  onPrintOrder,
+  onOpenDefectModal,
+  onOpenDetails,
+}: SupplierWpaOrderCardProps) {
+  const [showAllColors, setShowAllColors] = useState(false);
+
+  const items = getNormalizedOrderItems(order);
+  const totalQty = items.reduce((s, it) => s + (Number(it.soLuong) || 0), 0);
+  const totalBuy = getOrderBuyAmount(order);
+  const boSummary = getOrderBoSummary(order);
+  const lcDetail = getOrderLenhCatDetail(order, dsLenhCat);
+  const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
+  const defects = getOrderDefectSummary(order);
+  const isNewOrder = order.trangThai === "Đã gửi NCC";
+  const statusClass =
+    PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
+
+  const visibleItems = showAllColors || items.length <= 6 ? items : items.slice(0, 6);
+  const hiddenCount = Math.max(0, items.length - visibleItems.length);
+  const stepIndex = Math.max(0, SUPPLIER_STEPS.indexOf(order.trangThai));
+
+  return (
+    <article
+      className={`bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border-2 shadow-sm hover:shadow-md transition-all flex flex-col overflow-hidden ${
+        isNewOrder
+          ? "border-blue-400 dark:border-blue-600 ring-2 ring-blue-500/15"
+          : defects.hasOpenDefect || deadline.isOverdue
+          ? "border-rose-300 dark:border-rose-800"
+          : isHighlighted
+          ? "border-sky-400 ring-2 ring-sky-400/20"
+          : "border-slate-200/90 dark:border-slate-800"
+      }`}
+    >
+      {/* 1. HEADER THẺ WPA */}
+      <div
+        onClick={() => onOpenDetails(order)}
+        className={`px-4 py-3.5 border-b cursor-pointer flex items-start justify-between gap-2.5 ${
+          isNewOrder
+            ? "bg-gradient-to-r from-blue-50 via-sky-50/70 to-teal-50/50 dark:from-blue-950/40 dark:to-slate-900 border-blue-200/80"
+            : "bg-slate-50/80 dark:bg-slate-800/40 border-slate-200/70 dark:border-slate-800"
+        }`}
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {isNewOrder && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wide shadow-2xs">
+                <Sparkles className="h-2.5 w-2.5" /> MỚI
+              </span>
+            )}
+            <span className="font-mono font-black text-xs sm:text-sm text-[#0F3D4C] dark:text-teal-300">
+              {order.maPhieu}
+            </span>
+            {boSummary.isBoOrder && (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-200">
+                Đơn Bo · {items.length} màu
+              </span>
+            )}
+          </div>
+
+          {/* Lệnh cắt & Sản phẩm */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {lcDetail.groups.map((g) => (
+              <span
+                key={`${order.id}-wpa-lc-${g.lenhCatId}`}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 border border-teal-200/80 text-[11px] font-bold"
+              >
+                <Scissors className="h-3 w-3 shrink-0" />
+                <span className="font-mono">{g.lenhCatId}</span>
+                {(g.maSP || g.tenSP) && (
+                  <span className="text-slate-600 dark:text-slate-300 font-semibold truncate max-w-[140px]">
+                    · {g.maSP || g.tenSP}
+                  </span>
+                )}
+              </span>
+            ))}
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
+              <Calendar className="h-3 w-3" /> Đặt: {order.ngayDat}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <span className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-extrabold border ${statusClass}`}>
+            {order.trangThai}
+          </span>
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+              deadline.isOverdue
+                ? "bg-rose-100 text-rose-700 border-rose-200"
+                : deadline.state === "delivered"
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-white text-slate-600 border-slate-200"
+            }`}
+          >
+            {deadline.isOverdue && <AlertTriangle className="h-2.5 w-2.5" />}
+            Hạn: {order.ngayGiao || "---"}
+          </span>
+        </div>
+      </div>
+
+      {/* 2. DANH SÁCH MÀU SẮC & VẬT TƯ HIỂN THỊ RÕ RÀNG */}
+      <div className="p-3.5 sm:p-4 space-y-2.5 flex-1">
+        <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+          <span>Chi tiết màu &amp; số lượng ({items.length} dòng)</span>
+          <span className="font-mono text-teal-700 dark:text-teal-300">
+            Tổng: {totalQty.toLocaleString("vi-VN")} {items[0]?.donVi || order.donVi}
+          </span>
+        </div>
+
+        <div className="space-y-1.5">
+          {visibleItems.map((item, idx) => {
+            const vis = resolveOrderItemAccessoryVisual(item, visualLookup);
+            const qty = Number(item.soLuong) || 0;
+            const lineMoney = qty * (Number(item.donGiaMua) || 0);
+            return (
+              <div
+                key={`${order.id}-wpa-line-${item.id || idx}`}
+                onClick={() => onOpenDetails(order)}
+                className="flex items-center justify-between gap-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-800/45 border border-slate-200/80 dark:border-slate-700/70 px-2.5 py-2 hover:bg-teal-50/40 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <MaterialThumbnail
+                    maMau={item.maVatTu}
+                    tenMau={item.tenVatTu}
+                    category={vis.category}
+                    loai={vis.loai}
+                    mauSac={vis.mauSac}
+                    hinhAnh={vis.hinhAnh}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-mono text-[10.5px] font-black px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 text-teal-800 dark:text-teal-300 shrink-0">
+                        {item.maVatTu || "VT"}
+                      </span>
+                      <ColorSwatchBadge
+                        maVatTu={item.maVatTu}
+                        tenVatTu={item.tenVatTu}
+                        mauSac={vis.mauSac || item.mauSac}
+                        quyCach={item.quyCach}
+                      />
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                      {item.tenVatTu}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-right shrink-0">
+                  <div className="font-mono text-xs sm:text-sm font-black text-slate-900 dark:text-white">
+                    {qty.toLocaleString("vi-VN")} {item.donVi}
+                  </div>
+                  <div className="font-mono text-[10.5px] font-bold text-emerald-700 dark:text-emerald-400">
+                    {formatVND(lineMoney)}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowAllColors(true)}
+              className="w-full py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" /> Xem thêm {hiddenCount} màu còn lại
+            </button>
+          )}
+          {showAllColors && items.length > 6 && (
+            <button
+              type="button"
+              onClick={() => setShowAllColors(false)}
+              className="w-full py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <ChevronUp className="h-3.5 w-3.5" /> Thu gọn danh sách màu
+            </button>
+          )}
+        </div>
+
+        {/* Cảnh báo lỗi nếu đơn đang có lỗi */}
+        {defects.totalDefects > 0 && (
+          <button
+            type="button"
+            onClick={() => onOpenDefectModal(order)}
+            className={`w-full text-left rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+              defects.hasOpenDefect
+                ? "bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800"
+                : "bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800"
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Wrench className="h-4 w-4 shrink-0" />
+              <div className="truncate font-bold">
+                {defects.hasOpenDefect
+                  ? `${defects.openDefects} lỗi cần xử lý (${defects.openDefectUnits} ${items[0]?.donVi || "bộ"})`
+                  : `Đã khắc phục xong ${defects.resolvedDefects} lỗi`}
+              </div>
+            </div>
+            <span className="text-[11px] font-black underline shrink-0">Xử lý →</span>
+          </button>
+        )}
+
+        {/* Thanh 5 bước tiến độ gọn chuẩn WPA */}
+        <div className="pt-1">
+          <div className="grid grid-cols-5 gap-1">
+            {SUPPLIER_STEPS.map((st, idx) => {
+              const done = idx < stepIndex;
+              const current = idx === stepIndex;
+              const shortLabel =
+                st === "Đã gửi NCC"
+                  ? "Chờ nhận"
+                  : st === "NCC xác nhận"
+                  ? "Xác nhận"
+                  : st;
+              return (
+                <div
+                  key={st}
+                  className={`rounded-lg px-1 py-1 text-center text-[10px] font-bold border truncate ${
+                    current
+                      ? "bg-[#0F3D4C] text-white border-[#0F3D4C]"
+                      : done
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-50 text-slate-400 border-slate-200"
+                  }`}
+                  title={st}
+                >
+                  {done ? "✓ " : ""}
+                  {shortLabel}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. FOOTER TÀI CHÍNH + CỤM NÚT BẤM CHUYÊN NGHIỆP WPA MOBILE */}
+      <div className="p-3.5 sm:p-4 bg-slate-50/90 dark:bg-slate-800/30 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="text-slate-500 flex items-center gap-1 truncate">
+            <Truck className="h-3.5 w-3.5 text-teal-600 shrink-0" />
+            <span className="truncate">{order.diaChiGiao || "Kho phụ liệu MIMIN"}</span>
+          </div>
+          <div className="text-right shrink-0">
+            <span className="text-[10.5px] text-slate-500 mr-1.5">Thành tiền:</span>
+            <span className="font-mono font-black text-base text-emerald-700 dark:text-emerald-400">
+              {formatVND(totalBuy)}
+            </span>
+          </div>
+        </div>
+
+        {/* Nút bước tiếp theo to rõ trên mobile */}
+        {nextStep && (
+          <button
+            type="button"
+            onClick={() => onAdvanceStep(order, nextStep)}
+            className={`w-full py-2.5 px-4 rounded-xl text-xs sm:text-sm font-black text-white shadow-sm flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer ${
+              nextStep === "NCC xác nhận"
+                ? "bg-gradient-to-r from-[#0F3D4C] to-emerald-600 hover:from-[#0c323f] hover:to-emerald-700"
+                : nextStep === "Đang dệt"
+                ? "bg-gradient-to-r from-sky-600 to-teal-600 hover:from-sky-700 hover:to-teal-700"
+                : "bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800"
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span>{getSupplierPrimaryCtaLabel(nextStep)}</span>
+          </button>
+        )}
+
+        {/* Hàng 3 nút đồng bộ kích thước: In phiếu · Xử lý lỗi · Chi tiết */}
+        <div className="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            onClick={() => onPrintOrder(order)}
+            className="py-2 px-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-emerald-50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5 shrink-0" />
+            <span>In phiếu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenDefectModal(order)}
+            className={`py-2 px-2 rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              defects.hasOpenDefect
+                ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                : "bg-white dark:bg-slate-900 hover:bg-amber-50 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+            }`}
+          >
+            <Wrench className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              {defects.openDefects > 0 ? `Lỗi (${defects.openDefects})` : "Xử lý lỗi"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenDetails(order)}
+            className="py-2 px-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-sky-50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+          >
+            <Eye className="h-3.5 w-3.5 shrink-0" />
+            <span>Chi tiết</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}

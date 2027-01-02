@@ -4,14 +4,17 @@ import type { PhieuDatNccPhuLieu } from "../../../lib/data/phieu-dat-ncc";
 import {
   buildPartnerReminderMessage,
   buildPhieuDatPrintHtml,
+  computeSupplierDashboardStats,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getOrderDefectSummary,
   getOrderLenhCatDetail,
   isBoMaterialItem,
   buildAccessoryVisualLookup,
+  resolveColorSwatchMeta,
   resolveOrderItemAccessoryVisual,
 } from "./phieu-dat-ncc-utils";
 
@@ -142,14 +145,14 @@ test("buildAccessoryVisualLookup & resolveOrderItemAccessoryVisual resolve live 
   assert.equal(visBo12.mauSac, "XANH ĐEN CM");
   assert.equal(visBo12.hinhAnh, "https://example.com/kho-pl-bo12-uploaded.jpg");
 
-  // Standard BO-14 falls back to catalog swatch with category=bo_co
+  // Standard BO-14 falls back to catalog image/swatch with category=bo_co
   const visBo14 = resolveOrderItemAccessoryVisual(
-    { maVatTu: "BO-14", tenVatTu: "Bo Cổ Trơn - ĐEN THƯỜNG", mauSac: "", hinhAnh: "" },
+    { maVatTu: "BO-14", tenVatTu: "Bo Cổ Trơn - XANH ĐÁ 08", mauSac: "", hinhAnh: "" },
     lookup
   );
   assert.equal(visBo14.category, "bo_co");
-  assert.equal(visBo14.mauSac, "ĐEN THƯỜNG");
-  assert.match(visBo14.hinhAnh, /swatch_VAI-14\.jpg/);
+  assert.equal(visBo14.mauSac, "XANH ĐÁ 08");
+  assert.match(visBo14.hinhAnh, /bo-14\.png|swatch_VAI-16\.jpg/);
 
   // Non-BO accessory keeps exact uploaded photo & color from Kho Phụ Liệu
   const visDayKeo = resolveOrderItemAccessoryVisual(
@@ -236,4 +239,127 @@ test("getOrderLenhCatDetail and buildPhieuDatPrintHtml render linked cutting ord
   assert.match(multiLcHtml, /<td colspan="3">Tổng cộng/);
   assert.match(multiLcHtml, /LC-2026-0412/);
   assert.match(multiLcHtml, /LC-2026-0416/);
+});
+
+test("resolveColorSwatchMeta resolves solid Bo colors, light white borders, and striped Bo collars accurately", () => {
+  const xamChi = resolveColorSwatchMeta({
+    maVatTu: "BO-17",
+    tenVatTu: "Bo Cổ Trơn - XÁM CHÌ 066",
+    mauSac: "XÁM CHÌ 066",
+  });
+  assert.equal(xamChi.isStriped, false);
+  assert.equal(xamChi.primaryHex, "#565B58");
+  assert.equal(xamChi.displayColorName, "XÁM CHÌ 066");
+  assert.equal(xamChi.isLight, false);
+
+  const whiteBo = resolveColorSwatchMeta({
+    maVatTu: "BO-01",
+    tenVatTu: "Bo Cổ Trơn - TRẮNG",
+    mauSac: "TRẮNG",
+  });
+  assert.equal(whiteBo.primaryHex, "#FFFFFF");
+  assert.equal(whiteBo.isLight, true);
+
+  const stripedBo = resolveColorSwatchMeta({
+    maVatTu: "BO-SOC-001",
+    tenVatTu: "Bo cổ 1 sọc TRẮNG · Sọc ĐEN CM",
+    mauSac: "Nền TRẮNG · Sọc ĐEN CM",
+    quyCach: "Bo cổ sọc · Nền: TRẮNG · Kiểu: 1 sọc · Màu sọc: ĐEN CM",
+  });
+  assert.equal(stripedBo.isStriped, true);
+  assert.equal(stripedBo.primaryHex, "#FFFFFF");
+  assert.equal(stripedBo.stripeHex, "#121212");
+  assert.equal(stripedBo.nenName, "TRẮNG");
+  assert.equal(stripedBo.socName, "ĐEN CM");
+});
+
+test("computeSupplierDashboardStats & getOrderDefectSummary aggregate revenue, counts, period filters, and defect handling", () => {
+  const orders: PhieuDatNccPhuLieu[] = [
+    makeOrder({
+      id: "o-new",
+      maPhieu: "PDN-NEW",
+      ngayDat: "2027-01-02",
+      ngayGiao: "2027-01-07",
+      trangThai: "Đã gửi NCC",
+      soLuong: 320,
+      donGiaMua: 5250,
+    }),
+    makeOrder({
+      id: "o-weave",
+      maPhieu: "PDN-WEAVE",
+      ngayDat: "2027-01-01",
+      ngayGiao: "2026-12-30",
+      trangThai: "Đang dệt",
+      soLuong: 200,
+      donGiaMua: 5000,
+      loiPhatSinh: [
+        {
+          id: "err-1",
+          ngayBao: "2027-01-01T10:00:00Z",
+          nguoiBao: "MIMIN QC",
+          loaiLoi: "Lệch màu / Sọc bo",
+          soLuongLoi: 12,
+          maVatTu: "BO-10",
+          mauSac: "XANH ĐEN CM",
+          moTa: "Ánh hơi nhạt so với vải",
+          trangThai: "cho_xu_ly",
+        },
+        {
+          id: "err-2",
+          ngayBao: "2026-12-31T08:00:00Z",
+          nguoiBao: "NCC",
+          loaiLoi: "Thiếu số lượng",
+          soLuongLoi: 5,
+          moTa: "Thiếu 5 bộ",
+          trangThai: "da_khac_phuc",
+          cachXuLy: "Đã dệt bù",
+        },
+      ],
+    }),
+    makeOrder({
+      id: "o-done-prev-month",
+      maPhieu: "PDN-DONE",
+      ngayDat: "2026-12-20",
+      ngayGiao: "2026-12-26",
+      trangThai: "Đã giao",
+      soLuong: 400,
+      donGiaMua: 6000,
+    }),
+  ];
+
+  const allStats = computeSupplierDashboardStats(orders, { period: "all", todayStr: "2027-01-02" });
+  assert.equal(allStats.totalOrders, 3);
+  assert.equal(allStats.newWaitingCount, 1);
+  assert.equal(allStats.inProgressCount, 1);
+  assert.equal(allStats.completedDeliveredCount, 1);
+  assert.equal(allStats.overdueCount, 1);
+  assert.equal(allStats.realizedRevenue, 400 * 6000);
+  assert.equal(allStats.inProgressRevenue, 320 * 5250 + 200 * 5000);
+  assert.equal(allStats.totalRevenue, 320 * 5250 + 200 * 5000 + 400 * 6000);
+  assert.equal(allStats.openDefectCount, 1);
+  assert.equal(allStats.resolvedDefectCount, 1);
+  assert.equal(allStats.defectUnitsCount, 17);
+  assert.equal(allStats.ordersWithOpenDefectCount, 1);
+
+  const monthStats = computeSupplierDashboardStats(orders, { period: "month", todayStr: "2027-01-02" });
+  assert.equal(monthStats.totalOrders, 2);
+  assert.equal(monthStats.realizedRevenue, 0);
+  assert.equal(monthStats.totalRevenue, 320 * 5250 + 200 * 5000);
+
+  const todayStats = computeSupplierDashboardStats(orders, { period: "today", todayStr: "2027-01-02" });
+  assert.equal(todayStats.totalOrders, 1);
+  assert.equal(todayStats.newWaitingCount, 1);
+
+  const defectSum = getOrderDefectSummary(orders[1]);
+  assert.equal(defectSum.hasOpenDefect, true);
+  assert.equal(defectSum.openDefectUnits, 12);
+
+  const printWithDefect = buildPhieuDatPrintHtml({
+    order: orders[1],
+    target: "ncc",
+    subtotal: 200 * 5000,
+  });
+  assert.match(printWithDefect, /swatch-dot/);
+  assert.match(printWithDefect, /Lệch màu \/ Sọc bo/);
+  assert.match(printWithDefect, /Đã dệt bù/);
 });
