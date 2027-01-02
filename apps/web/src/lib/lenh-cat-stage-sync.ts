@@ -259,6 +259,96 @@ export function resolveFabricColorForSku(
   return (vai.mauSac || vai.mauChuan || vai.tenChuan || vai.tenVT || "").trim();
 }
 
+export interface KhoVaiColorChoice {
+  colorName: string;
+  maVT: string;
+  maMoi?: string;
+  maMau?: string;
+  tonKho: number;
+  donGia: number;
+  skus: string[];
+}
+
+/**
+ * Gom nhóm danh sách màu vải duy nhất từ Kho Vải (ưu tiên màu đang còn tồn lên trước)
+ * để chọn nhanh cho Màu nền bo / Màu sọc trên bo.
+ */
+export function buildUniqueFabricColorChoices(options: KhoVai[]): KhoVaiColorChoice[] {
+  const byColor = new Map<string, KhoVaiColorChoice>();
+
+  for (const kv of options) {
+    const colorName = resolveFabricColorForSku(kv);
+    if (!colorName) continue;
+    const key = normalizeSearchText(colorName);
+    if (!key) continue;
+
+    const sku = (kv.maMoi || kv.maVT || "").trim();
+    const ton = Number(kv.tonKho) || 0;
+    const existing = byColor.get(key);
+    if (existing) {
+      existing.tonKho += ton;
+      if (sku && !existing.skus.includes(sku)) existing.skus.push(sku);
+      if (!existing.maMau && kv.maMau) existing.maMau = kv.maMau;
+      if (!existing.donGia && kv.donGia) existing.donGia = kv.donGia;
+      if (ton > 0 && existing.tonKho === ton) {
+        existing.maVT = kv.maVT;
+        existing.maMoi = kv.maMoi;
+      }
+    } else {
+      byColor.set(key, {
+        colorName,
+        maVT: kv.maVT,
+        maMoi: kv.maMoi,
+        maMau: kv.maMau,
+        tonKho: ton,
+        donGia: kv.donGia || 0,
+        skus: sku ? [sku] : [],
+      });
+    }
+  }
+
+  return Array.from(byColor.values()).sort((a, b) => {
+    if ((a.tonKho > 0) !== (b.tonKho > 0)) return a.tonKho > 0 ? -1 : 1;
+    return a.colorName.localeCompare(b.colorName, "vi");
+  });
+}
+
+/**
+ * Lọc danh sách màu Kho Vải theo mã VAI-... hoặc tên màu (không dấu).
+ */
+export function filterFabricColorChoices(
+  choices: KhoVaiColorChoice[],
+  query: string
+): KhoVaiColorChoice[] {
+  const normalizedQuery = normalizeSearchText(query);
+  if (!normalizedQuery) return choices;
+
+  const terms = normalizedQuery.split(/\s+/).filter(Boolean);
+  return choices.filter((item) => {
+    const haystack = normalizeSearchText(
+      [item.colorName, item.maVT, item.maMoi, ...item.skus].filter(Boolean).join(" ")
+    );
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+/**
+ * Tìm mục màu trong Kho Vải khớp chính xác tên màu hoặc mã VAI-... đang lưu.
+ */
+export function findFabricColorChoice(
+  choices: KhoVaiColorChoice[],
+  rawValue?: string | null
+): KhoVaiColorChoice | undefined {
+  const normalized = normalizeSearchText(rawValue || "");
+  if (!normalized) return undefined;
+  return choices.find(
+    (c) =>
+      normalizeSearchText(c.colorName) === normalized ||
+      normalizeSearchText(c.maVT) === normalized ||
+      (c.maMoi ? normalizeSearchText(c.maMoi) === normalized : false)
+  );
+}
+
 /**
  * Cập nhật thông tin màu vải vừa chọn vào thẻ màu:
  * - Khi chọn ÁO - Kho Vải: đồng bộ cả Tên màu (ten) và Mã SKU Biến Thể (maSKU) theo đúng màu vải vừa chọn.
