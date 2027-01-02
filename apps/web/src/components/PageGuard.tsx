@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "@/components/session-provider";
-import { canView, getAccessibleModules, getDefaultLandingRoute, type Module } from "@/lib/permissions";
+import { canView, getAccessibleModules, getDefaultLandingRoute, isAccessorySupplierRole, type Module } from "@/lib/permissions";
 import { logAudit } from "@/lib/audit-log";
 import { Lock, ShieldCheck, Loader2 } from "lucide-react";
 import { getModuleForPath } from "@/lib/route-permissions";
@@ -254,7 +254,11 @@ export default function PageGuard({ children }: { children: React.ReactNode }) {
 
   const hasQrParam =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).has("qr_lc");
-  const hasAccess = userRoles.some((role) => canView(role, route.module, user));
+  const normalizedPagePath = pathname?.replace(/\/+$/, "") || "/";
+  const isBlockedAccessoryCatalog =
+    Boolean(user && isAccessorySupplierRole(user.role)) &&
+    normalizedPagePath === "/danh-muc-vat-tu-san-xuat";
+  const hasAccess = !isBlockedAccessoryCatalog && userRoles.some((role) => canView(role, route.module, user));
 
   if (!hasAccess) {
     if (hasQrParam && hasAnyAccessibleModule) {

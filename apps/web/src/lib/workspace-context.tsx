@@ -61,10 +61,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const { data: organizationData } = ids.length ? await supabase.from("erp_organizations").select("id,code,name,organization_type").in("id", ids) : { data: [] };
       if (cancelled) return;
       const organizations = (organizationData || []) as OrganizationRow[];
-      const list = members.flatMap((member) => {
+      const list: OrganizationWorkspace[] = members.flatMap((member) => {
         const organization = organizations.find((item) => item.id === member.organization_id);
         return organization ? [{ id: organization.id, code: organization.code, name: organization.name, organizationType: organization.organization_type, workspaceRole: member.workspace_role, dataScope: member.data_scope, teamCode: member.team_code || undefined }] : [];
       });
+      if (list.length === 0 && (user.role === "accessory_supplier" || user.role === "supplier" || user.role === "partner") && user.maNV) {
+        const orgId = `ncc:${user.maNV}`;
+        list.push({
+          id: orgId,
+          code: user.maNV,
+          name: user.name || user.maNV,
+          organizationType: user.role === "partner" ? "WORKSHOP" : "SUPPLIER",
+          workspaceRole: "WORKER",
+          dataScope: "ORGANIZATION",
+        });
+      }
       setWorkspaces(list);
       setActiveId(list.some((item) => item.id === savedId) ? savedId : list[0]?.id || "");
       setLoading(false);

@@ -1,7 +1,7 @@
 import type { LenhCat, MauVai } from "./data/lenh-cat-store";
 import type { PhieuDatNccPhuLieu } from "./data/phieu-dat-ncc";
 import { getFabricSwatchImage } from "./fabric-swatches";
-import { formatBoCoSocOrderLabel, matchStripedBoInKho } from "./bo-soc-builder";
+import { formatBoCoSocOrderLabel, isStripedBoMaterial, matchStripedBoInKho } from "./bo-soc-builder";
 
 export type KhoVatTuInput = {
   maVT: string;
@@ -215,7 +215,12 @@ function hasNeckTypeConflict(nameA: string, nameB: string): boolean {
   const lowerB = String(nameB || "").toLowerCase();
   const isTron = (s: string) => s.includes("cổ trơn") || s.includes("co trơn");
   const isTronRound = (s: string) => s.includes("cổ tròn") || s.includes("co tròn");
-  return (isTron(lowerA) && isTronRound(lowerB)) || (isTronRound(lowerA) && isTron(lowerB));
+  if ((isTron(lowerA) && isTronRound(lowerB)) || (isTronRound(lowerA) && isTron(lowerB))) {
+    return true;
+  }
+  const stripedA = isStripedBoMaterial({ tenMau: nameA });
+  const stripedB = isStripedBoMaterial({ tenMau: nameB });
+  return stripedA !== stripedB;
 }
 
 export function findKhoPhuLieuMatch(
@@ -746,9 +751,17 @@ export function phanTichVatTuLenhCat(
   >();
 
   let hasExplicitBoInBom = false;
+  const handledStripedColorIdxs = new Set<number>();
+  const pendingLegacyStripedClaims = new Map<number, number>();
+  dsMauList.forEach((m, idx) => {
+    if (m.boCoTheoMau === "boSoc" && m.boCoSoc?.coSoc) {
+      const q = resolveColorQty(m);
+      if (q > 0) pendingLegacyStripedClaims.set(idx, q);
+    }
+  });
 
   for (const pl of lenhCat.dsPhuLieu || []) {
-    const qty = Number(pl.soLuong) || 0;
+    let qty = Number(pl.soLuong) || 0;
     if (qty <= 0 && !pl.maPL && !pl.tenPL) continue;
 
     const { matched, resolvedSku, alternate } = findKhoPhuLieuMatch(
@@ -772,6 +785,47 @@ export function phanTichVatTuLenhCat(
       hasExplicitBoInBom = true;
       const mauObj =
         typeof pl.mauIdx === "number" && dsMauList[pl.mauIdx] ? dsMauList[pl.mauIdx] : undefined;
+      const rowIsStriped = isStripedBoMaterial({
+        maMau: matched?.maVT || pl.maPL,
+        tenMau: matched?.tenVT || pl.tenPL,
+        loai: matched?.loai,
+        mauSac: matched?.mauSac,
+      });
+
+      // Nếu dòng BOM trỏ tới màu đang chọn Bo cổ sọc nhưng dòng BOM lại bị lưu nhầm là Bo trơn cũ -> bỏ qua để sinh đúng Bo cổ sọc từ dsMau
+      if (typeof pl.mauIdx === "number" && mauObj?.boCoTheoMau === "boSoc" && mauObj.boCoSoc?.coSoc) {
+        if (!rowIsStriped) {
+          pendingLegacyStripedClaims.delete(pl.mauIdx);
+          continue;
+        }
+        handledStripedColorIdxs.add(pl.mauIdx);
+        pendingLegacyStripedClaims.delete(pl.mauIdx);
+      } else if (!rowIsStriped && pendingLegacyStripedClaims.size > 0) {
+        const plColorNorm = normalizeMaterialText(
+          matched?.mauSac || extractColorFromBoName(matched?.tenVT || pl.tenPL || "")
+        );
+        if (plColorNorm) {
+          for (const [sIdx, sRemain] of Array.from(pendingLegacyStripedClaims.entries())) {
+            if (qty <= 0 || sRemain <= 0) continue;
+            const sMau = dsMauList[sIdx];
+            const sColors = [sMau?.ten, sMau?.boCoSoc?.mauNen]
+              .map((c) => normalizeMaterialText(c))
+              .filter(Boolean);
+            if (
+              sColors.some(
+                (c) => c === plColorNorm || c.includes(plColorNorm) || plColorNorm.includes(c)
+              )
+            ) {
+              const deduct = Math.min(qty, sRemain);
+              qty = roundQty(qty - deduct, 2);
+              const left = roundQty(sRemain - deduct, 2);
+              if (left <= 0) pendingLegacyStripedClaims.delete(sIdx);
+              else pendingLegacyStripedClaims.set(sIdx, left);
+            }
+          }
+          if (qty <= 0) continue;
+        }
+      }
       const key = (resolvedSku || normalizeMaterialText(pl.tenPL)).toUpperCase();
       const tenVT = matched?.tenVT || pl.tenPL || resolvedSku;
       const mauSac = matched?.mauSac || extractColorFromBoName(tenVT) || mauTag;
@@ -927,17 +981,25 @@ export function phanTichVatTuLenhCat(
     }
   }
 
-  // Nếu lệnh cắt Áo trụ / Bộ trụ chưa nhập mã BO-* trong dsPhuLieu, tự bóc tách Bo theo từng màu trong dsMau
-  if (!hasExplicitBoInBom && coBoCo && dsMauList.length > 0) {
+  // Bổ sung các màu đang chọn Bo cổ sọc trong dsMau (hoặc toàn bộ màu nếu BOM chưa có Bo)
+  if (coBoCo && dsMauList.length > 0) {
     const boVariants = khoPhuLieuList.filter((k) => {
       const sku = (k.maVT || "").toUpperCase();
       return sku.startsWith("BO-") || normalizeMaterialText(k.loai).includes("bo");
     });
-    for (const mau of dsMauList) {
+    dsMauList.forEach((mau, idx) => {
       const qty = resolveColorQty(mau);
-      if (qty <= 0) continue;
+      if (qty <= 0) return;
       const isStripedChoice =
         mau.boCoTheoMau === "boSoc" || (!mau.boCoTheoMau && Boolean(mau.boCoSoc?.coSoc));
+
+      // Nếu BOM đã có Bo trơn cho các màu khác, vẫn phải bảo đảm các màu Bo sọc được bóc ra chuẩn xác
+      if (hasExplicitBoInBom) {
+        if (!isStripedChoice || !mau.boCoSoc?.coSoc || handledStripedColorIdxs.has(idx)) {
+          return;
+        }
+      }
+
       const matchedStriped =
         isStripedChoice && mau.boCoSoc?.coSoc
           ? matchStripedBoInKho(boVariants, mau.boCoSoc) || undefined
@@ -950,7 +1012,7 @@ export function phanTichVatTuLenhCat(
       const boKey = (
         matchedBo?.maVT ||
         (isStripedChoice
-          ? `BO_SOC_${normalizeMaterialText(mau.boCoSoc?.mauNen)}_${normalizeMaterialText(mau.boCoSoc?.mauSoc)}`
+          ? `BO_SOC_${normalizeMaterialText(mau.boCoSoc?.soSoc)}_${normalizeMaterialText(mau.boCoSoc?.mauNen)}_${normalizeMaterialText(mau.boCoSoc?.mauSoc)}`
           : `BO_MAU_${normalizeMaterialText(colorName)}`)
       ).toUpperCase();
       const existing = boAggMap.get(boKey);
@@ -981,7 +1043,7 @@ export function phanTichVatTuLenhCat(
         appendMauAoToEntry(nextEntry, mau);
         boAggMap.set(boKey, nextEntry);
       }
-    }
+    });
   }
 
   const boItems: VatTuKhoLine[] = Array.from(boAggMap.entries()).map(([key, entry]) => {

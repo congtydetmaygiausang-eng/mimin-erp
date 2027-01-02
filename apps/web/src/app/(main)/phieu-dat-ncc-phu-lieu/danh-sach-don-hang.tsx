@@ -43,9 +43,10 @@ import { useNhaCungCap } from "@/lib/data/nha-cung-cap-store";
 import { useKhachHang } from "@/lib/data/khach-hang-store";
 import { useLenhCat } from "@/lib/data/lenh-cat-store";
 import { useWorkspace } from "@/lib/workspace-context";
-import { scopeOrders } from "./theo-doi-tien-do";
+import { nextStatus, scopeOrders } from "./theo-doi-tien-do";
 import { formatVND } from "@/lib/data/real-data";
 import { extractPoLenhCatIds } from "@/lib/dieu-phoi-vat-tu";
+import { isAccessorySupplierRole } from "@/lib/permissions";
 import { MaterialThumbnail } from "./material-thumbnail";
 import { ConfirmDialog } from "@/components/ui";
 import { consolidatePhieuDatNccOrders } from "@/lib/phieu-dat-bo-helpers";
@@ -104,7 +105,8 @@ export function DanhSachDonHang({
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
   onShareConsolidatedZalo?: (mergedOrder: PhieuDatNccPhuLieu, sourceOrderIds: string[]) => void;
 }) {
-  const { orders, loading, deleteOrder } = usePhieuDatNcc();
+  const { orders, loading, deleteOrder, updateStatus } = usePhieuDatNcc();
+  const isAccessorySupplier = isAccessorySupplierRole(user?.role);
   const { workspaces } = useWorkspace();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
@@ -486,7 +488,7 @@ export function DanhSachDonHang({
         {/* Hàng 3: Chọn nhiều đơn để gom & gửi Zalo + Thông báo lọc */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            {selectableOrders.length > 0 && (
+            {!isAccessorySupplier && selectableOrders.length > 0 && (
               <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-100 transition">
                 <input
                   type="checkbox"
@@ -498,7 +500,7 @@ export function DanhSachDonHang({
               </label>
             )}
 
-            {visibleSelectedOrders.length > 0 && selectedConsolidationSummary && (
+            {!isAccessorySupplier && visibleSelectedOrders.length > 0 && selectedConsolidationSummary && (
               <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-sky-50/95 dark:bg-sky-950/50 border border-[#0068FF]/30 shadow-xs">
                 <span className="text-xs font-black text-[#0F3D4C] dark:text-sky-200">
                   Đã chọn {visibleSelectedOrders.length} đơn
@@ -625,7 +627,7 @@ export function DanhSachDonHang({
                 {/* Header thẻ */}
                 <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2">
                   <div className="flex items-start gap-2.5">
-                    {canSelect && (
+                    {!isAccessorySupplier && canSelect && (
                       <input
                         type="checkbox"
                         checked={isSelected}
@@ -773,8 +775,25 @@ export function DanhSachDonHang({
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {onShareZalo && order.trangThai !== "Đã hủy" && (
+                  <div className="flex items-center gap-1 shrink-0 flex-wrap justify-end">
+                    {(() => {
+                      const nextStep = isAccessorySupplier ? nextStatus(order, user) : null;
+                      return nextStep ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void updateStatus(order.id, nextStep, user?.name || user?.email || "NCC")
+                              .then(() => toast.success(`${order.maPhieu}: đã chuyển sang ${nextStep}`))
+                              .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0F3D4C] hover:bg-[#125263] text-white px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{nextStep === "NCC xác nhận" ? "Nhận đơn" : nextStep}</span>
+                        </button>
+                      ) : null;
+                    })()}
+                    {!isAccessorySupplier && onShareZalo && order.trangThai !== "Đã hủy" && (
                       <button
                         type="button"
                         onClick={() => onShareZalo(order)}
@@ -796,7 +815,7 @@ export function DanhSachDonHang({
                     >
                       <Eye className="h-3.5 w-3.5 shrink-0" /> Chi tiết
                     </button>
-                    {onEdit && (
+                    {!isAccessorySupplier && onEdit && (
                       <button
                         type="button"
                         onClick={() => onEdit(order)}
@@ -806,14 +825,16 @@ export function DanhSachDonHang({
                         <Pencil className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => requestDelete(order.id, order.maPhieu)}
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                      title="Xóa phiếu"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {!isAccessorySupplier && (
+                      <button
+                        type="button"
+                        onClick={() => requestDelete(order.id, order.maPhieu)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        title="Xóa phiếu"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </article>
@@ -826,16 +847,18 @@ export function DanhSachDonHang({
             <table className="w-full min-w-[1040px] text-xs md:text-sm">
               <thead className="bg-slate-50/90 dark:bg-slate-800/60 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="p-3.5 w-10 text-center">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleSelected}
-                      onChange={toggleSelectAllVisible}
-                      disabled={selectableOrders.length === 0}
-                      className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
-                      aria-label="Chọn tất cả đơn hàng"
-                    />
-                  </th>
+                  {!isAccessorySupplier && (
+                    <th className="p-3.5 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleSelectAllVisible}
+                        disabled={selectableOrders.length === 0}
+                        className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
+                        aria-label="Chọn tất cả đơn hàng"
+                      />
+                    </th>
+                  )}
                   <th className="p-3.5">Mã Phiếu / Ngày Đặt</th>
                   <th className="p-3.5">Nhà Cung Cấp</th>
                   <th className="p-3.5">Mục Đích / Khách Hàng</th>
@@ -878,17 +901,19 @@ export function DanhSachDonHang({
                       }`}
                       onClick={() => setSelectedOrder(order)}
                     >
-                      <td className="p-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
-                        {canSelectRow && (
-                          <input
-                            type="checkbox"
-                            checked={isRowSelected}
-                            onChange={() => toggleSelectOrder(order.id)}
-                            className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
-                            aria-label={`Chọn đơn ${order.maPhieu}`}
-                          />
-                        )}
-                      </td>
+                      {!isAccessorySupplier && (
+                        <td className="p-3.5 text-center align-top" onClick={(e) => e.stopPropagation()}>
+                          {canSelectRow && (
+                            <input
+                              type="checkbox"
+                              checked={isRowSelected}
+                              onChange={() => toggleSelectOrder(order.id)}
+                              className="h-4 w-4 rounded border-slate-300 text-[#0068FF] focus:ring-[#0068FF] cursor-pointer"
+                              aria-label={`Chọn đơn ${order.maPhieu}`}
+                            />
+                          )}
+                        </td>
+                      )}
                       {/* Mã phiếu & Ngày tạo */}
                       <td className="p-3.5 align-top">
                         <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
@@ -1118,7 +1143,26 @@ export function DanhSachDonHang({
                       {/* Thao tác */}
                       <td className="p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1.5">
-                          {onShareZalo && order.trangThai !== "Đã hủy" && (
+                          {(() => {
+                            const nextStep = isAccessorySupplier ? nextStatus(order, user) : null;
+                            return nextStep ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void updateStatus(order.id, nextStep, user?.name || user?.email || "NCC")
+                                    .then(() => toast.success(`${order.maPhieu}: đã chuyển sang ${nextStep}`))
+                                    .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-[#0F3D4C] hover:bg-[#125263] text-white px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                                title={`Chuyển đơn sang trạng thái ${nextStep}`}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>{nextStep === "NCC xác nhận" ? "Nhận đơn" : nextStep}</span>
+                              </button>
+                            ) : null;
+                          })()}
+
+                          {!isAccessorySupplier && onShareZalo && order.trangThai !== "Đã hủy" && (
                             <button
                               type="button"
                               onClick={() => onShareZalo(order)}
@@ -1144,7 +1188,7 @@ export function DanhSachDonHang({
                             <span>Chi tiết</span>
                           </button>
 
-                          {onEdit && (
+                          {!isAccessorySupplier && onEdit && (
                             <button
                               type="button"
                               onClick={() => onEdit(order)}
@@ -1155,14 +1199,16 @@ export function DanhSachDonHang({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => requestDelete(order.id, order.maPhieu)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
-                            title="Xóa phiếu đặt"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {!isAccessorySupplier && (
+                            <button
+                              type="button"
+                              onClick={() => requestDelete(order.id, order.maPhieu)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition cursor-pointer"
+                              title="Xóa phiếu đặt"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

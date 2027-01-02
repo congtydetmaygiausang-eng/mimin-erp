@@ -5,6 +5,7 @@ import {
 } from "./accessory-utils";
 import {
   formatBoCoSocOrderLabel,
+  isStripedBoMaterial,
   matchStripedBoInKho,
   type BoCoSocMetadata,
 } from "@/lib/bo-soc-builder";
@@ -1902,6 +1903,54 @@ export function reconcileDsPhuLieuWithKho<
   let changed = false;
   const next = rows.map((row) => {
     const upperMa = (row.maPL || "").trim().toUpperCase();
+    const normTen = stripAccents(row.tenPL || "");
+    const mauObj = row.mauIdx !== undefined ? dsMau[row.mauIdx] : undefined;
+    const isRowForStripedCollar =
+      (upperMa.startsWith("BOCO-") || isBoInventoryItem({ maVT: row.maPL, tenVT: row.tenPL, loai: "Bo cổ" })) &&
+      (mauObj?.boCoTheoMau === "boSoc" || isStripedBoMaterial({ maMau: row.maPL, tenMau: row.tenPL }));
+
+    if (isRowForStripedCollar) {
+      const matchedStriped = mauObj?.boCoSoc?.coSoc
+        ? matchStripedBoInKho(boVariants, mauObj.boCoSoc)
+        : null;
+      if (matchedStriped) {
+        if (
+          upperMa !== matchedStriped.maVT.toUpperCase() ||
+          row.tenPL !== matchedStriped.tenVT
+        ) {
+          changed = true;
+          return {
+            ...row,
+            maPL: matchedStriped.maVT,
+            tenPL: matchedStriped.tenVT,
+            dvt: matchedStriped.dvt || row.dvt,
+            donGia: Number(matchedStriped.donGia) || row.donGia,
+          };
+        }
+        return row;
+      }
+
+      const stripedLabel =
+        mauObj?.boCoSoc?.coSoc
+          ? formatBoCoSocOrderLabel(mauObj.boCoSoc) || row.tenPL
+          : row.tenPL;
+      const autoCode =
+        row.mauIdx !== undefined ? `BOCO-AUTO-${row.mauIdx}` : upperMa.startsWith("BOCO-") ? row.maPL : "BOCO-AUTO";
+      const currentIsRealNonStriped =
+        Boolean(upperMa && khoPhuLieuList.some((k) => (k.maVT || "").trim().toUpperCase() === upperMa)) &&
+        !isStripedBoMaterial({ maMau: row.maPL, tenMau: row.tenPL });
+      if (currentIsRealNonStriped || (stripedLabel && row.tenPL !== stripedLabel)) {
+        changed = true;
+        return {
+          ...row,
+          maPL: currentIsRealNonStriped ? autoCode : row.maPL || autoCode,
+          tenPL: stripedLabel || row.tenPL,
+          dvt: row.dvt || "bộ",
+        };
+      }
+      return row;
+    }
+
     const existingExact = upperMa
       ? khoPhuLieuList.find((k) => (k.maVT || "").trim().toUpperCase() === upperMa)
       : undefined;
@@ -1913,7 +1962,6 @@ export function reconcileDsPhuLieuWithKho<
       return row;
     }
 
-    const normTen = stripAccents(row.tenPL || "");
     let matched: KhoAccessoryItem | null = null;
 
     if (upperMa.startsWith("BOCO-") || normTen.startsWith("bo co") || normTen === "bo co") {

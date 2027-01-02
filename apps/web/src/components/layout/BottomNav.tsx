@@ -14,6 +14,7 @@ import {
   CalendarDays,
   Package,
   Factory,
+  ShoppingBag,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
 import { canView, type Module } from "@/lib/permissions";
@@ -98,6 +99,8 @@ export function BottomNav({ onMenuClick }: { onMenuClick: () => void }) {
         return [{ href: "/ui-dong-goi", label: "Đóng gói", icon: Package, perm: "to-dong-goi" }];
       case "supplier":
         return [{ href: "/san-xuat-erp/?tab=flow&step=detmoc", label: "Dệt mộc", icon: Factory, perm: "soi-det-nhuom" }];
+      case "accessory_supplier":
+        return [{ href: "/phieu-dat-ncc-phu-lieu/", label: "Đặt NCC phụ liệu", icon: ShoppingBag, perm: "dat-ncc-phu-lieu" }];
       case "admin_restricted":
         return [{ href: "/san-xuat-erp?tab=dashboard", label: "Sợi · Dệt · Nhuộm", icon: Factory, perm: "soi-det-nhuom" }];
       default:

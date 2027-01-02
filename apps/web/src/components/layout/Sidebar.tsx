@@ -66,7 +66,7 @@ import {
   Droplets,
 } from "lucide-react";
 import { useSession } from "@/components/session-provider";
-import { canView, getDefaultLandingRoute, type Module } from "@/lib/permissions";
+import { canView, getDefaultLandingRoute, isAccessorySupplierRole, type Module } from "@/lib/permissions";
 import { usePermissionRevision } from "@/lib/use-permission-revision";
 
 type SubItem = {
@@ -395,11 +395,15 @@ function NavContent({
       )
     );
 
+    const isAccSupplier = isAccessorySupplierRole(role);
     const filtered: NavItem[] = [];
     for (const item of NAV) {
       if (item.isGroup && item.subItems) {
         const visibleSubs = item.subItems.filter(sub => {
           if (!canView(role, sub.permModule, user)) return false;
+          if (isAccSupplier) {
+            return sub.href === "/phieu-dat-ncc-phu-lieu";
+          }
           if (isHaiDuong && sub.permModule === "soi-det-nhuom") {
             return sub.href === "/san-xuat-erp?tab=soidet";
           }
