@@ -195,6 +195,33 @@ function resolveCandidateKhoVaiRgb(
   return hint ? hint.rgb : null;
 }
 
+function perceptualFabricDist(a: RgbColor, b: RgbColor): number {
+  const baseDist = colorDist(a, b);
+  const lumA = a.r * 0.299 + a.g * 0.587 + a.b * 0.114;
+  const lumB = b.r * 0.299 + b.g * 0.587 + b.b * 0.114;
+  const maxA = Math.max(a.r, a.g, a.b);
+  const maxB = Math.max(b.r, b.g, b.b);
+  const satA = maxA === 0 ? 0 : (maxA - Math.min(a.r, a.g, a.b)) / maxA;
+  const satB = maxB === 0 ? 0 : (maxB - Math.min(b.r, b.g, b.b)) / maxB;
+
+  let chromaPenalty = 0;
+  if (satA >= 0.14 && satB >= 0.14) {
+    const scaleA = Math.max(24, lumA);
+    const scaleB = Math.max(24, lumB);
+    const rgA = (a.r - a.g) / scaleA;
+    const rgB = (b.r - b.g) / scaleB;
+    const byA = ((a.r + a.g) * 0.5 - a.b) / scaleA;
+    const byB = ((b.r + b.g) * 0.5 - b.b) / scaleB;
+    const hueDiff = Math.hypot(rgA - rgB, byA - byB);
+    chromaPenalty = hueDiff * 34;
+  } else if (Math.abs(satA - satB) > 0.18) {
+    // Tách màu trung tính (trắng/xám/đen) khỏi màu có sắc độ cao
+    chromaPenalty = Math.abs(satA - satB) * 55;
+  }
+
+  return baseDist * 0.85 + Math.abs(lumA - lumB) * 0.1 + chromaPenalty;
+}
+
 export function matchClusterToKhoVai(
   rgb: RgbColor,
   khoVai: KhoVai[],
@@ -206,7 +233,7 @@ export function matchClusterToKhoVai(
   for (const v of khoVai) {
     const targetRgb = resolveCandidateKhoVaiRgb(v, overrides);
     if (!targetRgb) continue;
-    const d = colorDist(rgb, targetRgb);
+    const d = perceptualFabricDist(rgb, targetRgb);
     const inStock = (Number(v.tonKho) || 0) > 0;
     // Khi 2 mã vải gần như đồng màu (chênh <= 5), ưu tiên mã đang còn tồn kho
     const betterOnStockTie =
@@ -313,7 +340,7 @@ function quantizeBuckets(pixels: RgbColor[], threshold = 30, maxBuckets = 8): { 
 
 function dominantColorOf(pixels: RgbColor[]): RgbColor | null {
   if (pixels.length === 0) return null;
-  const buckets = quantizeBuckets(pixels, 28, 6);
+  const buckets = quantizeBuckets(pixels, 24, 8);
   return buckets[0]?.center || null;
 }
 
@@ -369,6 +396,28 @@ function isWarmSkinPixel(px: RgbColor, referenceBody: RgbColor): boolean {
   );
 }
 
+function isTonalCollarMatchBody(collarRgb: RgbColor, bodyRgb: RgbColor): boolean {
+  const lumCollar = lumOfRgb(collarRgb);
+  const lumBody = lumOfRgb(bodyRgb);
+  if (Math.abs(lumCollar - lumBody) > 45) return false;
+  if (colorDist(collarRgb, bodyRgb) <= 28) return true;
+
+  const maxC = Math.max(collarRgb.r, collarRgb.g, collarRgb.b);
+  const maxB = Math.max(bodyRgb.r, bodyRgb.g, bodyRgb.b);
+  const satC = maxC === 0 ? 0 : (maxC - Math.min(collarRgb.r, collarRgb.g, collarRgb.b)) / maxC;
+  const satB = maxB === 0 ? 0 : (maxB - Math.min(bodyRgb.r, bodyRgb.g, bodyRgb.b)) / maxB;
+  if (satC < 0.14 || satB < 0.14) return false;
+
+  const scaleC = Math.max(24, lumCollar);
+  const scaleB = Math.max(24, lumBody);
+  const hueDiff = Math.hypot(
+    (collarRgb.r - collarRgb.g) / scaleC - (bodyRgb.r - bodyRgb.g) / scaleB,
+    ((collarRgb.r + collarRgb.g) * 0.5 - collarRgb.b) / scaleC -
+      ((bodyRgb.r + bodyRgb.g) * 0.5 - bodyRgb.b) / scaleB
+  );
+  return hueDiff <= 0.18 && colorDist(collarRgb, bodyRgb) <= 40;
+}
+
 /**
  * Quét chi tiết 2 cánh bo cổ áo polo (trái & phải, né nhãn mác giữa cổ & da mặt/tóc/chữ tiêu đề trên ảnh)
  * kết hợp viền bo tay theo quy tắc chuẩn:
@@ -386,6 +435,7 @@ export function detectCollarStripeFromRegions(params: {
   minY: number;
   maxY: number;
   primaryBodyRgb: RgbColor;
+  primaryBodyColorName?: string;
   khoVai: KhoVai[];
   customHexOverrides?: Record<string, string>;
   /** Optional % chiều cao ảnh (0..100) do AI Vision định vị chân cổ / nách / gấu */
@@ -404,6 +454,7 @@ export function detectCollarStripeFromRegions(params: {
     minY,
     maxY,
     primaryBodyRgb,
+    primaryBodyColorName,
     khoVai,
     customHexOverrides,
     collarYStartImgPct,
@@ -545,14 +596,20 @@ export function detectCollarStripeFromRegions(params: {
   if (collarAllPts.length < 18) return undefined;
 
   // Quy tắc 1: Màu nhiều nhất trên bo cổ là Màu nền (`mauNen`), KHÔNG tính là sọc
-  const collarBuckets = quantizeBuckets(collarAllPts, 30, 6);
+  // Nếu cổ áo là dạng đồng màu thân bị tối bóng (tonal shade), giữ đúng màu vải thân áo để tránh trôi sang mã khác
+  const collarBuckets = quantizeBuckets(collarAllPts, 26, 6);
   const collarBaseRgb = collarBuckets[0]?.center || primaryBodyRgb;
-  const mauNen = resolveStandardMiminColorName(
+  const resolvedBaseName = resolveStandardMiminColorName(
     collarBaseRgb,
     khoVai,
     undefined,
     customHexOverrides
   );
+  const useBodyTonalColor =
+    Boolean(primaryBodyColorName?.trim()) && isTonalCollarMatchBody(collarBaseRgb, primaryBodyRgb);
+  const mauNen = useBodyTonalColor
+    ? primaryBodyColorName!.trim().toUpperCase()
+    : resolvedBaseName;
   const mauNenHex = rgbToHex(collarBaseRgb);
 
   // Quy tắc 2: Loại bỏ màu nền bo -> màu tương phản chiếm ưu thế còn lại trên bo cổ là Màu sọc (`mauSoc`)
@@ -576,8 +633,34 @@ export function detectCollarStripeFromRegions(params: {
     };
   }
 
-  const stripeBuckets = quantizeBuckets(allContrast, 18, 6);
-  const topStripe = stripeBuckets[0];
+  // Lọc bỏ viền nhòa biên & kẻ ô mảnh độ tương phản thấp khi đã có sọc bo nổi bật rõ rệt (p92 >= 95)
+  const contrastScoresSorted = allContrast
+    .map((px) => stripeContrastScore(px, collarBaseRgb))
+    .sort((a, b) => a - b);
+  const p92Contrast =
+    contrastScoresSorted[Math.min(contrastScoresSorted.length - 1, Math.floor(contrastScoresSorted.length * 0.92))] || 0;
+  const effectiveContrastFloor = p92Contrast >= 95 ? Math.max(40, p92Contrast * 0.62) : 40;
+  const strongAllContrast = allContrast.filter(
+    (px) => stripeContrastScore(px, collarBaseRgb) >= effectiveContrastFloor
+  );
+  const activeContrastPool = strongAllContrast.length >= 3 ? strongAllContrast : allContrast;
+  const activeLeftContrast = leftContrast.filter(
+    (px) => stripeContrastScore(px, collarBaseRgb) >= effectiveContrastFloor
+  );
+  const activeRightContrast = rightContrast.filter(
+    (px) => stripeContrastScore(px, collarBaseRgb) >= effectiveContrastFloor
+  );
+
+  const stripeBuckets = quantizeBuckets(activeContrastPool, 26, 6);
+  const minBucketSupport = Math.max(2, Math.floor(activeContrastPool.length * 0.08));
+  const supportedBuckets = stripeBuckets.filter((b) => b.count >= minBucketSupport);
+  const candidateBuckets = supportedBuckets.length > 0 ? supportedBuckets : stripeBuckets;
+  // Ưu tiên cụm sọc thuần khiết tương phản rõ rệt với nền cổ
+  const topStripe = [...candidateBuckets].sort((a, b) => {
+    const scoreA = a.count * Math.pow(stripeContrastScore(a.center, collarBaseRgb), 1.35);
+    const scoreB = b.count * Math.pow(stripeContrastScore(b.center, collarBaseRgb), 1.35);
+    return scoreB - scoreA;
+  })[0];
   if (!topStripe) {
     return {
       coSoc: false,
@@ -590,7 +673,21 @@ export function detectCollarStripeFromRegions(params: {
     };
   }
 
-  const stripeRgb = topStripe.center;
+  // Lọc 50% pixel lõi thuần khiết nhất trong cụm sọc ưu thế
+  const topStripeNear = activeContrastPool.filter((px) => colorDist(px, topStripe.center) <= 44);
+  const sortedPureStripe = [...topStripeNear].sort(
+    (a, b) => stripeContrastScore(b, collarBaseRgb) - stripeContrastScore(a, collarBaseRgb)
+  );
+  const coreTakeCount = Math.max(2, Math.ceil(sortedPureStripe.length * 0.5));
+  const pureStripeCore = sortedPureStripe.slice(0, coreTakeCount);
+  const stripeRgb: RgbColor =
+    pureStripeCore.length > 0
+      ? {
+          r: pureStripeCore.reduce((s, p) => s + p.r, 0) / pureStripeCore.length,
+          g: pureStripeCore.reduce((s, p) => s + p.g, 0) / pureStripeCore.length,
+          b: pureStripeCore.reduce((s, p) => s + p.b, 0) / pureStripeCore.length,
+        }
+      : topStripe.center;
   const mauSoc = resolveStandardMiminColorName(
     stripeRgb,
     khoVai,
@@ -612,9 +709,10 @@ export function detectCollarStripeFromRegions(params: {
   }
 
   const nearStripe = (px: RgbColor) =>
-    isStripeCandidate(px) && colorDist(px, stripeRgb) <= 44;
-  const leftNearCount = leftContrast.filter(nearStripe).length;
-  const rightNearCount = rightContrast.filter(nearStripe).length;
+    stripeContrastScore(px, collarBaseRgb) >= effectiveContrastFloor &&
+    colorDist(px, stripeRgb) <= 44;
+  const leftNearCount = activeLeftContrast.filter(nearStripe).length;
+  const rightNearCount = activeRightContrast.filter(nearStripe).length;
 
   const leftCuff = sampleAbsoluteBox(0.06, 0.26, cuffY1, cuffY2);
   const rightCuff = sampleAbsoluteBox(0.74, 0.94, cuffY1, cuffY2);
@@ -836,19 +934,22 @@ export function analyzeGarmentPixelGrid(
     ...leftSleevePts,
     ...rightSleevePts,
   ];
-  const rawBuckets = quantizeBuckets(bodyCorePts.length > 50 ? bodyCorePts : fgPixels, 34, 6);
+  const rawBuckets = quantizeBuckets(bodyCorePts.length > 50 ? bodyCorePts : fgPixels, 26, 8);
   const totalSampled = Math.max(1, rawBuckets.reduce((s, b) => s + b.count, 0));
   const significantBuckets = rawBuckets.filter((b) => b.count / totalSampled >= 0.04).slice(0, 3);
+  const hexOverrides = readCustomFabricHexOverrides();
 
   const colors: DetectedColorCluster[] = significantBuckets.map((b) => ({
     rgb: b.center,
     hex: rgbToHex(b.center),
     labelVi: classifyVietnameseColorName(b.center),
     ratioPct: Math.round((b.count / totalSampled) * 100),
-    matchedKhoVai: matchClusterToKhoVai(b.center, khoVai),
+    matchedKhoVai: matchClusterToKhoVai(b.center, khoVai, hexOverrides),
   }));
 
   const primaryColor = lowerBody || colors[0]?.rgb || { r: 40, g: 40, b: 40 };
+  const bodyToneRgb = upperChest || primaryColor;
+  const bodyToneMatch = matchClusterToKhoVai(bodyToneRgb, khoVai, hexOverrides) || colors[0]?.matchedKhoVai;
   const collarSpec = detectCollarStripeFromRegions({
     pixels,
     width,
@@ -858,8 +959,10 @@ export function analyzeGarmentPixelGrid(
     maxX,
     minY,
     maxY,
-    primaryBodyRgb: upperChest || primaryColor,
+    primaryBodyRgb: bodyToneRgb,
+    primaryBodyColorName: bodyToneMatch?.mauSac || undefined,
     khoVai,
+    customHexOverrides: hexOverrides,
   });
 
   const hasContrastSleeve = Boolean(
@@ -1443,6 +1546,7 @@ export async function analyzeGarmentPhotoFile(
   }
 
   try {
+    const customOverrides = readCustomFabricHexOverrides();
     const compactTemplates = templates.map((t) => ({
       pieceName: t.pieceName,
       category: t.category,
@@ -1454,6 +1558,7 @@ export async function analyzeGarmentPhotoFile(
       maVT: v.maVT,
       tenVT: v.tenVT,
       mauSac: v.mauSac || "",
+      hex: resolveKnownKhoVaiColorHex(v, customOverrides) || undefined,
       tonKho: Number(v.tonKho) || 0,
     }));
 
@@ -1710,7 +1815,9 @@ export async function analyzeGarmentPhotoFile(
             minY: 0,
             maxY: height - 1,
             primaryBodyRgb: aiBodyRgb,
+            primaryBodyColorName: colors[0]?.matchedKhoVai?.mauSac || undefined,
             khoVai,
+            customHexOverrides: customOverrides,
             collarYStartImgPct: Math.max(0, mergedLandmarks.neckY - 6),
             collarYEndImgPct: Math.min(60, mergedLandmarks.neckY + 12),
             cuffYStartImgPct: mergedLandmarks.armpitY,
@@ -1734,15 +1841,21 @@ export async function analyzeGarmentPhotoFile(
         : undefined;
       const nenRgb = parseHexToRgb(nenHex);
       const socRgb = parseHexToRgb(socHex);
-      const mauNen =
+      const bodyColorName = colors[0]?.matchedKhoVai?.mauSac?.trim().toUpperCase();
+      const bodyRgb = colors[0]?.rgb;
+      const rawNenName =
         nenMatched?.mauSac?.trim().toUpperCase() ||
         (nenRgb
-          ? resolveStandardMiminColorName(nenRgb, khoVai, raw.mauNenLabelVi)
+          ? resolveStandardMiminColorName(nenRgb, khoVai, raw.mauNenLabelVi, customOverrides)
           : (raw.mauNenLabelVi || localResult.collarSpec?.mauNen || "").trim().toUpperCase());
+      const mauNen =
+        bodyColorName && nenRgb && bodyRgb && isTonalCollarMatchBody(nenRgb, bodyRgb)
+          ? bodyColorName
+          : rawNenName;
       const mauSoc =
         socMatched?.mauSac?.trim().toUpperCase() ||
         (socRgb
-          ? resolveStandardMiminColorName(socRgb, khoVai, raw.mauSocLabelVi)
+          ? resolveStandardMiminColorName(socRgb, khoVai, raw.mauSocLabelVi, customOverrides)
           : (raw.mauSocLabelVi || localResult.collarSpec?.mauSoc || "").trim().toUpperCase());
       const hasStripe = Boolean(raw.hasStripe && mauSoc && mauSoc.toLowerCase() !== mauNen.toLowerCase());
       if (!hasStripe && localResult.collarSpec?.coSoc) {

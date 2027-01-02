@@ -32,6 +32,8 @@ import { BrandLogoIcon } from "@/components/ui/BrandLogoBadge";
 import { openZaloTarget } from "@/lib/zalo-open";
 import {
   applySelectedFabricToMau,
+  buildUniqueFabricColorChoices,
+  findFabricColorChoice,
   isMayAoStageEntry,
   isMayQuanStageEntry,
   mergeManualOutsourceIntoTemplateStages,
@@ -891,6 +893,7 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
   }, []);
 
   const khoVaiColorOptions = useMemo(() => buildKhoVaiColorOptions(khoVaiReals), [khoVaiReals]);
+  const khoVaiColorChoices = useMemo(() => buildUniqueFabricColorChoices(khoVaiReals), [khoVaiReals]);
 
   const [khoPhuLieuReals, setKhoPhuLieuReals] = useState<KhoAccessoryItem[]>(() =>
     readCachedAccessoryInventory(KHO_VAT_TU as KhoAccessoryItem[])
@@ -5859,22 +5862,39 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                   </div>
                                 )}
 
-                                {mau.boCoTheoMau && (
+                                {mau.boCoTheoMau && (() => {
+                                  const nenChoice = showSocEditor
+                                    ? findFabricColorChoice(khoVaiColorChoices, currentSocSpec.mauNen)
+                                    : undefined;
+                                  const socChoice = showSocEditor
+                                    ? findFabricColorChoice(khoVaiColorChoices, currentSocSpec.mauSoc)
+                                    : undefined;
+                                  const nenDotHex = nenChoice?.maMau || currentSocSpec.mauNenHex;
+                                  const socDotHex = socChoice?.maMau || currentSocSpec.mauSocHex;
+                                  const nenDotImg = nenChoice?.swatchUrl;
+                                  const socDotImg = socChoice?.swatchUrl;
+                                  return (
                                   <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white/90 border border-slate-200/80 text-[11px] text-slate-700">
                                     <div className="flex items-center gap-1.5 min-w-0">
-                                      {showSocEditor && (currentSocSpec.mauNenHex || currentSocSpec.mauSocHex) && (
+                                      {showSocEditor && (nenDotHex || nenDotImg || socDotHex || socDotImg) && (
                                         <span className="inline-flex items-center gap-1 shrink-0">
-                                          {currentSocSpec.mauNenHex && (
+                                          {(nenDotHex || nenDotImg) && (
                                             <span
-                                              className="w-3 h-3 rounded-full border border-slate-300"
-                                              style={{ backgroundColor: currentSocSpec.mauNenHex }}
+                                              className="w-3.5 h-3.5 rounded-full border border-slate-300 bg-cover bg-center"
+                                              style={{
+                                                backgroundColor: nenDotHex || "#e2e8f0",
+                                                ...(nenDotImg ? { backgroundImage: `url(${nenDotImg})` } : {}),
+                                              }}
                                               title={`Nền: ${currentSocSpec.mauNen}`}
                                             />
                                           )}
-                                          {currentSocSpec.mauSocHex && (
+                                          {(socDotHex || socDotImg) && (
                                             <span
-                                              className="w-3 h-3 rounded-full border border-slate-300"
-                                              style={{ backgroundColor: currentSocSpec.mauSocHex }}
+                                              className="w-3.5 h-3.5 rounded-full border border-slate-300 bg-cover bg-center"
+                                              style={{
+                                                backgroundColor: socDotHex || "#e2e8f0",
+                                                ...(socDotImg ? { backgroundImage: `url(${socDotImg})` } : {}),
+                                              }}
                                               title={`Sọc: ${currentSocSpec.mauSoc}`}
                                             />
                                           )}
@@ -5892,7 +5912,8 @@ export function LenhCatModal({ isOpen, onClose, editId, initialSP, onCreated }: 
                                       SL: {(mau.slDuKien || 0).toLocaleString("vi-VN")}
                                     </span>
                                   </div>
-                                )}
+                                  );
+                                })()}
                               </div>
                             );
                           })()}

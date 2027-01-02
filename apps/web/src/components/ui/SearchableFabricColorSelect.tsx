@@ -91,7 +91,9 @@ export function SearchableFabricColorSelect({
   }, [open]);
 
   const palette = TONE_STYLES[tone];
-  const activeHex = swatchHex || selectedChoice?.maMau;
+  // Ưu tiên màu sắc thật của Kho Vải (ảnh swatch + mã hex hiệu chuẩn) thay vì màu pixel thô từ ảnh chụp
+  const activeHex = selectedChoice?.maMau || swatchHex;
+  const activeSwatchUrl = selectedChoice?.swatchUrl;
   const trimmedQuery = query.trim();
   const hasExactMatch = Boolean(findFabricColorChoice(colorChoices, trimmedQuery));
 
@@ -111,10 +113,13 @@ export function SearchableFabricColorSelect({
           className="flex-1 min-w-0 px-2.5 text-left text-xs flex items-center justify-between gap-1.5 hover:bg-slate-50/70 focus:outline-none"
         >
           <span className="flex items-center gap-1.5 min-w-0">
-            {activeHex && (
+            {(activeHex || activeSwatchUrl) && (
               <span
-                className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0 shadow-2xs"
-                style={{ backgroundColor: activeHex }}
+                className="w-4 h-4 rounded-full border border-slate-300 shrink-0 shadow-2xs bg-cover bg-center"
+                style={{
+                  backgroundColor: activeHex || "#e2e8f0",
+                  ...(activeSwatchUrl ? { backgroundImage: `url(${activeSwatchUrl})` } : {}),
+                }}
               />
             )}
             <span
@@ -207,8 +212,11 @@ export function SearchableFabricColorSelect({
                   >
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span
-                        className="w-3.5 h-3.5 rounded-full border border-slate-300 shrink-0"
-                        style={{ backgroundColor: choice.maMau || "#e2e8f0" }}
+                        className="w-4 h-4 rounded-full border border-slate-300 shrink-0 bg-cover bg-center"
+                        style={{
+                          backgroundColor: choice.maMau || "#e2e8f0",
+                          ...(choice.swatchUrl ? { backgroundImage: `url(${choice.swatchUrl})` } : {}),
+                        }}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">

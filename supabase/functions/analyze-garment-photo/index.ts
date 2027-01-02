@@ -17,6 +17,7 @@ type KhoVaiSummary = {
   maVT: string;
   tenVT: string;
   mauSac: string;
+  hex?: string;
   tonKho: number;
 };
 
@@ -50,9 +51,10 @@ QUY TẮC BẮT BUỘC:
    - CHỐNG NHẦM HÌNH IN / LOGO NGỰC: Chữ in, hình in hoặc thêu nằm ở giữa ngực (2 bên sườn trái/phải của áo vẫn CÙNG 1 MÀU VẢI) tuyệt đối KHÔNG phải đường cắt phối rã rập → đặt anatomicalCut.isGraphicPrintOnly = true và anatomicalCut.cutShape = "none"!
    - ĐỊNH VỊ MỐC GIẢI PHẪU (imageLandmarks): Đo tọa độ % chiều cao ảnh (0..100 từ mép trên ảnh xuống mép dưới) của chân cổ áo (neckY), ngang nách áo (armpitY) và mép gấu lai áo (hemY). Nếu trên THÂN hoặc TAY thật sự có đường nối hai mảnh vải khác màu chạy xuyên từ mép sườn trái sang mép sườn phải, đo thêm cutLeftY, cutMidY, cutRightY (%) và đặt targetRegion ("torso" | "sleeve") + cutShape ("horizontal" | "diagonal" | "v_cut" | "vertical_side").
    - CHỈ đặt spliceCut.axis = "horizontal" | "vertical" | "diagonal" khi trên THÂN hoặc TAY thật sự có mảng vải phối màu khác ghép nối vào nhau. Nếu thân áo trơn 1 màu, đặt spliceCut.axis = "none".
-   - NHẬN DIỆN BO CỔ SỌC (CHỈ Áo Polo / Cổ trụ):
+   - NHẬN DIỆN MÀU VẢI KHO & BO CỔ SỌC (CHỈ Áo Polo / Cổ trụ):
+     * Đối chiếu mã màu `hex` thật trong bảng KHO VẢI THÀNH PHẨM (VD: phân biệt CỎ ÚA 044 `#635832` với BÒ 068 `#4A452E`, phân biệt KEM 029 `#FBF6DB` / TRẮNG `#FFFFFF` với CÀ PHÊ 03 `#D3AE6D`). Nếu áo có kẻ ô/carô mảnh thì bỏ qua đường kẻ mảnh, lấy đúng màu nền vải chính.
      * BỎ QUA HOÀN TOÀN chữ tiêu đề quảng cáo trên ảnh (VD: "TRANG 02", "HÀNG ĐẶT"), da mặt/tóc/cổ người mẫu và cảnh xung quanh.
-     * QUY TẮC TÍNH MÀU & SỐ SỌC CHÍNH XÁC: Màu chiếm diện tích nhiều nhất trên bo cổ là `mauNen` (màu nền bo). KHÔNG tính màu nền bo là sọc! Chỉ lấy màu đường sọc nổi bật còn lại làm `mauSoc` và đếm đúng số đường sọc dệt chạy trên bo cổ: nếu có 1 đường sọc → ghi `"1 sọc"`, 2 đường sọc → ghi `"2 sọc"`, 3 đường sọc → ghi `"3 sọc"` (VD: cổ áo nền đen có 2 đường sọc trắng mảnh → `mauNenLabelVi = "Đen"`, `mauSocLabelVi = "Trắng"`, `soSoc = "2 sọc"`).
+     * QUY TẮC TÍNH MÀU & SỐ SỌC CHÍNH XÁC: Màu chiếm diện tích nhiều nhất trên bo cổ là `mauNen` (màu nền bo — nếu bo cổ đồng màu thân chỉ tối hơn nhẹ do bóng cổ thì chọn cùng `maVT` với thân áo). KHÔNG tính màu nền bo là sọc! Khi đo màu sọc (`mauSoc` / `mauSocHex`), lấy điểm ảnh ngay LÕI GIỮA đường sọc để tránh nhòa biên với màu cổ tối; đếm đúng số đường sọc dệt chạy trên bo cổ (`"1 sọc"` / `"2 sọc"` / `"3 sọc"`).
    - Nếu file .PLT đang chứa cả mảnh thân trơn lẫn mảnh phối sườn/tay phối (VD: TT SUON, TAY PHOI) nhưng ảnh mẫu KHÔNG có phối sườn / không có phối tay, bắt buộc đặt included = false cho mảnh thừa đó để tiết kiệm vải và không cắt nhầm!
    - Phân nhóm màu:
      * "chinh": Vải chính chiếm diện tích lớn nhất (Thân trước, Thân sau, Tay chính, và Trụ nút nếu trụ đồng màu thân).
