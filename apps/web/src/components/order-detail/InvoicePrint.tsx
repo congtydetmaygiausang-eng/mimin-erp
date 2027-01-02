@@ -14,8 +14,8 @@
 // Khi mo: tu dong goi window.print() sau 500ms
 // User in xong nhan ESC hoac Close de dong
 
-import { useEffect, useRef, useState } from "react";
-import { X, Printer, Download } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { X, Printer, Download, Package } from "lucide-react";
 import { toPng } from "html-to-image";
 import { toast } from "sonner";
 import { formatVND } from "@/lib/data/real-data";
@@ -25,6 +25,11 @@ import {
   NGAN_HANG_OPTIONS,
 } from "./types";
 import { calcOrderTotal, calcPaidTotal } from "./helpers";
+import {
+  groupOrderItemsForInvoice,
+  type InvoiceLenhCatLookup,
+  type InvoiceProductLookup,
+} from "./invoice-print-utils";
 import {
   calcOrderCompanyVatSupportAmount,
   getOrderTotalDiscount,
@@ -36,9 +41,43 @@ interface Props {
   onClose: () => void;
   /** Auto print khi mo (default true) */
   autoPrint?: boolean;
+  /** Danh mục sản phẩm & lệnh cắt để tự bổ sung ảnh / phân loại khi item đặt theo lô */
+  spList?: InvoiceProductLookup[];
+  lenhCatList?: InvoiceLenhCatLookup[];
 }
 
-export default function InvoicePrint({ order, onClose, autoPrint = true }: Props) {
+function InvoiceProductThumb({ src, alt }: { src?: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div className="w-10 h-10 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+        <Package className="w-4 h-4" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="w-10 h-10 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+    />
+  );
+}
+
+export default function InvoicePrint({
+  order,
+  onClose,
+  autoPrint = true,
+  spList,
+  lenhCatList,
+}: Props) {
   const [printing, setPrinting] = useState(false);
   const [downloadingImg, setDownloadingImg] = useState(false);
   const printRef = useRef<HTMLDivElement | null>(null);
@@ -94,6 +133,10 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
   const daThanhToan = calcPaidTotal(order.payments);
   const conLai = Math.max(0, tongThanhToan - daThanhToan);
   const tienVatCongTy = calcOrderCompanyVatSupportAmount(order);
+  const invoiceRows = useMemo(
+    () => groupOrderItemsForInvoice(order, { spList, lenhCatList }),
+    [order, spList, lenhCatList]
+  );
 
   return (
     <>
@@ -113,12 +156,14 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
           font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
           color: #1a1a1a;
           background: #fff;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
         }
         #invoice-print .iv-title { font-size: 20px; font-weight: 800; color: #0f766e; line-height: 1.1; }
         #invoice-print .iv-section { margin-bottom: 10px; }
         #invoice-print .iv-table { width: 100%; border-collapse: collapse; }
-        #invoice-print .iv-table th { background: #0f766e; color: #fff; padding: 5px 6px; text-align: left; font-size: 11px; }
-        #invoice-print .iv-table td { padding: 4px 6px; border-bottom: 1px solid #e5e7eb; font-size: 11px; }
+        #invoice-print .iv-table th { background: #0f766e; color: #fff; padding: 6px 7px; text-align: left; font-size: 11px; }
+        #invoice-print .iv-table td { padding: 6px 7px; border-bottom: 1px solid #e5e7eb; font-size: 11px; vertical-align: middle; }
         #invoice-print .iv-table tr:nth-child(even) td { background: #f9fafb; }
         #invoice-print .iv-info-row { display: flex; gap: 10px; }
         #invoice-print .iv-info-block { flex: 1; }
@@ -209,75 +254,113 @@ export default function InvoicePrint({ order, onClose, autoPrint = true }: Props
                 <table className="iv-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 30 }}>STT</th>
-                      <th>Sản phẩm</th>
-                      <th>Phân loại</th>
-                      <th style={{ width: 50, textAlign: "right" }}>SL</th>
-                      <th style={{ width: 90, textAlign: "right" }}>Đơn giá</th>
-                      <th style={{ width: 110, textAlign: "right" }}>Thành tiền</th>
+                      <th style={{ width: 32, textAlign: "center" }}>STT</th>
+                      <th style={{ width: "36%" }}>Sản phẩm</th>
+                      <th style={{ width: "28%" }}>Phân loại</th>
+                      <th style={{ width: 52, textAlign: "right" }}>SL</th>
+                      <th style={{ width: 88, textAlign: "right" }}>Đơn giá</th>
+                      <th style={{ width: 106, textAlign: "right" }}>Thành tiền</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {order.items.length === 0 ? (
+                    {invoiceRows.length === 0 ? (
                       <tr><td colSpan={6} className="text-center text-slate-400 py-4">Chưa có sản phẩm</td></tr>
                     ) : (
-                      (() => {
-                        // Gom nhóm các dòng cùng sản phẩm & đơn giá thành 1 hàng duy nhất khi chọn nhiều màu
-                        type GroupedRow = {
-                          key: string;
-                          spTen: string;
-                          spId?: string;
-                          donGia: number;
-                          soLuong: number;
-                          thanhTien: number;
-                          variants: Array<{ mauTen?: string; size?: string; soLuong: number }>;
-                        };
-                        const groupedMap = new Map<string, GroupedRow>();
-                        for (const item of order.items) {
-                          const k = `${(item.spId || item.spTen || "").trim().toUpperCase()}__${Number(item.donGia) || 0}`;
-                          const existing = groupedMap.get(k);
-                          if (!existing) {
-                            groupedMap.set(k, {
-                              key: k,
-                              spTen: item.spTen,
-                              spId: item.spId,
-                              donGia: Number(item.donGia) || 0,
-                              soLuong: Number(item.soLuong) || 0,
-                              thanhTien: Number(item.thanhTien) || 0,
-                              variants: [{ mauTen: item.mauTen, size: item.size, soLuong: Number(item.soLuong) || 0 }],
-                            });
-                          } else {
-                            existing.soLuong += Number(item.soLuong) || 0;
-                            existing.thanhTien += Number(item.thanhTien) || 0;
-                            existing.variants.push({
-                              mauTen: item.mauTen,
-                              size: item.size,
-                              soLuong: Number(item.soLuong) || 0,
-                            });
-                          }
-                        }
-                        return Array.from(groupedMap.values()).map((row, i) => (
+                      invoiceRows.map((row, i) => {
+                        const visibleColors = row.lotColors.slice(0, 4);
+                        const extraColorCount = Math.max(0, row.lotColors.length - visibleColors.length);
+                        return (
                           <tr key={row.key}>
-                            <td>{i + 1}</td>
+                            <td style={{ textAlign: "center" }} className="text-slate-500 font-semibold">{i + 1}</td>
                             <td>
-                              <span className="font-semibold">{row.spTen}</span>
-                              {row.spId && <span className="text-[10px] text-slate-400 font-mono ml-1">({row.spId})</span>}
-                            </td>
-                            <td>
-                              <div className="flex flex-wrap gap-1">
-                                {row.variants.map((v, idx) => (
-                                  <span key={idx} className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded border border-slate-200/70">
-                                    {v.mauTen || "—"}{row.variants.length > 1 ? ` (${v.soLuong})` : v.size ? ` · ${v.size}` : ""}
-                                  </span>
-                                ))}
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <InvoiceProductThumb src={row.thumbImg} alt={row.spTen} />
+                                <div className="min-w-0 leading-tight">
+                                  <div className="font-bold text-slate-900 text-[11.5px] break-words">
+                                    {row.spTen}
+                                  </div>
+                                  {(row.displayCode || row.sku) && (
+                                    <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                                      {row.displayCode && (
+                                        <span className="inline-block px-1.5 py-[1px] rounded bg-slate-100 border border-slate-200 text-[9.5px] font-mono font-semibold text-slate-600">
+                                          {row.displayCode}
+                                        </span>
+                                      )}
+                                      {row.sku && (
+                                        <span className="text-[9.5px] text-slate-400 font-mono">
+                                          {row.sku}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </td>
-                            <td style={{ textAlign: "right" }} className="font-semibold">{row.soLuong}</td>
-                            <td style={{ textAlign: "right" }} className="font-mono">{formatVND(row.donGia)}</td>
-                            <td style={{ textAlign: "right" }} className="font-bold font-mono">{formatVND(row.thanhTien)}</td>
+                            <td>
+                              <div className="space-y-1">
+                                {(row.loaiSpLabel || row.thuongHieu) && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {row.loaiSpLabel && (
+                                      <span className="inline-block px-1.5 py-[1px] rounded bg-teal-50 text-teal-800 border border-teal-200/80 text-[9.5px] font-bold">
+                                        {row.loaiSpLabel}
+                                      </span>
+                                    )}
+                                    {row.thuongHieu && (
+                                      <span
+                                        className={`inline-block px-1.5 py-[1px] rounded text-[9.5px] font-bold border ${
+                                          row.thuongHieu === "ManPJ"
+                                            ? "bg-indigo-50 text-indigo-700 border-indigo-200/80"
+                                            : "bg-emerald-50 text-emerald-700 border-emerald-200/80"
+                                        }`}
+                                      >
+                                        {row.thuongHieu === "ManPJ" ? "Man PJ" : "Polomimin"}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {row.hasExplicitVariants ? (
+                                  <div className="flex flex-wrap gap-1">
+                                    {row.variants.map((v, idx) => (
+                                      <span key={idx} className="text-[10px] px-1.5 py-0.5 bg-slate-100 rounded border border-slate-200/80 text-slate-700 font-medium">
+                                        {v.mauTen || "Mặc định"}
+                                        {v.size ? ` · ${v.size}` : ""}
+                                        {row.variants.length > 1 ? ` (${v.soLuong})` : ""}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : visibleColors.length > 0 ? (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {visibleColors.map((mau) => (
+                                      <span
+                                        key={mau}
+                                        className="text-[9.5px] px-1.5 py-[1px] bg-slate-100 rounded border border-slate-200/80 text-slate-700 font-medium"
+                                      >
+                                        {mau}
+                                      </span>
+                                    ))}
+                                    {extraColorCount > 0 && (
+                                      <span className="text-[9.5px] font-semibold text-slate-500">
+                                        +{extraColorCount} màu
+                                      </span>
+                                    )}
+                                    <span className="text-[9.5px] text-slate-500 font-medium">
+                                      {row.tiLeSize ? `· TL ${row.tiLeSize}` : "· Đủ size"}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div className="inline-block text-[10px] px-1.5 py-0.5 bg-slate-100 rounded border border-slate-200/80 text-slate-700 font-medium">
+                                    {row.fallbackClassification}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+                            <td style={{ textAlign: "right" }} className="font-semibold tabular-nums">{row.soLuong.toLocaleString("vi-VN")}</td>
+                            <td style={{ textAlign: "right" }} className="font-mono tabular-nums">{formatVND(row.donGia)}</td>
+                            <td style={{ textAlign: "right" }} className="font-bold font-mono tabular-nums">{formatVND(row.thanhTien)}</td>
                           </tr>
-                        ));
-                      })()
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

@@ -13,6 +13,7 @@
   "include": [
     "src/app/(main)/don-hang/don-hang-analytics.test.ts",
     "src/app/(main)/don-hang/don-hang-reconciliation.test.ts",
-    "src/app/(main)/don-hang/don-hang-list-utils.test.ts"
+    "src/app/(main)/don-hang/don-hang-list-utils.test.ts",
+    "src/components/order-detail/invoice-print-utils.test.ts"
   ]
 }

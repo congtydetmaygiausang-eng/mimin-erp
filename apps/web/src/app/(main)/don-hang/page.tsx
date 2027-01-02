@@ -747,6 +747,8 @@ export default function DonHangPage() {
       {showInvoice && (
         <InvoicePrint
           order={showInvoice}
+          spList={dsSanPham}
+          lenhCatList={dsLenhCat}
           onClose={() => setShowInvoice(null)}
         />
       )}
