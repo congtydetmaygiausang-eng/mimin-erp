@@ -57,6 +57,7 @@ import {
   computeLenhCatFabricKg,
   getLenhCatStatusSelectClasses,
   resolveLoaiSPInfo,
+  summarizeFilteredLenhCatProduction,
   summarizeLenhCatWorkflowProgress,
 } from "@/lib/lenh-cat-list-helpers";
 import { computeStageColorEntryProgress, type StageColorProgressSummary } from "@/lib/stage-color-progress";
@@ -762,6 +763,7 @@ export function LenhCatListView({
     });
 
     const tyLe = tongKeHoach > 0 ? Math.round((tongDat / tongKeHoach) * 100) : 0;
+    const lenhCatProd = stage === "lenh-cat" ? summarizeFilteredLenhCatProduction(list) : null;
     return {
       tongKeHoach,
       tongDat,
@@ -769,6 +771,7 @@ export function LenhCatListView({
       tongLoi,
       tongKgVai: Math.round(tongKgVai * 1000) / 1000,
       tyLe,
+      lenhCatProd,
     };
   }, [list, stage]);
 
@@ -3207,15 +3210,43 @@ export function LenhCatListView({
                           <span className="font-mono font-black text-slate-800 text-sm">
                             {summary.tongKeHoach.toLocaleString()}
                           </span>
-                          <span className="text-[10px] font-normal text-slate-500">SP</span>
+                          <span className="text-[10px] font-normal text-slate-500">
+                            {summary.lenhCatProd?.hasBoOrders ? "đơn vị (KH)" : "SP"}
+                          </span>
+                          {summary.lenhCatProd?.hasBoOrders && (
+                            <span
+                              className="font-mono text-[10px] font-bold text-indigo-800 bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 rounded"
+                              title="Quy đổi tổng SP kế hoạch (Bộ Tròn & Bộ Trụ ×2 gồm Áo + Quần)"
+                            >
+                              = {summary.lenhCatProd.tongKeHoachSP.toLocaleString()} SP (×2 Bộ)
+                            </span>
+                          )}
                           {summary.tongKgVai > 0 && (
                             <span className="font-mono text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 rounded">
                               {summary.tongKgVai.toLocaleString("vi-VN", { maximumFractionDigits: 3 })} kg
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[10.5px] font-semibold text-slate-600">
-                          Cắt: <span className="font-mono text-emerald-700">{summary.tongCat.toLocaleString()}</span> ·{" "}
+                        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] font-semibold text-slate-600">
+                          <span>
+                            Cắt (quy đổi):{" "}
+                            <span className="font-mono font-black text-emerald-700 text-xs">
+                              {(summary.lenhCatProd?.tongCatSP ?? summary.tongCat).toLocaleString()} SP
+                            </span>
+                          </span>
+                          {summary.lenhCatProd?.hasBoOrders && (
+                            <span className="text-[10px] text-slate-500 font-normal">
+                              (gốc: {summary.tongCat.toLocaleString()}
+                              {summary.lenhCatProd.tongCatBoGoc > 0
+                                ? ` · Bộ ${summary.lenhCatProd.tongCatBoGoc.toLocaleString()}×2=${summary.lenhCatProd.tongCatBoSP.toLocaleString()}`
+                                : ""}
+                              {summary.lenhCatProd.tongCatLeSP > 0
+                                ? ` + Áo/Quần lẻ ${summary.lenhCatProd.tongCatLeSP.toLocaleString()}`
+                                : ""}
+                              )
+                            </span>
+                          )}
+                          <span>·</span>
                           <span className={summary.tongLoi > 0 ? "text-rose-600 font-bold" : "text-slate-500"}>
                             Lỗi: <span className="font-mono">{summary.tongLoi.toLocaleString()}</span>
                           </span>

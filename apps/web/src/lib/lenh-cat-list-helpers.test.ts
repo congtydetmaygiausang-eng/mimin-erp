@@ -4,11 +4,19 @@ import type { CongDoanItem, LenhCat, MauVai } from "./data/lenh-cat-store";
 import {
   computeLenhCatFabricBreakdown,
   computeLenhCatFabricKg,
+  extractYearMonthKey,
+  formatMonthKeyLabel,
+  getLenhCatPieceMultiplier,
   getLenhCatStatusSelectClasses,
   isOrderMissingDiagram,
   isOrderUrgentOrOverdue,
+  matchesLenhCatLoaiSPFilter,
+  resolveCanonicalLoaiSP,
   resolveConsistentLenhCatStatus,
+  resolveLenhCatBrand,
+  resolveLenhCatMonthKey,
   resolveLoaiSPInfo,
+  summarizeFilteredLenhCatProduction,
   summarizeLenhCatStageTimeline,
   summarizeLenhCatWorkflowProgress,
 } from "./lenh-cat-list-helpers";
@@ -333,4 +341,156 @@ test("summarizeLenhCatStageTimeline xu ly dung nhieu khau cho nhan, 8 khau dang 
   assert.equal(doneTimeline.summaryTone, "emerald");
   assert.equal(doneTimeline.summaryText, "Hoàn tất toàn bộ");
   assert.ok(doneTimeline.segments.every((s) => s.status === "hoan_thanh"));
+});
+
+test("resolveLenhCatBrand va resolveLenhCatMonthKey loc chinh xac ManPJ/Polomimin va uu tien ngay cat thuc te", () => {
+  assert.equal(resolveLenhCatBrand({ thuongHieu: "ManPJ" }), "ManPJ");
+  assert.equal(resolveLenhCatBrand({ thuongHieu: "Man PJ" as any }), "ManPJ");
+  assert.equal(resolveLenhCatBrand({ thuongHieu: "Polomimin" }), "Polomimin");
+  assert.equal(resolveLenhCatBrand({}), "Polomimin");
+
+  assert.equal(extractYearMonthKey("2026-12-31"), "2026-12");
+  assert.equal(extractYearMonthKey("31/12/2026"), "2026-12");
+  assert.equal(extractYearMonthKey("2027-01-04T00:00:00+00:00"), "2027-01");
+  assert.equal(formatMonthKeyLabel("2026-12"), "Tháng 12/2026");
+
+  // Ưu tiên ngày hoàn thành khâu Cắt (cắt ngày 31/12 dù hạn giao 01/01)
+  const cutInDecDueInJan = makeOrder({
+    ngayTao: "2026-12-25",
+    hanHoanThanh: "2027-01-01",
+    phanCong: [
+      makeStage({
+        id: "cat",
+        tenCongDoan: "Cắt",
+        trangThaiCD: "hoan_thanh",
+        ngayHoanThanh: "2026-12-31",
+      }),
+    ],
+  });
+  assert.equal(resolveLenhCatMonthKey(cutInDecDueInJan), "2026-12");
+
+  // Chưa cắt thực tế -> fallback sang hạn hoàn thành
+  const uncutJanOrder = makeOrder({
+    ngayTao: "2026-12-30",
+    hanHoanThanh: "2027-01-13",
+    phanCong: [makeStage({ id: "cat", tenCongDoan: "Cắt", trangThaiCD: "cho_giao" })],
+  });
+  assert.equal(resolveLenhCatMonthKey(uncutJanOrder), "2027-01");
+});
+
+test("matchesLenhCatLoaiSPFilter va getLenhCatPieceMultiplier tach rieng Bo Tron/Bo Tru (x2) voi Ao Tru/Ao Tron/Quan (x1)", () => {
+  const boTron = makeOrder({ loaiSP: "BoCoTron", tenSP: "BỘ TRÒN CHẠY DÂY" });
+  const boTru = makeOrder({ loaiSP: "BoTru", tenSP: "BỘ TRỤ PHỐI VAI" });
+  const aoTru = makeOrder({ loaiSP: "AoTru", tenSP: "ÁO TRỤ" });
+  const aoPolo = makeOrder({ loaiSP: "AoPolo", tenSP: "ÁO POLO" });
+  const aoTron = makeOrder({ loaiSP: "AoCoTron", tenSP: "ÁO CỔ TRÒN" });
+  const quan = makeOrder({ loaiSP: "Quan", tenSP: "QUẦN ĐÙI" });
+
+  assert.equal(resolveCanonicalLoaiSP(boTron), "BoCoTron");
+  assert.equal(resolveCanonicalLoaiSP(aoPolo), "AoTru");
+  assert.equal(getLenhCatPieceMultiplier(boTron), 2);
+  assert.equal(getLenhCatPieceMultiplier(boTru), 2);
+  assert.equal(getLenhCatPieceMultiplier(aoTru), 1);
+  assert.equal(getLenhCatPieceMultiplier(aoTron), 1);
+  assert.equal(getLenhCatPieceMultiplier(quan), 1);
+
+  assert.equal(matchesLenhCatLoaiSPFilter(boTron, "BoCoTron"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(boTru, "BoCoTron"), false);
+  assert.equal(matchesLenhCatLoaiSPFilter(aoTron, "BoCoTron"), false);
+  assert.equal(matchesLenhCatLoaiSPFilter(boTron, "AoCoTron"), false);
+
+  assert.equal(matchesLenhCatLoaiSPFilter(boTron, "GROUP_BO"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(boTru, "GROUP_BO"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(aoTru, "GROUP_BO"), false);
+
+  assert.equal(matchesLenhCatLoaiSPFilter(aoTru, "GROUP_AO_LE"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(aoPolo, "GROUP_AO_LE"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(aoTron, "GROUP_AO_LE"), true);
+  assert.equal(matchesLenhCatLoaiSPFilter(boTron, "GROUP_AO_LE"), false);
+});
+
+test("summarizeFilteredLenhCatProduction tinh chinh xac SL cat quy doi x2 cho Bo Tron/Bo Tru va tach rieng Ao Tru/Ao Tron", () => {
+  const boCoTronOrder = makeOrder({
+    id: "LC-2026-0391",
+    thuongHieu: "ManPJ",
+    loaiSP: "BoCoTron",
+    tongSL: 750,
+    dsMau: [
+      makeMau({
+        ten: "Đen",
+        slDuKien: 750,
+        slThucTe: 750,
+        tyLeSizeChiTiet: { cat: [{ size: "L", sl: 750 }] },
+      }),
+    ],
+  });
+  const boTruOrder = makeOrder({
+    id: "LC-2026-0377",
+    thuongHieu: "ManPJ",
+    loaiSP: "BoTru",
+    tongSL: 400,
+    dsMau: [
+      makeMau({
+        ten: "Trắng",
+        slDuKien: 400,
+        slThucTe: 400,
+        tyLeSizeChiTiet: { cat: [{ size: "L", sl: 400 }] },
+      }),
+    ],
+  });
+  const aoTruOrder = makeOrder({
+    id: "LC-2026-0403",
+    thuongHieu: "ManPJ",
+    loaiSP: "AoTru",
+    tongSL: 800,
+    dsMau: [
+      makeMau({
+        ten: "Navy",
+        slDuKien: 800,
+        slThucTe: 800,
+        tyLeSizeChiTiet: { cat: [{ size: "L", sl: 800 }] },
+      }),
+    ],
+  });
+  const aoTronOrder = makeOrder({
+    id: "LC-2026-0418",
+    thuongHieu: "Polomimin",
+    loaiSP: "AoCoTron",
+    tongSL: 320,
+    dsMau: [
+      makeMau({
+        ten: "Xám",
+        slDuKien: 320,
+        slThucTe: 320,
+        tyLeSizeChiTiet: { cat: [{ size: "L", sl: 320 }] },
+      }),
+    ],
+  });
+
+  const summary = summarizeFilteredLenhCatProduction([
+    boCoTronOrder,
+    boTruOrder,
+    aoTruOrder,
+    aoTronOrder,
+  ]);
+
+  assert.equal(summary.orderCount, 4);
+  assert.equal(summary.hasBoOrders, true);
+  // Gốc: 750 + 400 + 800 + 320 = 2270
+  assert.equal(summary.tongKeHoachGoc, 2270);
+  assert.equal(summary.tongCatGoc, 2270);
+  // Quy đổi SP (Bộ Tròn & Bộ Trụ ×2 = 1500 + 800 = 2300; Áo Trụ 800 + Áo Tròn 320 = 1120 -> 3420 SP)
+  assert.equal(summary.tongCatBoGoc, 1150);
+  assert.equal(summary.tongCatBoSP, 2300);
+  assert.equal(summary.tongCatLeSP, 1120);
+  assert.equal(summary.tongCatSP, 3420);
+  assert.equal(summary.tongKeHoachSP, 3420);
+  assert.equal(summary.tyLeCat, 100);
+
+  assert.equal(summary.byLoai.BoCoTron.catGoc, 750);
+  assert.equal(summary.byLoai.BoCoTron.catSP, 1500);
+  assert.equal(summary.byLoai.BoTru.catGoc, 400);
+  assert.equal(summary.byLoai.BoTru.catSP, 800);
+  assert.equal(summary.byLoai.AoTru.catSP, 800);
+  assert.equal(summary.byLoai.AoCoTron.catSP, 320);
 });

@@ -1,8 +1,10 @@
 import type {
   CongDoanItem,
   LenhCat,
+  ThuongHieuLenhCat,
   TrangThaiLenhCat,
 } from "./data/lenh-cat-store";
+import { computeToCatMetrics } from "./to-cat-logic";
 import {
   sanSangChoCongDoan,
   soLuongDatCuaCongDoan,
@@ -691,5 +693,282 @@ export function resolveLoaiSPInfo(
   return {
     label: rawLabel || "---",
     style: "bg-slate-50 text-slate-700 border-slate-200",
+  };
+}
+
+export type LenhCatBrandFilter = "ALL" | ThuongHieuLenhCat;
+
+export type CanonicalLoaiSPKey =
+  | "BoCoTron"
+  | "BoTru"
+  | "AoTru"
+  | "AoCoTron"
+  | "Quan"
+  | "PhuKien";
+
+export type LenhCatLoaiSPFilter =
+  | "ALL"
+  | CanonicalLoaiSPKey
+  | "GROUP_BO"
+  | "GROUP_AO_LE"
+  | string;
+
+export interface LenhCatLoaiSPBucket {
+  key: CanonicalLoaiSPKey;
+  label: string;
+  multiplier: 1 | 2;
+  orders: number;
+  keHoachGoc: number;
+  keHoachSP: number;
+  catGoc: number;
+  catSP: number;
+  loi: number;
+}
+
+export interface LenhCatFilteredProductionSummary {
+  orderCount: number;
+  cutOrderCount: number;
+  hasBoOrders: boolean;
+  tongKeHoachGoc: number;
+  tongKeHoachSP: number;
+  tongCatGoc: number;
+  tongCatSP: number;
+  tongCatBoGoc: number;
+  tongCatBoSP: number;
+  tongCatLeSP: number;
+  tongLoi: number;
+  tongKgVai: number;
+  tyLeCat: number;
+  byLoai: Record<CanonicalLoaiSPKey, LenhCatLoaiSPBucket>;
+}
+
+/**
+ * Chuẩn hóa thương hiệu của lệnh cắt về `"ManPJ"` hoặc `"Polomimin"`.
+ * Lệnh cũ chưa gắn `thuongHieu` thuộc hàng nhà Polomimin.
+ */
+export function resolveLenhCatBrand(
+  lc: Pick<Partial<LenhCat>, "thuongHieu">
+): ThuongHieuLenhCat {
+  const norm = String(lc?.thuongHieu || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  if (norm === "manpj" || norm === "mpj") return "ManPJ";
+  return "Polomimin";
+}
+
+/**
+ * Trích xuất khóa tháng `YYYY-MM` từ chuỗi ngày ISO (`YYYY-MM-DD...`) hoặc `DD/MM/YYYY`.
+ */
+export function extractYearMonthKey(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const isoMatch = /^(\d{4})-(\d{1,2})(?:-\d{1,2})?/.exec(trimmed);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    if (year >= 2000 && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, "0")}`;
+    }
+  }
+  const vnMatch = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (vnMatch) {
+    const month = Number(vnMatch[2]);
+    const year = Number(vnMatch[3]);
+    if (year >= 2000 && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Xác định tháng sản xuất/cắt (`YYYY-MM`) của một lệnh cắt:
+ * - Ưu tiên ngày hoàn thành thực tế của khâu Cắt (`cat.ngayHoanThanh`) để phản ánh đúng "SL SP cắt được trong tháng đó".
+ * - Nếu chưa có ngày cắt thực tế, fallback theo `hanHoanThanh` -> `ngayBatDau` -> `ngayTao`.
+ */
+export function resolveLenhCatMonthKey(
+  lc: Pick<Partial<LenhCat>, "phanCong" | "hanHoanThanh" | "ngayBatDau" | "ngayTao">
+): string | null {
+  const stages = Array.isArray(lc?.phanCong) ? lc.phanCong : [];
+  const cutStage = stages.find((pc) => isCuttingStage(pc));
+  const candidates = [
+    cutStage?.ngayHoanThanh,
+    lc?.hanHoanThanh,
+    lc?.ngayBatDau,
+    lc?.ngayTao,
+  ];
+  for (const c of candidates) {
+    const key = extractYearMonthKey(c);
+    if (key) return key;
+  }
+  return null;
+}
+
+export function formatMonthKeyLabel(monthKey: string): string {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!match) return monthKey;
+  return `Tháng ${match[2]}/${match[1]}`;
+}
+
+/**
+ * Phân tách rõ ràng 6 nhóm sản phẩm chuẩn:
+ * - `BoCoTron`: Bộ Cổ Tròn (gồm Áo + Quần) -> x2 SP
+ * - `BoTru`: Bộ Trụ (gồm Áo + Quần) -> x2 SP
+ * - `AoTru`: Áo Trụ / Áo Polo lẻ -> x1 SP
+ * - `AoCoTron`: Áo Cổ Tròn lẻ -> x1 SP
+ * - `Quan`: Quần lẻ -> x1 SP
+ * - `PhuKien`: Phụ kiện -> x1 SP
+ */
+export function resolveCanonicalLoaiSP(
+  lc: Pick<Partial<LenhCat>, "loaiSP" | "tenSP">
+): CanonicalLoaiSPKey {
+  const raw = String(lc?.loaiSP || "").trim();
+  if (raw === "PhuKien") return "PhuKien";
+  const label = resolveLoaiSPInfo(lc).label;
+  switch (label) {
+    case "Bộ Cổ Tròn":
+      return "BoCoTron";
+    case "Bộ Trụ":
+      return "BoTru";
+    case "Áo Cổ Tròn":
+      return "AoCoTron";
+    case "Quần":
+      return "Quan";
+    case "Phụ Kiện":
+      return "PhuKien";
+    case "Áo Trụ":
+    default:
+      return "AoTru";
+  }
+}
+
+/**
+ * Quy đổi số lượng sản phẩm trên mỗi đơn vị lệnh cắt:
+ * - Bộ Tròn (`BoCoTron`) & Bộ Trụ (`BoTru`) = `2` (tính cả Áo và Quần).
+ * - Áo Trụ, Áo Cổ Tròn, Quần, Phụ Kiện = `1`.
+ */
+export function getLenhCatPieceMultiplier(
+  lc: Pick<Partial<LenhCat>, "loaiSP" | "tenSP">
+): 1 | 2 {
+  const key = resolveCanonicalLoaiSP(lc);
+  return key === "BoCoTron" || key === "BoTru" ? 2 : 1;
+}
+
+export function matchesLenhCatLoaiSPFilter(
+  lc: Pick<Partial<LenhCat>, "loaiSP" | "tenSP">,
+  filter: LenhCatLoaiSPFilter
+): boolean {
+  if (!filter || filter === "ALL") return true;
+  const key = resolveCanonicalLoaiSP(lc);
+  if (filter === "GROUP_BO") {
+    return key === "BoCoTron" || key === "BoTru";
+  }
+  if (filter === "GROUP_AO_LE") {
+    return key === "AoTru" || key === "AoCoTron";
+  }
+  if (filter === "AoPolo") return key === "AoTru";
+  return key === filter;
+}
+
+function makeEmptyLoaiBucket(
+  key: CanonicalLoaiSPKey,
+  label: string,
+  multiplier: 1 | 2
+): LenhCatLoaiSPBucket {
+  return {
+    key,
+    label,
+    multiplier,
+    orders: 0,
+    keHoachGoc: 0,
+    keHoachSP: 0,
+    catGoc: 0,
+    catSP: 0,
+    loi: 0,
+  };
+}
+
+/**
+ * Tổng hợp sản lượng cắt của danh sách lệnh cắt (đã lọc theo Thương hiệu / Tháng / Loại SP):
+ * - Bộ Cổ Tròn & Bộ Trụ tự động nhân ×2 (gồm Áo + Quần).
+ * - Áo Trụ, Áo Cổ Tròn, Quần, Phụ Kiện giữ nguyên ×1 và tách riêng từng nhóm.
+ */
+export function summarizeFilteredLenhCatProduction(
+  list: LenhCat[]
+): LenhCatFilteredProductionSummary {
+  const byLoai: Record<CanonicalLoaiSPKey, LenhCatLoaiSPBucket> = {
+    BoCoTron: makeEmptyLoaiBucket("BoCoTron", "Bộ Cổ Tròn", 2),
+    BoTru: makeEmptyLoaiBucket("BoTru", "Bộ Trụ", 2),
+    AoTru: makeEmptyLoaiBucket("AoTru", "Áo Trụ", 1),
+    AoCoTron: makeEmptyLoaiBucket("AoCoTron", "Áo Cổ Tròn", 1),
+    Quan: makeEmptyLoaiBucket("Quan", "Quần", 1),
+    PhuKien: makeEmptyLoaiBucket("PhuKien", "Phụ Kiện", 1),
+  };
+
+  let cutOrderCount = 0;
+  let tongKeHoachGoc = 0;
+  let tongKeHoachSP = 0;
+  let tongCatGoc = 0;
+  let tongCatSP = 0;
+  let tongCatBoGoc = 0;
+  let tongCatBoSP = 0;
+  let tongCatLeSP = 0;
+  let tongLoi = 0;
+  let tongKgVai = 0;
+
+  for (const lc of list) {
+    const key = resolveCanonicalLoaiSP(lc);
+    const bucket = byLoai[key];
+    const multiplier = bucket.multiplier;
+    const keHoachGoc = Number(lc.tongSL) || 0;
+    const metrics = computeToCatMetrics(lc);
+    const catGoc = Number(metrics.slCatThucTe) || 0;
+    const loi = Number(metrics.slLoi) || 0;
+
+    if (catGoc > 0) cutOrderCount += 1;
+
+    const keHoachSP = keHoachGoc * multiplier;
+    const catSP = catGoc * multiplier;
+
+    bucket.orders += 1;
+    bucket.keHoachGoc += keHoachGoc;
+    bucket.keHoachSP += keHoachSP;
+    bucket.catGoc += catGoc;
+    bucket.catSP += catSP;
+    bucket.loi += loi;
+
+    tongKeHoachGoc += keHoachGoc;
+    tongKeHoachSP += keHoachSP;
+    tongCatGoc += catGoc;
+    tongCatSP += catSP;
+    if (multiplier === 2) {
+      tongCatBoGoc += catGoc;
+      tongCatBoSP += catSP;
+    } else {
+      tongCatLeSP += catSP;
+    }
+    tongLoi += loi;
+    tongKgVai += computeLenhCatFabricKg(lc);
+  }
+
+  const hasBoOrders = byLoai.BoCoTron.orders > 0 || byLoai.BoTru.orders > 0;
+  const tyLeCat = tongKeHoachSP > 0 ? Math.round((tongCatSP / tongKeHoachSP) * 100) : 0;
+
+  return {
+    orderCount: list.length,
+    cutOrderCount,
+    hasBoOrders,
+    tongKeHoachGoc,
+    tongKeHoachSP,
+    tongCatGoc,
+    tongCatSP,
+    tongCatBoGoc,
+    tongCatBoSP,
+    tongCatLeSP,
+    tongLoi,
+    tongKgVai: roundTo3Decimals(tongKgVai),
+    tyLeCat,
+    byLoai,
   };
 }
