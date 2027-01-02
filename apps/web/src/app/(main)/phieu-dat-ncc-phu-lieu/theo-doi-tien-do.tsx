@@ -14,6 +14,7 @@ import {
   Copy,
   PackageCheck,
   Phone,
+  Printer,
   RotateCcw,
   Search,
   Truck,
@@ -45,8 +46,10 @@ import {
   normalizeTextVi,
   readLiveAccessoryVisualLookup,
   resolveOrderItemAccessoryVisual,
+  triggerPrintPhieuDatOrder,
 } from "./phieu-dat-ncc-utils";
 import { MaterialThumbnail } from "./material-thumbnail";
+import { ColorSwatchBadge } from "./ColorSwatchBadge";
 
 const STATUS_FLOW: TrangThaiPhieuDatNcc[] = [
   "Nháp",
@@ -569,6 +572,24 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                         <span>{importingId === order.id ? "Đang nhập..." : "Đã về → Nhập kho"}</span>
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = triggerPrintPhieuDatOrder({
+                          order,
+                          target: "ncc",
+                          supplier: entry.ncc,
+                          customer: entry.kh,
+                          lenhCatList: dsLenhCat,
+                          visualLookup,
+                        });
+                        if (!ok) toast.error("Không khởi tạo được vùng in");
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold transition cursor-pointer"
+                      title="In phiếu lệnh đặt NCC"
+                    >
+                      <Printer className="h-3.5 w-3.5" /> In phiếu
+                    </button>
                     {next && (
                       <button
                         type="button"
@@ -604,7 +625,7 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                                 size="sm"
                               />
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1 flex-wrap">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span
                                     className={`font-mono font-bold text-[10.5px] px-1.5 py-0.2 rounded shrink-0 ${
                                       isBo
@@ -614,11 +635,12 @@ export function TheoDoiTienDo({ user }: { user: AppUser | null }) {
                                   >
                                     {it.maVatTu || "VT"}
                                   </span>
-                                  {vis.mauSac && (
-                                    <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 truncate">
-                                      · {vis.mauSac}
-                                    </span>
-                                  )}
+                                  <ColorSwatchBadge
+                                    maVatTu={it.maVatTu}
+                                    tenVatTu={it.tenVatTu}
+                                    mauSac={vis.mauSac || it.mauSac}
+                                    quyCach={it.quyCach}
+                                  />
                                 </div>
                                 <div className="font-semibold text-slate-800 dark:text-slate-200 truncate" title={it.tenVatTu}>
                                   {it.tenVatTu}

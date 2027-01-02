@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Search,
   Eye,
@@ -34,6 +34,7 @@ import {
   Send,
   Scissors,
   ChevronDown,
+  Wrench,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppUser } from "@/components/session-provider";
@@ -51,15 +52,18 @@ import { MaterialThumbnail } from "./material-thumbnail";
 import { ConfirmDialog } from "@/components/ui";
 import { consolidatePhieuDatNccOrders } from "@/lib/phieu-dat-bo-helpers";
 import { GopDonZaloModal } from "./gop-don-zalo-modal";
+import { ColorSwatchBadge } from "./ColorSwatchBadge";
+import { SupplierWpaOrderCard } from "./SupplierWpaOrderCard";
+import { SupplierDefectModal } from "./SupplierDefectModal";
 import {
   PHIEU_DAT_STATUS_COLORS,
-  buildPhieuDatPrintHtml,
   formatOrderMaterialShortLabel,
   formatSupplierOptionLabel,
   getDeliveryDeadlineInfo,
   getNormalizedOrderItems,
   getOrderBoSummary,
   getOrderBuyAmount,
+  getOrderDefectSummary,
   getOrderLenhCatDetail,
   getOrderProfitAmount,
   getTodayIsoDate,
@@ -67,11 +71,14 @@ import {
   normalizeTextVi,
   readLiveAccessoryVisualLookup,
   resolveOrderItemAccessoryVisual,
+  triggerPrintPhieuDatOrder,
+  type SupplierDashboardPeriod,
 } from "./phieu-dat-ncc-utils";
 
-const ORDER_FILTER_STATUSES: Array<"all" | "overdue" | TrangThaiPhieuDatNcc> = [
+const ORDER_FILTER_STATUSES: Array<"all" | "overdue" | "defect" | TrangThaiPhieuDatNcc> = [
   "all",
   "overdue",
+  "defect",
   "Nháp",
   "Đã gửi NCC",
   "NCC xác nhận",
@@ -93,6 +100,10 @@ type ListViewMode = "list" | "card";
 export function DanhSachDonHang({
   user,
   highlightedMaPhieu,
+  externalStatusFilter,
+  externalPeriodFilter = "all",
+  externalSelectedOrderId,
+  onClearExternalSelectedOrder,
   onEdit,
   onCreateNew,
   onShareZalo,
@@ -100,25 +111,42 @@ export function DanhSachDonHang({
 }: {
   user: AppUser | null;
   highlightedMaPhieu?: string;
+  externalStatusFilter?: { status: string; seq: number } | null;
+  externalPeriodFilter?: SupplierDashboardPeriod;
+  externalSelectedOrderId?: string | null;
+  onClearExternalSelectedOrder?: () => void;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onCreateNew?: () => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
   onShareConsolidatedZalo?: (mergedOrder: PhieuDatNccPhuLieu, sourceOrderIds: string[]) => void;
 }) {
-  const { orders, loading, deleteOrder, updateStatus } = usePhieuDatNcc();
+  const { orders, loading, deleteOrder, updateStatus, upsertDefect } = usePhieuDatNcc();
   const isAccessorySupplier = isAccessorySupplierRole(user?.role);
   const { workspaces } = useWorkspace();
   const { list: nccList } = useNhaCungCap();
   const { list: khachHangList } = useKhachHang();
   const { dsLenhCat } = useLenhCat();
 
-  const [viewMode, setViewMode] = useState<ListViewMode>("list");
+  const [viewMode, setViewMode] = useState<ListViewMode>(() =>
+    isAccessorySupplier ? "card" : "list"
+  );
+  useEffect(() => {
+    if (isAccessorySupplier) setViewMode("card");
+  }, [isAccessorySupplier]);
+
   const [query, setQuery] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  useEffect(() => {
+    if (externalStatusFilter?.status) {
+      setFilterStatus(externalStatusFilter.status);
+    }
+  }, [externalStatusFilter]);
+
   const [filterPurpose, setFilterPurpose] = useState<string>("all");
   const [filterNcc, setFilterNcc] = useState<string>("all");
   const [sortBy, setSortBy] = useState<OrderSortOption>("newest");
   const [selectedOrder, setSelectedOrder] = useState<PhieuDatNccPhuLieu | null>(null);
+  const [defectModalOrder, setDefectModalOrder] = useState<PhieuDatNccPhuLieu | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [showGopModal, setShowGopModal] = useState(false);
@@ -136,12 +164,30 @@ export function DanhSachDonHang({
     [orders, user, workspaces]
   );
 
+  useEffect(() => {
+    if (!externalSelectedOrderId) return;
+    const found = scopedOrderList.find((o) => o.id === externalSelectedOrderId);
+    if (found) setSelectedOrder(found);
+  }, [externalSelectedOrderId, scopedOrderList]);
+
+  const liveSelectedOrder = useMemo(
+    () => (selectedOrder ? scopedOrderList.find((o) => o.id === selectedOrder.id) || selectedOrder : null),
+    [selectedOrder, scopedOrderList]
+  );
+  const liveDefectOrder = useMemo(
+    () => (defectModalOrder ? scopedOrderList.find((o) => o.id === defectModalOrder.id) || defectModalOrder : null),
+    [defectModalOrder, scopedOrderList]
+  );
+
   const statusCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: scopedOrderList.length, overdue: 0 };
+    const counts: Record<string, number> = { all: scopedOrderList.length, overdue: 0, defect: 0 };
     for (const order of scopedOrderList) {
       counts[order.trangThai] = (counts[order.trangThai] || 0) + 1;
       if (getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) {
         counts.overdue += 1;
+      }
+      if (getOrderDefectSummary(order).totalDefects > 0) {
+        counts.defect += 1;
       }
     }
     return counts;
@@ -159,10 +205,19 @@ export function DanhSachDonHang({
 
   const visibleOrders = useMemo(() => {
     const normKeyword = normalizeTextVi(query);
+    const monthPrefix = todayStr.slice(0, 7);
     return scopedOrderList
       .filter((order) => {
+        if (externalPeriodFilter === "today" && !String(order.ngayDat || "").startsWith(todayStr)) {
+          return false;
+        }
+        if (externalPeriodFilter === "month" && !String(order.ngayDat || "").startsWith(monthPrefix)) {
+          return false;
+        }
         if (filterStatus === "overdue") {
           if (!getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr).isOverdue) return false;
+        } else if (filterStatus === "defect") {
+          if (getOrderDefectSummary(order).totalDefects === 0) return false;
         } else if (filterStatus !== "all" && order.trangThai !== filterStatus) {
           return false;
         }
@@ -217,7 +272,7 @@ export function DanhSachDonHang({
         }
         return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       });
-  }, [scopedOrderList, query, filterStatus, filterPurpose, filterNcc, sortBy, nccList, khachHangList, todayStr]);
+  }, [scopedOrderList, externalPeriodFilter, query, filterStatus, filterPurpose, filterNcc, sortBy, nccList, khachHangList, todayStr]);
 
   const totalVisibleAmount = useMemo(
     () => visibleOrders.reduce((sum, order) => sum + getOrderBuyAmount(order), 0),
@@ -322,10 +377,17 @@ export function DanhSachDonHang({
         {/* Hàng 1: Segmented Tabs Trạng thái + Chuyển chế độ xem */}
         <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2.5">
           <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-xl w-full xl:w-auto overflow-x-auto no-scrollbar">
-            {ORDER_FILTER_STATUSES.map((st) => {
+            {ORDER_FILTER_STATUSES.filter((st) => !(isAccessorySupplier && st === "Nháp")).map((st) => {
               const count = statusCounts[st] || 0;
               const active = filterStatus === st;
-              const label = st === "all" ? "Tất cả" : st === "overdue" ? "Quá hạn giao" : st;
+              const label =
+                st === "all"
+                  ? "Tất cả"
+                  : st === "overdue"
+                  ? "Quá hạn giao"
+                  : st === "defect"
+                  ? "Có lỗi / Xử lý"
+                  : st;
               return (
                 <button
                   key={st}
@@ -333,7 +395,7 @@ export function DanhSachDonHang({
                   onClick={() => setFilterStatus(st)}
                   className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all shrink-0 inline-flex items-center ${
                     active
-                      ? st === "overdue"
+                      ? st === "overdue" || st === "defect"
                         ? "bg-rose-600 text-white shadow-xs"
                         : "bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-[0_2px_8px_rgba(0,0,0,0.08)]"
                       : "text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
@@ -343,10 +405,10 @@ export function DanhSachDonHang({
                   <span
                     className={`ml-1.5 px-1.5 py-0.5 rounded-md text-[10px] tabular-nums ${
                       active
-                        ? st === "overdue"
+                        ? st === "overdue" || st === "defect"
                           ? "bg-white/25 text-white"
                           : "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
-                        : st === "overdue" && count > 0
+                        : (st === "overdue" || st === "defect") && count > 0
                         ? "bg-rose-100 text-rose-700"
                         : "bg-slate-200/80 dark:bg-slate-700 text-slate-600 dark:text-slate-300"
                     }`}
@@ -582,6 +644,38 @@ export function DanhSachDonHang({
       ) : viewMode === "card" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {visibleOrders.map((order) => {
+            if (isAccessorySupplier) {
+              const supplierObj = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
+              const nextStep = nextStatus(order, user);
+              return (
+                <SupplierWpaOrderCard
+                  key={order.id}
+                  order={order}
+                  todayStr={todayStr}
+                  isHighlighted={Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu)}
+                  nextStep={nextStep}
+                  dsLenhCat={dsLenhCat}
+                  visualLookup={visualLookup}
+                  onAdvanceStep={(targetOrder, step) => {
+                    void updateStatus(targetOrder.id, step, user?.name || user?.email || "NCC")
+                      .then(() => toast.success(`${targetOrder.maPhieu}: đã chuyển sang ${step}`))
+                      .catch((err) => toast.error(err instanceof Error ? err.message : "Lỗi cập nhật"));
+                  }}
+                  onPrintOrder={(targetOrder) => {
+                    const ok = triggerPrintPhieuDatOrder({
+                      order: targetOrder,
+                      target: "ncc",
+                      supplier: supplierObj,
+                      lenhCatList: dsLenhCat,
+                      visualLookup,
+                    });
+                    if (!ok) toast.error("Không khởi tạo được vùng in");
+                  }}
+                  onOpenDefectModal={(targetOrder) => setDefectModalOrder(targetOrder)}
+                  onOpenDetails={(targetOrder) => setSelectedOrder(targetOrder)}
+                />
+              );
+            }
             const ncc = nccList.find((n) => n.ma_ncc === order.maNcc || n.id === order.maNcc);
             const kh = khachHangList.find((k) => k.maKH === order.maKhachHang || k.id === order.maKhachHang);
             const isInternal = isInternalMiminOrder(order);
@@ -1089,9 +1183,18 @@ export function DanhSachDonHang({
                                           {(isRowExpanded ? lcDetail.allItems : collapsedItems).map((it, idx) => (
                                             <span
                                               key={`${order.id}-row-it-${idx}`}
-                                              className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                                              className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-[11px] font-medium text-slate-800 dark:text-slate-200"
                                             >
-                                              {formatOrderMaterialShortLabel(it)}
+                                              <ColorSwatchBadge
+                                                maVatTu={it.maVatTu}
+                                                tenVatTu={it.tenVatTu}
+                                                mauSac={it.mauSac}
+                                                quyCach={it.quyCach}
+                                                className="border-0 bg-transparent px-0 py-0"
+                                              />
+                                              <span className="font-mono font-bold text-emerald-700">
+                                                · {(Number(it.soLuong) || 0).toLocaleString("vi-VN")} {it.donVi}
+                                              </span>
                                             </span>
                                           ))}
                                           {!isRowExpanded && remainingItems > 0 && (
@@ -1180,6 +1283,45 @@ export function DanhSachDonHang({
 
                           <button
                             type="button"
+                            onClick={() => {
+                              const ok = triggerPrintPhieuDatOrder({
+                                order,
+                                target: "ncc",
+                                supplier: ncc,
+                                lenhCatList: dsLenhCat,
+                                visualLookup,
+                              });
+                              if (!ok) toast.error("Không khởi tạo được vùng in");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
+                            title="In phiếu lệnh đặt NCC"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            <span>In phiếu</span>
+                          </button>
+
+                          {isAccessorySupplier && (
+                            <button
+                              type="button"
+                              onClick={() => setDefectModalOrder(order)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                                getOrderDefectSummary(order).hasOpenDefect
+                                  ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                                  : "bg-white hover:bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                              title="Báo lỗi hoặc cập nhật xử lý lỗi"
+                            >
+                              <Wrench className="h-3.5 w-3.5" />
+                              <span>
+                                {getOrderDefectSummary(order).openDefects > 0
+                                  ? `Lỗi (${getOrderDefectSummary(order).openDefects})`
+                                  : "Xử lý lỗi"}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
                             onClick={() => setSelectedOrder(order)}
                             className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800 px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap shrink-0"
                             title="Xem chi tiết đầy đủ đơn hàng và nhà cung cấp"
@@ -1221,15 +1363,31 @@ export function DanhSachDonHang({
       )}
 
       {/* Modal Xem Chi Tiết Đơn Hàng & Thông Tin Nhà Cung Cấp */}
-      {selectedOrder && (
+      {liveSelectedOrder && (
         <OrderDetailsModal
-          order={selectedOrder}
-          onClose={() => setSelectedOrder(null)}
-          onEdit={onEdit}
-          onDelete={requestDelete}
-          onShareZalo={onShareZalo}
+          order={liveSelectedOrder}
+          onClose={() => {
+            setSelectedOrder(null);
+            onClearExternalSelectedOrder?.();
+          }}
+          onEdit={isAccessorySupplier ? undefined : onEdit}
+          onDelete={isAccessorySupplier ? undefined : requestDelete}
+          onShareZalo={isAccessorySupplier ? undefined : onShareZalo}
+          onOpenDefectModal={(targetOrder) => {
+            setSelectedOrder(null);
+            setDefectModalOrder(targetOrder);
+          }}
         />
       )}
+
+      {/* Modal Báo & Xử Lý Lỗi Đơn Hàng */}
+      <SupplierDefectModal
+        open={Boolean(liveDefectOrder)}
+        order={liveDefectOrder}
+        actorName={user?.name || user?.email || "NCC"}
+        onClose={() => setDefectModalOrder(null)}
+        onSaveDefect={upsertDefect}
+      />
 
       {/* Hộp thoại xác nhận xóa đơn hàng */}
       <ConfirmDialog
@@ -1276,12 +1434,14 @@ function OrderDetailsModal({
   onEdit,
   onDelete,
   onShareZalo,
+  onOpenDefectModal,
 }: {
   order: PhieuDatNccPhuLieu;
   onClose: () => void;
   onEdit?: (order: PhieuDatNccPhuLieu) => void;
   onDelete?: (id: string, maPhieu: string) => void;
   onShareZalo?: (order: PhieuDatNccPhuLieu) => void;
+  onOpenDefectModal?: (order: PhieuDatNccPhuLieu) => void;
 }) {
   const isInternal = isInternalMiminOrder(order);
   const { list: nccList } = useNhaCungCap();
@@ -1327,48 +1487,19 @@ function OrderDetailsModal({
   const statusClass =
     PHIEU_DAT_STATUS_COLORS[order.trangThai] || "bg-slate-100 text-slate-700 border-slate-200";
 
-  // Hàm in phiếu (dùng helper thống nhất có đầy đủ Mã Lệnh Cắt & Bo đã đặt)
+  // Hàm in phiếu (dùng helper thống nhất có đầy đủ Mã Lệnh Cắt, Màu sắc & Xử lý lỗi)
   const handlePrint = (target: "ncc" | "customer") => {
-    const isSupplier = target === "ncc";
-    const subtotal = items.reduce(
-      (sum, item) => sum + item.soLuong * (isSupplier ? item.donGiaMua : item.donGiaBan),
-      0
-    );
-    const vat = isSupplier ? 0 : vatDauRa;
-    const firstPrintVis = items[0] ? resolveOrderItemAccessoryVisual(items[0], visualLookup) : null;
-    const imageUrl = order.hinhAnh?.[0]?.dataUrl || firstPrintVis?.hinhAnh || items[0]?.hinhAnh || "";
-
-    const frame = document.createElement("iframe");
-    frame.setAttribute("aria-hidden", "true");
-    frame.style.position = "fixed";
-    frame.style.right = "0";
-    frame.style.bottom = "0";
-    frame.style.width = "0";
-    frame.style.height = "0";
-    frame.style.border = "0";
-    document.body.appendChild(frame);
-    const popup = frame.contentWindow;
-    if (!popup) {
-      frame.remove();
-      toast.error("Không khởi tạo được vùng in");
-      return;
-    }
-
-    popup.document.write(
-      buildPhieuDatPrintHtml({
-        order,
-        target,
-        supplier,
-        customer,
-        subtotal,
-        vatAmount: vat,
-        imageUrl,
-        lenhCatList: dsLenhCat,
-      })
-    );
-    popup.document.close();
-    setTimeout(() => frame.remove(), 60_000);
+    const ok = triggerPrintPhieuDatOrder({
+      order,
+      target,
+      supplier,
+      customer,
+      lenhCatList: dsLenhCat,
+      visualLookup,
+    });
+    if (!ok) toast.error("Không khởi tạo được vùng in");
   };
+  const defectSummary = getOrderDefectSummary(order);
 
   return (
     <div
@@ -1688,8 +1819,14 @@ function OrderDetailsModal({
                         </div>
                       </td>
                       <td className="p-3 text-slate-600 dark:text-slate-400">
-                        <div>{itemVis.mauSac || "—"}</div>
-                        <div className="text-[11px] opacity-75 line-clamp-1">
+                        <ColorSwatchBadge
+                          maVatTu={item.maVatTu}
+                          tenVatTu={item.tenVatTu}
+                          mauSac={itemVis.mauSac || item.mauSac}
+                          quyCach={item.quyCach}
+                          size="md"
+                        />
+                        <div className="text-[11px] opacity-75 line-clamp-1 mt-1">
                           {item.quyCach || "Theo thỏa thuận"}
                         </div>
                       </td>
@@ -1715,6 +1852,59 @@ function OrderDetailsModal({
               </table>
             </div>
           </div>
+
+          {/* 2.5 GHI NHẬN & XỬ LÝ LỖI */}
+          {defectSummary.totalDefects > 0 && (
+            <div className="rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/20 p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <Wrench className="h-4 w-4 text-amber-600" />
+                  <span>
+                    Xử lý lỗi sản xuất ({defectSummary.openDefects} cần xử lý · {defectSummary.resolvedDefects} đã khắc phục)
+                  </span>
+                </div>
+                {onOpenDefectModal && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDefectModal(order)}
+                    className="text-xs font-bold text-amber-800 hover:underline cursor-pointer"
+                  >
+                    Mở xử lý lỗi →
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                {defectSummary.logs.map((d) => (
+                  <div
+                    key={d.id}
+                    className="text-xs rounded-xl bg-white dark:bg-slate-900 border border-amber-200/70 px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <b>{d.loaiLoi}</b>
+                      {d.soLuongLoi > 0 && <span className="ml-1.5 font-mono text-rose-600">({d.soLuongLoi} SP)</span>}
+                      {d.moTa && <span className="text-slate-600 ml-1.5">— {d.moTa}</span>}
+                      {d.cachXuLy && <div className="text-[11px] text-emerald-700 mt-0.5">↳ Xử lý: {d.cachXuLy}</div>}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border ${
+                        d.trangThai === "da_khac_phuc"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : d.trangThai === "dang_xu_ly"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : "bg-rose-50 text-rose-700 border-rose-200"
+                      }`}
+                    >
+                      {d.trangThai === "da_khac_phuc"
+                        ? "Đã khắc phục"
+                        : d.trangThai === "dang_xu_ly"
+                        ? "Đang xử lý"
+                        : "Chờ xử lý"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* 3. THỐNG KÊ TÀI CHÍNH & LỢI NHUẬN (MÀU XANH LÁ SÁNG THEO YÊU CẦU) */}
           <div className="grid gap-5 md:grid-cols-[1.2fr_1fr]">
@@ -1840,6 +2030,25 @@ function OrderDetailsModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenDefectModal && (
+              <button
+                type="button"
+                onClick={() => onOpenDefectModal(order)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  defectSummary.hasOpenDefect
+                    ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                    : "bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200"
+                }`}
+              >
+                <Wrench className="h-4 w-4" />
+                <span>
+                  {defectSummary.openDefects > 0
+                    ? `Xử lý lỗi (${defectSummary.openDefects})`
+                    : "Báo / Xử lý lỗi"}
+                </span>
+              </button>
+            )}
+
             {onShareZalo && order.trangThai !== "Đã hủy" && (
               <button
                 type="button"

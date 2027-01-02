@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AppUser } from "@/components/session-provider";
 import { isSupabaseEnabled, supabase } from "@/lib/supabase/client";
-import { canView } from "@/lib/permissions";
+import { canView, isAccessorySupplierRole } from "@/lib/permissions";
 import { getModuleForPath } from "@/lib/route-permissions";
 
 export interface LiveTickerItem {
@@ -129,7 +129,7 @@ export function useLiveStageFeed(user: AppUser | null) {
     }
     setLoading(true);
     try {
-      const [lcRes, dnRes] = await Promise.all([
+      const [lcRes, dnRes, nccPoRes] = await Promise.all([
         supabase
           .from("lenh_cat")
           .select("id,ma_sp,ten_sp,trang_thai,han_hoan_thanh,phu_trach_cat,phu_trach_sx,nguoi_tao,phan_cong,updated_at,created_at")
@@ -140,6 +140,13 @@ export function useLiveStageFeed(user: AppUser | null) {
           .select("id,ma_lo_soi,trang_thai,ten_ncc_det,ten_ncc_nhuom,xuong_det,xuong_nhuom,so_kg_det_thuc_te,so_cay_moc,mau_nhuom,ngay_xuat_moc,ngay_tao,nguoi_tao")
           .order("ngay_tao", { ascending: false })
           .limit(25),
+        isAccessorySupplierRole(user.role)
+          ? supabase
+              .from("phieu_dat_ncc_san_xuat")
+              .select("id,ma_phieu,ngay_dat,ngay_giao,ma_ncc,supplier_organization_id,trang_thai,noi_dung,updated_at,created_at")
+              .order("updated_at", { ascending: false })
+              .limit(25)
+          : Promise.resolve({ data: [] as Record<string, unknown>[] }),
       ]);
 
       const next: LiveTickerItem[] = [];
@@ -196,6 +203,31 @@ export function useLiveStageFeed(user: AppUser | null) {
         });
       }
 
+      if (isAccessorySupplierRole(user.role)) {
+        const myNccCode = String(user.maNV || user.id || "").trim().toUpperCase();
+        for (const row of (nccPoRes.data || []) as Record<string, unknown>[]) {
+          const st = String(row.trang_thai || "");
+          if (st !== "Đã gửi NCC") continue;
+          const rowNcc = String(row.ma_ncc || "").trim().toUpperCase();
+          if (myNccCode && rowNcc && rowNcc !== myNccCode) continue;
+          const maPhieu = String(row.ma_phieu || row.id || "");
+          const noiDung = (row.noi_dung && typeof row.noi_dung === "object" ? row.noi_dung : {}) as Record<string, unknown>;
+          const tenVt = String(noiDung.tenVatTu || "Đơn Bo / Phụ liệu mới");
+          const qty = Number(noiDung.soLuong) || 0;
+          next.push({
+            id: `ncc-po-${maPhieu}`,
+            category: "thong_bao",
+            stageLabel: "Đơn mới NCC",
+            stageColor: "bg-amber-400 text-slate-950 border-amber-500",
+            title: `${maPhieu} · ${tenVt}`,
+            subtitle: `SL: ${qty.toLocaleString("vi-VN")} · Hạn: ${String(row.ngay_giao || "---")}`,
+            link: `/phieu-dat-ncc-phu-lieu/?tab=list&highlight=${encodeURIComponent(maPhieu)}`,
+            timeIso: String(row.updated_at || row.created_at || new Date().toISOString()),
+            unread: true,
+          });
+        }
+      }
+
       setLiveItems(next);
     } catch {
       // ignore transient errors
@@ -219,6 +251,9 @@ export function useLiveStageFeed(user: AppUser | null) {
         void loadRealtimeFeed();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "lenh_det_nhuom" }, () => {
+        void loadRealtimeFeed();
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "phieu_dat_ncc_san_xuat" }, () => {
         void loadRealtimeFeed();
       })
       .subscribe();

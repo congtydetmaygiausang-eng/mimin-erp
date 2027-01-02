@@ -1,6 +1,8 @@
-import type { PhieuDatNccLineItem, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "../../../lib/data/phieu-dat-ncc";
+import type { PhieuDatNccLineItem, PhieuDatNccLoiLog, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "../../../lib/data/phieu-dat-ncc";
 import { KHO_VAT_TU, formatVND } from "../../../lib/data/real-data";
 import { extractPoLenhCatIds } from "../../../lib/dieu-phoi-vat-tu";
+import { BO_CO_OFFICIAL_CATALOG } from "../../../lib/data/bo-co-images";
+import { FABRIC_HEX_BY_CODE, resolveKnownKhoVaiColorHex } from "../../../lib/fabric-color-palette";
 import { getFabricSwatchImage, isMismatchedLegacySwatch } from "../../../lib/fabric-swatches";
 import { readCachedAccessoryInventory, readImagesAccessoryCache } from "../../../lib/kho-phu-lieu-deduct";
 import type { KhoAccessoryItem } from "../kho-phu-lieu/accessory-utils";
@@ -531,6 +533,259 @@ export function formatOrderMaterialShortLabel(line: {
   return `${code ? `[${code}] ` : ""}${titlePart} — ${qty} ${unit}`;
 }
 
+export interface ColorSwatchMeta {
+  displayColorName: string;
+  primaryHex: string;
+  stripeHex?: string;
+  isStriped: boolean;
+  isLight: boolean;
+  nenName?: string;
+  socName?: string;
+}
+
+const BO_CATALOG_VAI_BY_SKU = new Map<string, string>(
+  BO_CO_OFFICIAL_CATALOG.map((b) => [b.maBo.toUpperCase(), b.maVai.toUpperCase()])
+);
+
+function isHexVeryLight(hex: string): boolean {
+  const clean = hex.replace("#", "");
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 >= 225;
+}
+
+function resolveColorHexFromLabel(text: string, skuHint?: string): string {
+  const skuUp = String(skuHint || "").trim().toUpperCase();
+  const mappedVai = BO_CATALOG_VAI_BY_SKU.get(skuUp);
+  if (mappedVai && FABRIC_HEX_BY_CODE[mappedVai] && !text.trim()) {
+    return FABRIC_HEX_BY_CODE[mappedVai];
+  }
+  const resolved = resolveKnownKhoVaiColorHex({
+    maVT: mappedVai || skuUp,
+    maMoi: mappedVai,
+    tenVT: text,
+    tenChuan: text,
+    mauSac: text,
+    mauChuan: text,
+  });
+  return resolved || "#94A3B8";
+}
+
+/**
+ * Giải mã màu sắc rõ ràng cho từng dòng Bo cổ / Phụ liệu (hỗ trợ cả Bo trơn & Bo cổ sọc Nền/Sọc).
+ */
+export function resolveColorSwatchMeta(input: {
+  maVatTu?: string | null;
+  tenVatTu?: string | null;
+  mauSac?: string | null;
+  quyCach?: string | null;
+}): ColorSwatchMeta {
+  const rawColor = String(input.mauSac || "").trim();
+  const rawName = String(input.tenVatTu || "").trim();
+  const rawSpec = String(input.quyCach || "").trim();
+  const skuUp = String(input.maVatTu || "").trim().toUpperCase();
+  const combined = [rawColor, rawSpec, rawName].filter(Boolean).join(" · ");
+
+  const nenMatch = combined.match(/Nền\s*:?\s*([^·|\n,]+)/i);
+  const socMatch = combined.match(/(?:Màu\s*sọc(?:\s*trên\s*bo)?|Sọc)\s*:?\s*([^·|\n,]+)/i);
+  const isStriped =
+    skuUp.startsWith("BO-SOC") ||
+    skuUp.includes("-SOC") ||
+    Boolean(nenMatch && socMatch) ||
+    normalizeTextVi(combined).includes("bo soc") ||
+    normalizeTextVi(combined).includes("co soc");
+
+  if (isStriped && (nenMatch || socMatch)) {
+    const nenName = String(nenMatch?.[1] || rawColor || "Nền").trim();
+    const socName = String(socMatch?.[1] || "").trim();
+    const primaryHex = resolveColorHexFromLabel(nenName, skuUp);
+    const stripeHex = socName ? resolveColorHexFromLabel(socName) : undefined;
+    return {
+      displayColorName: rawColor || (socName ? `Nền ${nenName} · Sọc ${socName}` : nenName),
+      primaryHex,
+      stripeHex,
+      isStriped: true,
+      isLight: isHexVeryLight(primaryHex),
+      nenName,
+      socName: socName || undefined,
+    };
+  }
+
+  const cleanedTitleColor = rawName
+    .replace(/^(bo\s*cổ\s*(trơn|trụ)?\s*[-–:]\s*|bo\s*trơn\s*[-–:]?\s*|nút\s*[-–:]\s*)/i, "")
+    .trim();
+  const displayColorName = rawColor || cleanedTitleColor || rawName || skuUp || "Chưa rõ màu";
+  const primaryHex = resolveColorHexFromLabel(`${rawColor} ${rawName}`, skuUp);
+  return {
+    displayColorName,
+    primaryHex,
+    isStriped: false,
+    isLight: isHexVeryLight(primaryHex),
+  };
+}
+
+export interface OrderDefectSummary {
+  totalDefects: number;
+  openDefects: number;
+  resolvedDefects: number;
+  totalDefectUnits: number;
+  openDefectUnits: number;
+  hasOpenDefect: boolean;
+  logs: PhieuDatNccLoiLog[];
+}
+
+export function getOrderDefectSummary(order: Pick<PhieuDatNccPhuLieu, "loiPhatSinh">): OrderDefectSummary {
+  const logs = Array.isArray(order.loiPhatSinh) ? order.loiPhatSinh : [];
+  let openDefects = 0;
+  let resolvedDefects = 0;
+  let totalDefectUnits = 0;
+  let openDefectUnits = 0;
+
+  for (const log of logs) {
+    const qty = Math.max(0, Number(log.soLuongLoi) || 0);
+    totalDefectUnits += qty;
+    if (log.trangThai === "da_khac_phuc") {
+      resolvedDefects += 1;
+    } else {
+      openDefects += 1;
+      openDefectUnits += qty;
+    }
+  }
+
+  return {
+    totalDefects: logs.length,
+    openDefects,
+    resolvedDefects,
+    totalDefectUnits,
+    openDefectUnits,
+    hasOpenDefect: openDefects > 0,
+    logs,
+  };
+}
+
+export type SupplierDashboardPeriod = "all" | "month" | "today";
+
+export interface SupplierDashboardStats {
+  period: SupplierDashboardPeriod;
+  totalOrders: number;
+  newWaitingCount: number;
+  confirmedCount: number;
+  weavingCount: number;
+  inProgressCount: number;
+  completedCount: number;
+  deliveredCount: number;
+  completedDeliveredCount: number;
+  overdueCount: number;
+  realizedRevenue: number;
+  inProgressRevenue: number;
+  totalRevenue: number;
+  totalQuantity: number;
+  deliveredQuantity: number;
+  openDefectCount: number;
+  resolvedDefectCount: number;
+  defectUnitsCount: number;
+  ordersWithOpenDefectCount: number;
+  completionRatePct: number;
+}
+
+export function computeSupplierDashboardStats(
+  orders: ReadonlyArray<PhieuDatNccPhuLieu>,
+  options?: { period?: SupplierDashboardPeriod; todayStr?: string }
+): SupplierDashboardStats {
+  const period = options?.period || "all";
+  const todayStr = options?.todayStr || getTodayIsoDate();
+  const monthPrefix = todayStr.slice(0, 7);
+
+  const filtered = orders.filter((order) => {
+    if (order.trangThai === "Đã hủy") return false;
+    if (period === "today") return String(order.ngayDat || "").startsWith(todayStr);
+    if (period === "month") return String(order.ngayDat || "").startsWith(monthPrefix);
+    return true;
+  });
+
+  let newWaitingCount = 0;
+  let confirmedCount = 0;
+  let weavingCount = 0;
+  let completedCount = 0;
+  let deliveredCount = 0;
+  let overdueCount = 0;
+  let realizedRevenue = 0;
+  let inProgressRevenue = 0;
+  let totalRevenue = 0;
+  let totalQuantity = 0;
+  let deliveredQuantity = 0;
+  let openDefectCount = 0;
+  let resolvedDefectCount = 0;
+  let defectUnitsCount = 0;
+  let ordersWithOpenDefectCount = 0;
+
+  for (const order of filtered) {
+    const amount = getOrderBuyAmount(order);
+    const items = getNormalizedOrderItems(order);
+    const qty = items.reduce((sum, it) => sum + (Number(it.soLuong) || 0), 0);
+    const deadline = getDeliveryDeadlineInfo(order.ngayGiao, order.trangThai, todayStr);
+    const defects = getOrderDefectSummary(order);
+
+    totalRevenue += amount;
+    totalQuantity += qty;
+
+    if (order.trangThai === "Đã gửi NCC" || order.trangThai === "Nháp") {
+      newWaitingCount += 1;
+      inProgressRevenue += amount;
+    } else if (order.trangThai === "NCC xác nhận") {
+      confirmedCount += 1;
+      inProgressRevenue += amount;
+    } else if (order.trangThai === "Đang dệt") {
+      weavingCount += 1;
+      inProgressRevenue += amount;
+    } else if (order.trangThai === "Hoàn thành") {
+      completedCount += 1;
+      realizedRevenue += amount;
+      deliveredQuantity += qty;
+    } else if (order.trangThai === "Đã giao") {
+      deliveredCount += 1;
+      realizedRevenue += amount;
+      deliveredQuantity += qty;
+    }
+
+    if (deadline.isOverdue) overdueCount += 1;
+    openDefectCount += defects.openDefects;
+    resolvedDefectCount += defects.resolvedDefects;
+    defectUnitsCount += defects.totalDefectUnits;
+    if (defects.hasOpenDefect) ordersWithOpenDefectCount += 1;
+  }
+
+  const inProgressCount = confirmedCount + weavingCount;
+  const completedDeliveredCount = completedCount + deliveredCount;
+  const completionRatePct =
+    filtered.length > 0 ? Math.round((completedDeliveredCount / filtered.length) * 100) : 0;
+
+  return {
+    period,
+    totalOrders: filtered.length,
+    newWaitingCount,
+    confirmedCount,
+    weavingCount,
+    inProgressCount,
+    completedCount,
+    deliveredCount,
+    completedDeliveredCount,
+    overdueCount,
+    realizedRevenue,
+    inProgressRevenue,
+    totalRevenue,
+    totalQuantity,
+    deliveredQuantity,
+    openDefectCount,
+    resolvedDefectCount,
+    defectUnitsCount,
+    ordersWithOpenDefectCount,
+    completionRatePct,
+  };
+}
+
 function escapeHtml(value: string): string {
   return value.replace(
     /[&<>'"]/g,
@@ -539,7 +794,7 @@ function escapeHtml(value: string): string {
 }
 
 /**
- * Tạo HTML in phiếu thống nhất (kèm rõ Mã Lệnh Cắt, Tên SP, và danh sách Bo đã đặt).
+ * Tạo HTML in phiếu thống nhất (kèm rõ Mã Lệnh Cắt, Tên SP, chấm màu từng dòng Bo & thông tin xử lý lỗi nếu có).
  */
 export function buildPhieuDatPrintHtml(params: {
   order: PhieuDatNccPhuLieu;
@@ -555,6 +810,7 @@ export function buildPhieuDatPrintHtml(params: {
   const isSupplier = target === "ncc";
   const items = getNormalizedOrderItems(order);
   const lcDetail = getOrderLenhCatDetail(order, lenhCatList);
+  const defects = getOrderDefectSummary(order);
   const hasLc = lcDetail.lenhCatIds.length > 0;
   const isMultiLc = lcDetail.lenhCatIds.length > 1;
   const singleLcId = lcDetail.lenhCatIds.length === 1 ? lcDetail.lenhCatIds[0] : "";
@@ -574,10 +830,14 @@ export function buildPhieuDatPrintHtml(params: {
       const qty = Number(item.soLuong) || 0;
       const k = `${String(item.maVatTu || "").trim().toUpperCase()}__${normalizeTextVi(item.mauSac)}`;
       const lineLc = itemLcLookup.get(k) || singleLcId;
+      const colorMeta = resolveColorSwatchMeta(item);
+      const swatchHtml = colorMeta.isStriped && colorMeta.stripeHex
+        ? `<span class="swatch-pair" style="background:${colorMeta.primaryHex}"><span class="swatch-stripe" style="background:${colorMeta.stripeHex}"></span></span>`
+        : `<span class="swatch-dot" style="background:${colorMeta.primaryHex};${colorMeta.isLight ? "border:1.5px solid #94a3b8;" : ""}"></span>`;
       const lcCell = isMultiLc
         ? `<td class="nowrap"><span class="lc-pill">${escapeHtml(lineLc || "—")}</span></td>`
         : "";
-      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br><span class="item-name">${escapeHtml(item.tenVatTu || "")}</span></td><td>${escapeHtml(item.mauSac || "—")}<br><span class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</span></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
+      return `<tr>${lcCell}<td><b>${escapeHtml(item.maVatTu || "—")}</b><br><span class="item-name">${escapeHtml(item.tenVatTu || "")}</span></td><td><div class="color-row">${swatchHtml}<b>${escapeHtml(colorMeta.displayColorName)}</b></div><div class="muted">${escapeHtml(item.quyCach || "Theo mẫu đính kèm")}</div></td><td class="right nowrap"><b>${qty.toLocaleString("vi-VN")}</b> ${escapeHtml(item.donVi || "cái")}</td><td class="right nowrap">${formatVND(unitPrice)}</td><td class="right nowrap"><b>${formatVND(qty * unitPrice)}</b></td></tr>`;
     })
     .join("");
 
@@ -602,6 +862,20 @@ export function buildPhieuDatPrintHtml(params: {
       </div>`
     : "";
 
+  const defectBoxHtml = defects.totalDefects > 0
+    ? `<div class="box defect-box">
+        <b>GHI NHẬN &amp; XỬ LÝ LỖI (${defects.openDefects} chờ/đang xử lý · ${defects.resolvedDefects} đã khắc phục)</b>
+        <div class="lc-compact-list">
+          ${defects.logs
+            .map((d) => {
+              const stLabel = d.trangThai === "da_khac_phuc" ? "Đã khắc phục" : d.trangThai === "dang_xu_ly" ? "Đang xử lý" : "Chờ xử lý";
+              return `<div>• <b>${escapeHtml(d.loaiLoi)}</b>${d.soLuongLoi ? ` (${d.soLuongLoi} ${escapeHtml(totalUnitLabel)})` : ""}${d.mauSac ? ` · Màu: ${escapeHtml(d.mauSac)}` : ""} — <i>${escapeHtml(stLabel)}</i>${d.moTa ? `: ${escapeHtml(d.moTa)}` : ""}${d.cachXuLy ? ` → Xử lý: ${escapeHtml(d.cachXuLy)}` : ""}</div>`;
+            })
+            .join("")}
+        </div>
+      </div>`
+    : "";
+
   const vat = isSupplier ? 0 : vatAmount;
   // Số cột trước [Số lượng]: [Lệnh cắt (nếu isMultiLc)] + [Mẫu vật tư] + [Màu / Quy cách] => 3 hoặc 2
   const colSpanBeforeQty = isMultiLc ? 3 : 2;
@@ -618,9 +892,14 @@ export function buildPhieuDatPrintHtml(params: {
     .box{border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-top:12px}
     .info-grid .box{margin-top:0}
     .lc-box{background:#f0fdfa;border-color:#99f6e4}
+    .defect-box{background:#fff7ed;border-color:#fdba74}
     .lc-compact-list{margin-top:6px;display:flex;flex-direction:column;gap:4px;font-size:11.5px}
     .lc-line{line-height:1.4}
     .lc-pill{display:inline-block;background:#ccfbf1;color:#115e59;border:1px solid #5eead4;border-radius:5px;padding:1px 6px;font-family:monospace;font-size:11px;font-weight:bold;white-space:nowrap}
+    .color-row{display:flex;align-items:center;gap:6px;margin-bottom:2px}
+    .swatch-dot{display:inline-block;width:13px;height:13px;border-radius:999px;vertical-align:middle;flex-shrink:0;border:1px solid rgba(15,23,42,0.18)}
+    .swatch-pair{display:inline-flex;align-items:center;justify-content:center;width:18px;height:13px;border-radius:4px;border:1px solid rgba(15,23,42,0.22);overflow:hidden;flex-shrink:0}
+    .swatch-stripe{display:block;width:100%;height:4px}
     table{width:100%;border-collapse:collapse;margin-top:14px}
     th,td{border:1px solid #cbd5e1;padding:7px 9px;text-align:left;vertical-align:top}
     th{background:#ecfdf5;font-size:11.5px}
@@ -632,7 +911,7 @@ export function buildPhieuDatPrintHtml(params: {
     .photo{max-width:150px;max-height:110px;border-radius:6px;margin-top:6px;object-fit:cover;border:1px solid #e2e8f0}
     .signatures{display:grid;grid-template-columns:1fr 1fr;text-align:center;margin-top:28px;gap:60px}
     .note{white-space:pre-wrap}
-    @media print{button{display:none}body{margin:10mm}}
+    @media print{button{display:none}body{margin:10mm}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body>
     <header>
       <div>
@@ -660,7 +939,7 @@ export function buildPhieuDatPrintHtml(params: {
         <tr>
           ${isMultiLc ? "<th>Lệnh cắt</th>" : ""}
           <th>Mẫu vật tư</th>
-          <th>Màu / Quy cách</th>
+          <th>Màu sắc / Quy cách</th>
           <th class="right">Số lượng</th>
           <th class="right">Đơn giá</th>
           <th class="right">Thành tiền</th>
@@ -690,10 +969,67 @@ export function buildPhieuDatPrintHtml(params: {
         <div class="box note"><b>Ghi chú:</b> ${escapeHtml(order.ghiChu || "Không có ghi chú thêm.")}</div>
       </div>
     </div>
+    ${defectBoxHtml}
     <div class="signatures">
       <div><b>${isSupplier ? "ĐẠI DIỆN MIMIN ĐẶT HÀNG" : "ĐẠI DIỆN MIMIN"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
       <div><b>${isSupplier ? "XÁC NHẬN CỦA NHÀ CUNG CẤP" : "XÁC NHẬN CỦA KHÁCH HÀNG"}</b><p class="muted">Ký và ghi rõ họ tên</p></div>
     </div>
     <script>window.onload=()=>window.print()</script>
   </body></html>`;
+}
+
+/** Mở cửa sổ in ẩn dùng chung để NCC hoặc kế toán in trực tiếp từ bất kỳ thẻ/modal nào. */
+export function triggerPrintPhieuDatOrder(params: {
+  order: PhieuDatNccPhuLieu;
+  target: "ncc" | "customer";
+  supplier?: { ten_ncc?: string | null; sdt?: string | null; dia_chi?: string | null } | null;
+  customer?: { ten?: string | null; sdt?: string | null; diaChi?: string | null } | null;
+  lenhCatList?: ReadonlyArray<LenhCatLookupLite>;
+  visualLookup?: Map<string, AccessoryVisualEntry>;
+}): boolean {
+  if (typeof document === "undefined") return false;
+  const { order, target, supplier, customer, lenhCatList, visualLookup } = params;
+  const items = getNormalizedOrderItems(order);
+  const isSupplier = target === "ncc";
+  const subtotal = items.reduce(
+    (sum, item) => sum + (Number(item.soLuong) || 0) * (isSupplier ? Number(item.donGiaMua) || 0 : Number(item.donGiaBan) || 0),
+    0
+  );
+  const doanhThu = items.reduce((sum, item) => sum + (Number(item.soLuong) || 0) * (Number(item.donGiaBan) || 0), 0);
+  const vatAmount = isSupplier ? 0 : (doanhThu * Number(order.thueVat || 0)) / 100;
+  const firstItem = items[0];
+  const resolvedLookup = visualLookup || readLiveAccessoryVisualLookup();
+  const firstVis = firstItem ? resolveOrderItemAccessoryVisual(firstItem, resolvedLookup) : null;
+  const imageUrl = order.hinhAnh?.[0]?.dataUrl || firstVis?.hinhAnh || firstItem?.hinhAnh || "";
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  document.body.appendChild(frame);
+  const popup = frame.contentWindow;
+  if (!popup) {
+    frame.remove();
+    return false;
+  }
+
+  popup.document.write(
+    buildPhieuDatPrintHtml({
+      order,
+      target,
+      supplier,
+      customer,
+      subtotal,
+      vatAmount,
+      imageUrl,
+      lenhCatList,
+    })
+  );
+  popup.document.close();
+  window.setTimeout(() => frame.remove(), 60_000);
+  return true;
 }

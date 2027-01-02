@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
 import { useSupabaseSync, supabase } from "@/lib/supabase/client";
-import type { PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "./phieu-dat-ncc";
+import type { PhieuDatNccLoiLog, PhieuDatNccPhuLieu, TrangThaiPhieuDatNcc } from "./phieu-dat-ncc";
 import { useSession } from "@/components/session-provider";
 import { LOCAL_ACCOUNT_MODE } from "../local-account-mode";
 import { localActiveAccount } from "../local-account-store";
@@ -16,6 +16,7 @@ interface PhieuDatNccContextValue {
   loading: boolean;
   saveOrder: (order: PhieuDatNccPhuLieu) => Promise<void>;
   updateStatus: (id: string, trangThai: TrangThaiPhieuDatNcc, nguoiCapNhat: string, ghiChu?: string) => Promise<void>;
+  upsertDefect: (id: string, defect: PhieuDatNccLoiLog) => Promise<void>;
   deleteOrder: (id: string) => Promise<void>;
 }
 
@@ -135,6 +136,24 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
     }));
   }, [setData]);
 
+  const upsertDefect = useCallback(async (id: string, defect: PhieuDatNccLoiLog) => {
+    await setData((current) => current.map((order) => {
+      if (order.id !== id) return order;
+      const now = new Date().toISOString();
+      const existing = Array.isArray(order.loiPhatSinh) ? order.loiPhatSinh : [];
+      const idx = existing.findIndex((d) => d.id === defect.id);
+      const nextDefects =
+        idx >= 0
+          ? existing.map((d, i) => (i === idx ? defect : d))
+          : [defect, ...existing];
+      return {
+        ...order,
+        updatedAt: now,
+        loiPhatSinh: nextDefects,
+      };
+    }));
+  }, [setData]);
+
   const deleteOrder = useCallback(async (id: string) => {
     const target = data.find((item) => item.id === id);
 
@@ -200,7 +219,7 @@ export function PhieuDatNccProvider({ children }: { children: ReactNode }) {
 
   const activeOrders = data.filter((o) => o.trangThai !== "Đã hủy" && !(o as any).isDeleted && o.maPhieu && o.maPhieu.trim() !== "");
 
-  return <Context.Provider value={{ orders: activeOrders, loading, saveOrder, updateStatus, deleteOrder }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ orders: activeOrders, loading, saveOrder, updateStatus, upsertDefect, deleteOrder }}>{children}</Context.Provider>;
 }
 
 export function usePhieuDatNcc() {
@@ -223,6 +242,12 @@ export function usePhieuDatNcc() {
         if (!old || !canAccessBusinessRecord(account, old, "dat-ncc-phu-lieu", "edit", can)) throw new Error("Không có quyền cập nhật đơn đặt NCC");
         if (account?.kind === "supplier" && !["NCC xác nhận", "Đang dệt", "Hoàn thành", "Đã giao"].includes(args[1])) throw new Error("NCC chỉ được cập nhật xác nhận và tiến độ giao hàng");
         return context.updateStatus(args[0], args[1], account?.id || "", args[3]);
+      },
+      upsertDefect: async (...args: Parameters<typeof context.upsertDefect>) => {
+        const account = localActiveAccount();
+        const old = context.orders.find(item => item.id === args[0]);
+        if (!old || !canAccessBusinessRecord(account, old, "dat-ncc-phu-lieu", "edit", can)) throw new Error("Không có quyền cập nhật xử lý lỗi");
+        return context.upsertDefect(args[0], args[1]);
       },
       deleteOrder: async (id: string) => {
         const account = localActiveAccount();

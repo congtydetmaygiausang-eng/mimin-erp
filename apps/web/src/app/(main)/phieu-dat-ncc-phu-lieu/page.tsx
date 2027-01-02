@@ -94,7 +94,11 @@ import {
   getTodayIsoDate,
   isInternalMiminOrder,
   resolveOrderItemAccessoryVisual,
+  triggerPrintPhieuDatOrder,
+  type SupplierDashboardPeriod,
 } from "./phieu-dat-ncc-utils";
+import { SupplierDashboardHeader } from "./SupplierDashboardHeader";
+import { SupplierNewOrderPopup } from "./SupplierNewOrderPopup";
 
 const today = getTodayIsoDate();
 const deliveryDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
@@ -295,7 +299,7 @@ export default function PhieuDatNccPhuLieuPage() {
   const { list: khachHangList } = useKhachHang();
   const { dsLenhCat } = useLenhCat();
   const { list: catalogMaterials, themMau } = useVatTuDatSanXuat();
-  const { orders, saveOrder } = usePhieuDatNcc();
+  const { orders, saveOrder, updateStatus } = usePhieuDatNcc();
 
   const [activeTab, setActiveTab] = useState<"create" | "list" | "progress">(() =>
     isAccessorySupplierRole(user?.role) ? "list" : "create"
@@ -305,6 +309,10 @@ export default function PhieuDatNccPhuLieuPage() {
       setActiveTab("list");
     }
   }, [isAccessorySupplier, activeTab]);
+  const [supplierPeriod, setSupplierPeriod] = useState<SupplierDashboardPeriod>("all");
+  const [supplierStatusFilter, setSupplierStatusFilter] = useState<{ status: string; seq: number } | null>(null);
+  const [supplierDetailOrderId, setSupplierDetailOrderId] = useState<string | null>(null);
+  const [showNewOrderPopup, setShowNewOrderPopup] = useState(false);
   const [isComposerOpen, setIsComposerOpen] = useState(false);
   const [lastSavedSummary, setLastSavedSummary] = useState<{
     maPhieu: string;
@@ -1251,6 +1259,59 @@ export default function PhieuDatNccPhuLieuPage() {
     [orders, user, workspaces]
   );
 
+  const supplierNewOrders = useMemo(() => {
+    if (!isAccessorySupplier) return [];
+    return scopedOrders
+      .filter((o) => o.trangThai === "Đã gửi NCC")
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.createdAt).getTime() -
+          new Date(a.updatedAt || a.createdAt).getTime()
+      );
+  }, [isAccessorySupplier, scopedOrders]);
+
+  const supplierPopupAckKey = useMemo(() => {
+    const code = String(user?.maNV || user?.id || user?.email || "ncc").trim().toUpperCase();
+    return `mimin_ncc_seen_order_popup_${code}`;
+  }, [user?.maNV, user?.id, user?.email]);
+
+  useEffect(() => {
+    if (!isAccessorySupplier || supplierNewOrders.length === 0 || typeof window === "undefined") {
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(supplierPopupAckKey);
+      const seenMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      const hasUnseen = supplierNewOrders.some((order) => {
+        const version = String(order.updatedAt || order.createdAt || order.ngayDat || "");
+        return seenMap[order.id] !== version;
+      });
+      if (hasUnseen) {
+        setShowNewOrderPopup(true);
+      }
+    } catch {
+      setShowNewOrderPopup(true);
+    }
+  }, [isAccessorySupplier, supplierNewOrders, supplierPopupAckKey]);
+
+  const dismissSupplierNewOrderPopup = () => {
+    setShowNewOrderPopup(false);
+    if (typeof window === "undefined" || supplierNewOrders.length === 0) return;
+    try {
+      const raw = window.localStorage.getItem(supplierPopupAckKey);
+      const seenMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+      for (const order of supplierNewOrders) {
+        seenMap[order.id] = String(order.updatedAt || order.createdAt || order.ngayDat || "");
+      }
+      window.localStorage.setItem(supplierPopupAckKey, JSON.stringify(seenMap));
+    } catch {}
+  };
+
+  const matchedSupplierEntity = useMemo(() => {
+    const code = String(user?.maNV || "").trim().toUpperCase();
+    return nccList.find((n) => n.ma_ncc.toUpperCase() === code) || null;
+  }, [nccList, user?.maNV]);
+
   const overviewStats = useMemo(() => {
     const todayIso = getTodayIsoDate();
     let pendingCount = 0;
@@ -1282,8 +1343,36 @@ export default function PhieuDatNccPhuLieuPage() {
   return (
     <div data-order-purpose={orderPurpose} className="min-h-[calc(100vh-7rem)] space-y-4 animate-fade-in">
       {/* ============================================================== */}
-      {/* 1. HEADER CHUYÊN NGHIỆP & THANH ĐIỀU HƯỚNG THỐNG NHẤT          */}
+      {/* 1. HEADER & DASHBOARD CHUYÊN BIỆT CHO USER NCC HOẶC NỘI BỘ     */}
       {/* ============================================================== */}
+      {isAccessorySupplier ? (
+        <SupplierDashboardHeader
+          supplierName={matchedSupplierEntity?.ten_ncc || user?.name || "Nhà Cung Cấp"}
+          supplierCode={String(user?.maNV || matchedSupplierEntity?.ma_ncc || "NCC")}
+          orders={scopedOrders}
+          period={supplierPeriod}
+          onPeriodChange={setSupplierPeriod}
+          activeTab={activeTab === "progress" ? "progress" : "list"}
+          onTabChange={(t) => setActiveTab(t)}
+          onOpenNewOrderPopup={() => setShowNewOrderPopup(true)}
+          onQuickFilterStatus={(statusKey) => {
+            setSupplierStatusFilter((prev) => ({ status: statusKey, seq: (prev?.seq || 0) + 1 }));
+            setActiveTab("list");
+          }}
+          onPrintSummary={() => {
+            const firstOrder = overviewStats.recentOrders[0] || scopedOrders[0];
+            if (!firstOrder) return;
+            const ok = triggerPrintPhieuDatOrder({
+              order: firstOrder,
+              target: "ncc",
+              supplier: matchedSupplierEntity,
+              lenhCatList: dsLenhCat,
+              visualLookup: warehouseVisualLookup,
+            });
+            if (!ok) toast.error("Không khởi tạo được vùng in");
+          }}
+        />
+      ) : (
       <section className="overflow-hidden rounded-2xl border border-teal-900/15 bg-white dark:bg-slate-900 dark:border-slate-800 shadow-xs">
         <div className="bg-gradient-to-r from-[#0F3D4C] via-[#125263] to-[#0D6B68] px-5 py-4 md:px-6 md:py-5 text-white">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -1482,6 +1571,7 @@ export default function PhieuDatNccPhuLieuPage() {
           </div>
         </div>
       </section>
+      )}
 
       {highlightedOrder && !isAccessorySupplier && (
         <section className="rounded-2xl border-2 border-[#0068FF]/40 bg-gradient-to-r from-sky-50 via-white to-teal-50 dark:from-sky-950/40 dark:via-slate-900 dark:to-teal-950/30 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1538,6 +1628,10 @@ export default function PhieuDatNccPhuLieuPage() {
         <DanhSachDonHang
           user={user}
           highlightedMaPhieu={highlightedMaPhieu}
+          externalStatusFilter={isAccessorySupplier ? supplierStatusFilter : undefined}
+          externalPeriodFilter={isAccessorySupplier ? supplierPeriod : "all"}
+          externalSelectedOrderId={isAccessorySupplier ? supplierDetailOrderId : null}
+          onClearExternalSelectedOrder={() => setSupplierDetailOrderId(null)}
           onEdit={handleEdit}
           onCreateNew={startNewOrder}
           onShareZalo={(order) => {
@@ -2699,6 +2793,26 @@ export default function PhieuDatNccPhuLieuPage() {
         updatedBy={user?.name}
         onSaved={setZaloConfig}
       />
+
+      {/* Popup Thông Báo Đơn Hàng Mới Cho User NCC */}
+      {isAccessorySupplier && (
+        <SupplierNewOrderPopup
+          open={showNewOrderPopup}
+          newOrders={supplierNewOrders}
+          supplierName={matchedSupplierEntity?.ten_ncc || user?.name || "Nhà Cung Cấp"}
+          nccInfo={matchedSupplierEntity}
+          lenhCatList={dsLenhCat}
+          onAcceptOrder={async (order) => {
+            await updateStatus(order.id, "NCC xác nhận", user?.name || user?.email || "NCC");
+            toast.success(`${order.maPhieu}: Đã xác nhận nhận đơn sản xuất`);
+          }}
+          onViewDetails={(order) => {
+            setActiveTab("list");
+            setSupplierDetailOrderId(order.id);
+          }}
+          onDismissAll={dismissSupplierNewOrderPopup}
+        />
+      )}
 
       {zoomMaterialImg && (
         <div
