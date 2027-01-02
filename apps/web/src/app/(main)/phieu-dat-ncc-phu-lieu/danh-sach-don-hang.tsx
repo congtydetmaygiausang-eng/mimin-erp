@@ -57,6 +57,7 @@ import { consolidatePhieuDatNccOrders } from "@/lib/phieu-dat-bo-helpers";
 import { GopDonZaloModal } from "./gop-don-zalo-modal";
 import { ColorSwatchBadge } from "./ColorSwatchBadge";
 import { SupplierWpaOrderCard } from "./SupplierWpaOrderCard";
+import { SupplierWpaOrderListRow } from "./SupplierWpaOrderListRow";
 import { SupplierDefectModal } from "./SupplierDefectModal";
 import { DeliveryProofModal } from "./DeliveryProofModal";
 import { OrderColorImageLightbox } from "./OrderColorImageLightbox";
@@ -507,7 +508,14 @@ export function DanhSachDonHang({
         {/* Hàng 2: Ô tìm kiếm + Mục đích + NCC + Sắp xếp (12 cột chuẩn ERP) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-2.5 border-t border-slate-100 dark:border-slate-800">
           {/* Ô tìm kiếm */}
-          <div className="lg:col-span-5 relative">
+          <div
+            className={
+              isAccessorySupplier &&
+              !(scopedOrderList.some(isInternalMiminOrder) && scopedOrderList.some((o) => !isInternalMiminOrder(o)))
+                ? "lg:col-span-8 relative"
+                : "lg:col-span-5 relative"
+            }
+          >
             <div className="relative flex items-center">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 pointer-events-none" />
               <input
@@ -530,23 +538,27 @@ export function DanhSachDonHang({
             </div>
           </div>
 
-          {/* Mục đích */}
-          <div className="lg:col-span-3 relative">
-            <div className="relative flex items-center">
-              <UserRound className="w-3.5 h-3.5 text-emerald-600 absolute left-3 pointer-events-none" />
-              <select
-                aria-label="Lọc theo mục đích"
-                value={filterPurpose}
-                onChange={(e) => setFilterPurpose(e.target.value)}
-                className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
-              >
-                <option value="all">Tất cả mục đích ({scopedOrderList.length})</option>
-                <option value="customer">Đơn đặt cho khách</option>
-                <option value="internal">Đơn đặt cho MIMIN (Nội bộ)</option>
-              </select>
-              <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+          {/* Mục đích (tự động ẩn ở cổng NCC nếu toàn bộ đơn cùng một loại mục đích để đỡ rối) */}
+          {(!isAccessorySupplier ||
+            (scopedOrderList.some(isInternalMiminOrder) &&
+              scopedOrderList.some((o) => !isInternalMiminOrder(o)))) && (
+            <div className="lg:col-span-3 relative">
+              <div className="relative flex items-center">
+                <UserRound className="w-3.5 h-3.5 text-emerald-600 absolute left-3 pointer-events-none" />
+                <select
+                  aria-label="Lọc theo mục đích"
+                  value={filterPurpose}
+                  onChange={(e) => setFilterPurpose(e.target.value)}
+                  className="w-full pl-8 pr-7 py-2 text-xs md:text-sm bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 font-medium text-slate-700 dark:text-slate-200 transition appearance-none cursor-pointer"
+                >
+                  <option value="all">Tất cả mục đích ({scopedOrderList.length})</option>
+                  <option value="customer">Đơn đặt cho khách</option>
+                  <option value="internal">Đơn đặt cho MIMIN (Nội bộ)</option>
+                </select>
+                <div className="absolute right-2.5 pointer-events-none text-slate-400 text-[10px]">▼</div>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Nhà cung cấp (chỉ hiển thị với nội bộ MIMIN, ẩn hoàn toàn ở cổng NCC) */}
           {!isAccessorySupplier && (
@@ -1026,6 +1038,39 @@ export function DanhSachDonHang({
               </article>
             );
           })}
+        </div>
+      ) : isAccessorySupplier ? (
+        <div className="space-y-3.5">
+          {visibleOrders.map((order) => (
+            <SupplierWpaOrderListRow
+              key={order.id}
+              order={order}
+              todayStr={todayStr}
+              isHighlighted={Boolean(highlightedMaPhieu && order.maPhieu === highlightedMaPhieu)}
+              nextStep={nextStatus(order, user)}
+              dsLenhCat={dsLenhCat}
+              visualLookup={visualLookup}
+              onAdvanceStep={(targetOrder, step) => {
+                if (step === "Đã giao") {
+                  setDeliveryProofModal({ order: targetOrder, mode: "deliver" });
+                  return;
+                }
+                void updateStatus(targetOrder.id, step, user?.name || user?.email || "NCC")
+                  .then(() =>
+                    toast.success(`${targetOrder.maPhieu}: đã chuyển sang ${getSupplierDisplayStatusLabel(step)}`)
+                  )
+                  .catch((err) => {
+                    toast.error(err instanceof Error ? err.message : "Không thể cập nhật trạng thái đơn.");
+                  });
+              }}
+              onOpenDeliveryProof={(targetOrder, mode) => setDeliveryProofModal({ order: targetOrder, mode })}
+              onPrintOrder={(targetOrder) => setPrintPreviewOrder({ order: targetOrder, target: "ncc" })}
+              onOpenDefectModal={(targetOrder) => setDefectModalOrder(targetOrder)}
+              onOpenDetails={(targetOrder) => setSelectedOrder(targetOrder)}
+              onZoomColorGallery={(maPhieu, entries, index) => setZoomLightboxState({ maPhieu, entries, index })}
+              onZoomProofImage={(url, caption) => setProofZoomState({ url, caption })}
+            />
+          ))}
         </div>
       ) : (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
